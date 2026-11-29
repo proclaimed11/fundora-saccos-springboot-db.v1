@@ -84,7 +84,9 @@ export function QueueCard({ title, subtitle, notificationCount, tabs }: QueueCar
 
       <CustomTabs
         ariaLabel="Queue categories"
-        className="w-fit px-3 pb-1 pt-2"
+        // the tabs share the card's full width, with a little padding on each side
+        className="px-3 pb-1 pt-2"
+        fill
         tabs={tabs.map((tab) => ({
           value: tab.value,
           label: tab.label,

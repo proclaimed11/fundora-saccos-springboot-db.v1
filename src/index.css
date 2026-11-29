@@ -3,7 +3,7 @@
 
 html {
   /* every rem size (Mantine and Tailwind) scales from this; was 14.29px, about 5% smaller now */
-  font-size: 15.5px;
+  font-size: 14.7px;
 }
 
 @theme {

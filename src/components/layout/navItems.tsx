@@ -15,7 +15,7 @@ export type NavSection = { label: string; group: string; icon?: string; items: N
 export const navSections: NavSection[] = [
   {
     label: 'Main', group: 'Overview',
-    items: [{ key: 'dashboard', label: 'Dashboard', icon: 'gauge', path: '/' }],
+    items: [{ key: 'dashboard', label: 'Dashboard', icon: 'monitor', path: '/' }],
   },
   {
     label: 'Applicants', group: 'Operations', icon: 'users',

@@ -13,6 +13,8 @@ type CustomTabsProps = {
   onChange: (value: string) => void
   ariaLabel?: string
   className?: string
+  /** stretch the tabs to share the full width equally (e.g. inside a card) */
+  fill?: boolean
 }
 
 export function CustomTabs({
@@ -21,6 +23,7 @@ export function CustomTabs({
   onChange,
   ariaLabel = 'Tabs',
   className = 'px-3 pb-1 pt-3',
+  fill = false,
 }: CustomTabsProps) {
   return (
     <div
@@ -38,7 +41,7 @@ export function CustomTabs({
         }
       }}
     >
-      <div role="tablist" aria-label={ariaLabel} className="flex w-max min-w-full justify-between gap-1 px-1 py-1">
+      <div role="tablist" aria-label={ariaLabel} className={`flex min-w-full justify-between gap-1 px-1 py-1 ${fill ? 'w-full' : 'w-max'}`}>
         {tabs.map((tab) => {
           const selected = tab.value === value
           const countMatch = tab.count === undefined ? tab.label.match(/^(.*) \((\d+)\)$/) : null
@@ -54,7 +57,7 @@ export function CustomTabs({
               onClick={() => onChange(tab.value)}
               // every tab has a 1px border so switching tabs never shifts the size:
               // active = a very faint theme-colour line, inactive = a faint grey line
-              className={`flex w-max flex-none items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-3 py-1.5 text-center text-xs font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+              className={`flex ${fill ? 'min-w-0 flex-1' : 'w-max flex-none'} items-center justify-center gap-1 whitespace-nowrap rounded-lg border px-3 py-1.5 text-center text-xs font-medium leading-tight transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 selected
                   ? 'border-[color-mix(in_srgb,var(--app-brand)_25%,transparent)] bg-white text-brand shadow-xs'
                   : 'border-gray-200/70 bg-gray-50/60 text-gray-500 hover:bg-gray-100/70 hover:text-gray-800'

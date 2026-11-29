@@ -21,6 +21,7 @@ import { useAwaitingApprovals } from '../api/loanApplications'
 import { SAMPLE_ACCOUNTS } from './accounting/accountingData'
 import { SAMPLE_CASES } from './collections/collectionsData'
 import { HomeFallback } from '../components/dashboard/homeFallback'
+import { QuickActions } from '../components/dashboard/quickActions'
 
 // the grid classes for however many stat cards a role can see, so the row always fills the width
 // (full class names, so Tailwind can find them)
@@ -212,7 +213,7 @@ export function Dashboard() {
     ...(showApprovals
       ? [{
           value: 'approvals',
-          label: 'Pending approvals',
+          label: 'Approvals', // short so the three tabs fit the card without scrolling
           rows: approvalRows,
           viewAllTo: '/loan-approvals',
           emptyText: 'Nothing is waiting for approval',
@@ -221,7 +222,7 @@ export function Dashboard() {
     ...(showKyc
       ? [{
           value: 'kyc',
-          label: 'KYC review',
+          label: 'KYC',
           rows: kycRows,
           viewAllTo: '/kyc-review',
           emptyText: 'No applicants are waiting for KYC review',
@@ -230,7 +231,7 @@ export function Dashboard() {
     ...(showOverdueCollections
       ? [{
           value: 'overdue-collections',
-          label: 'Overdue collections',
+          label: 'Overdue',
           rows: oldestFirst(overdueCollectionsQueue),
           viewAllTo: '/collection-cases',
           emptyText: 'No overdue loans need follow-up',
@@ -309,6 +310,11 @@ export function Dashboard() {
           ))}
         </div>
       )}
+
+      {/* quick actions: one-click starts for the jobs this role can do (hidden when there are none) */}
+      <div className={visibleStats.length > 0 ? 'mt-4' : ''}>
+        <QuickActions />
+      </div>
 
       {/* row 2: charts on the left (2/3), queues and aging stacked on the right (1/3) */}
       {(leftVisible || rightVisible) && (
