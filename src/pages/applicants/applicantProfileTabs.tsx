@@ -23,7 +23,7 @@ import { DocumentDialog, isImage, sizeText, type DocumentInput } from './documen
 import { Can } from '../auth/requirePermission'
 import { IdentificationSection } from './identificationSection'
 import { ErrorState, LoadingState } from '../../components/pageState'
-import { fileUrl, useApplicantHistory, useIdentifications } from '../../api/applicants'
+import { useApplicantHistory, useIdentifications } from '../../api/applicants'
 import {
   useApplicantDocuments,
   useDeleteAccount,
@@ -255,9 +255,9 @@ export function KycTab({
       fileName: d.fileName,
       subtitle: `Uploaded${d.uploaded ? ` ${dayjs(d.uploaded).format('MMM D, YYYY')}` : ''} by ${userName(d.uploadedBy)}`,
       notes: d.notes,
-      // a file picked in this visit shows straight away, otherwise the backend serves the stored one
+      // a file picked in this visit shows straight away, otherwise the server's stored copy (with the login token)
       file: files[d.fileName] ?? null,
-      url: d.filePath ? fileUrl(d.filePath) : null,
+      stored: { kind: 'document', id: d.id },
     })
 
   const save = async (input: DocumentInput) => {
@@ -272,6 +272,8 @@ export function KycTab({
         fileName: input.fileName,
         mimeType: input.file?.type ?? '',
         uploadedBy: user.id,
+        // the file itself goes to POST /api/applicant-documents/{id}/file
+        file: input.file ?? null,
       })
       if (input.file) setFiles((f) => ({ ...f, [input.fileName]: input.file as File }))
       setNotice(dialog === 'add' ? `${input.type} was uploaded.` : `${target?.type ?? input.type} was replaced.`)
@@ -389,7 +391,8 @@ export function KycTab({
                         title: f.type,
                         fileName: f.fileName,
                         subtitle: 'Saved at registration',
-                        url: fileUrl(f.path),
+                        // the NIDA/TIN file on the identification row, loaded with the login token
+                        stored: { kind: 'identification', id: f.id },
                       })
                     }
                   >

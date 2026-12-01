@@ -144,11 +144,12 @@ export function StatWidget({
             </div>
 
             <div className="flex w-full items-center gap-3">
-            {/* a soft blush of the theme colour, with the icon drawn in the widget's colour (no border, no shadow) */}
+            {/* bold: a solid circle in the widget's own colour with a white icon (round, so it reads as information;
+                the Quick actions use rounded squares, so they read as buttons) */}
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full"
-              style={{ backgroundColor: 'color-mix(in srgb, var(--app-brand) 7%, white)', color }}
+              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
+              style={{ backgroundColor: color }}
             >
               <AppIcon name={icon} size={15} strokeWidth={1.75} />
             </span>

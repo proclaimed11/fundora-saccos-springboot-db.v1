@@ -171,7 +171,7 @@ const TILE =
 
 function Tile({ a }: { a: Action }) {
   return (
-    <Link to={a.to} title={a.hint} className={TILE}>
+    <Link to={a.to} title={a.hint} className={`${TILE} min-w-[9.5rem] flex-1`}>
       <IconSquare icon={a.icon} color={a.color} />
       <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-slate-800 group-hover:text-brand">{a.label}</span>
       {countFor(a.key)}
@@ -273,8 +273,9 @@ export function QuickActions() {
         </div>
       </div>
 
+      {/* the pinned tiles share the full width however many there are (1 to 6); on narrow screens they wrap */}
       {!folded && (
-        <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 md:grid-cols-3 lg:grid-cols-6">
+        <div className="flex flex-wrap gap-2">
           {pinned.map((a) => (
             <Tile key={a.key} a={a} />
           ))}

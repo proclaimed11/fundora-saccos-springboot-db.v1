@@ -3,6 +3,7 @@ import { useMutation, useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
 import { api } from './client'
 import { queryClient } from './queryClient'
+import { uploadStoredFile } from './files'
 import type {
   ApplicantAccount,
   ApplicantDocument,
@@ -158,9 +159,10 @@ const toDocument = (r: z.infer<typeof documentRowSchema>): DocumentRecord => ({
   uploadedBy: r.uploadedBy ?? null,
 })
 
-const documentsKey = ['applicant-documents'] as const
+export const documentsKey = ['applicant-documents'] as const
 
-const getDocuments = async () =>
+// every applicant document row (exported for registration, which uploads the ID scan to its row)
+export const getDocuments = async () =>
   rowsOf(await api('/api/applicant-documents', { schema: listOf(documentRowSchema) })).map(toDocument)
 
 // the whole table, used by the KYC review queue
@@ -182,14 +184,16 @@ export type DocumentSave = {
   fileName: string
   mimeType: string
   uploadedBy: number
+  /** the picked file: sent to POST /api/applicant-documents/{id}/file once the record is saved */
+  file?: File | null
 }
 
-// TODO: the API has no file upload for applicant documents yet, so only the record is saved and the
-// path is where the file is expected to live, the same convention registration uses
+// saves the record (POST, or PUT when replacing), then uploads the file to it; the server stores the file
+// under a timestamped name and points file_path at it
 export function useSaveDocument() {
   return useMutation({
-    mutationFn: ({ id, applicantId, type, fileName, mimeType, uploadedBy }: DocumentSave) =>
-      api<unknown>(id ? `/api/applicant-documents/${id}` : '/api/applicant-documents', {
+    mutationFn: async ({ id, applicantId, type, fileName, mimeType, uploadedBy, file }: DocumentSave) => {
+      const res = await api<unknown>(id ? `/api/applicant-documents/${id}` : '/api/applicant-documents', {
         method: id ? 'PUT' : 'POST',
         body: {
           ...(id ? { id } : {}),
@@ -202,7 +206,12 @@ export function useSaveDocument() {
           uploadedBy,
           verified: false,
         },
-      }),
+      })
+      // the saved row's id (the answer is the row or { data: row }), then the file itself
+      const r = (res && typeof res === 'object' ? res : {}) as { id?: unknown; data?: { id?: unknown } }
+      const savedId = id ?? (typeof r.data?.id === 'number' ? r.data.id : typeof r.id === 'number' ? r.id : null)
+      if (file && savedId !== null) await uploadStoredFile({ kind: 'document', id: savedId }, file)
+    },
     onSuccess: () => queryClient.invalidateQueries({ queryKey: documentsKey }),
   })
 }

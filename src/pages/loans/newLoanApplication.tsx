@@ -1501,19 +1501,17 @@ export function NewLoanApplicationPage() {
     return created.id
   }
 
-  // the approval hierarchy sent with a save: the one picked here (Admin / "Change hierarchy" only) on every save;
-  // otherwise only on the last save before submitting, where the hierarchy in use is stamped on the loan so
-  // switching the default later does not reroute it
-  const withHierarchy = (body: ProgressBody, stepId: StepId): ProgressBody => {
-    if (hierarchyChoice !== null) return { ...body, approvePolicyId: hierarchyChoice }
-    if (stepId === 'review' && chosenHierarchy) return { ...body, approvePolicyId: chosenHierarchy.id }
-    return body
-  }
+  // the approval hierarchy, sent with every save (the backend now stores approvePolicyId at every stage): the one
+  // picked here (Admin / "Change hierarchy" only) or the hierarchy in use. The draft carries it from its first save,
+  // so the profile, Approvals and the dashboard all show the right route, and switching the default later does not
+  // reroute it
+  const withHierarchy = (body: ProgressBody): ProgressBody =>
+    chosenHierarchy ? { ...body, approvePolicyId: chosenHierarchy.id } : body
 
   // PUT /api/loan-applications/{id}/progress, with the stage to reopen on
   const persist = async (stepId: StepId): Promise<number> => {
     const id = await ensureDraft()
-    await saveLoanProgress(id, withHierarchy(progressBody(values, stepId), stepId))
+    await saveLoanProgress(id, withHierarchy(progressBody(values, stepId)))
     return id
   }
 
@@ -1701,7 +1699,7 @@ export function NewLoanApplicationPage() {
           : { ...prev, collateralRequired: false, collaterals: updated.collaterals },
       )
       // PUT /progress, so the application on the server no longer asks for this step
-      if (draftId !== null) await saveLoanProgress(draftId, withHierarchy(progressBody(updated, 'details'), 'details'))
+      if (draftId !== null) await saveLoanProgress(draftId, withHierarchy(progressBody(updated, 'details')))
       setNotice(kind === 'guarantor' ? 'The guarantors were removed.' : 'The collateral was removed.')
     })
   }

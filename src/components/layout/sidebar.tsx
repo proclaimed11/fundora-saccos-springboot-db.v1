@@ -361,11 +361,11 @@ export function Sidebar({
                         <>
                           <span
                             aria-hidden="true"
-                            className={`sub-nav-line absolute left-[47.5px] top-0 w-px ${isLastItem ? 'h-1/2' : 'h-full'} ${expandedOnly}`}
+                            className={`sub-nav-line absolute left-[47px] top-0 w-px ${isLastItem ? 'h-1/2' : 'h-full'} ${expandedOnly}`}
                           />
                           <span
                             aria-hidden="true"
-                            className={`sub-nav-dot absolute left-12 top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                            className={`sub-nav-dot absolute left-[47.5px] top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
                               isActive ? 'sub-nav-dot--active' : ''
                             } ${expandedOnly}`}
                           />

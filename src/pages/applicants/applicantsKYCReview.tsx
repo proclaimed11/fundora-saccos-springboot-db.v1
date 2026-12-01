@@ -2,7 +2,7 @@ import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { Badge, Button, Text } from '@mantine/core'
+import { ActionIcon, Badge, Text, Tooltip } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
@@ -137,16 +137,35 @@ export function KycReview() {
     },
     {
       accessor: 'id',
-      header: '',
+      header: 'Action',
       sortable: false,
-      align: 'right',
+      align: 'center',
+      width: 80,
+      // a compact icon button with a tooltip, centred in its own narrow column
       render: (a) =>
         canApprove ? (
-          <Button size="compact-xs" leftSection={<AppIcon name="contact-round" />} onClick={(e) => { e.stopPropagation(); setReviewing(a) }}>
-            Review
-          </Button>
+          <Tooltip label="Review KYC" withArrow openDelay={200}>
+            <ActionIcon
+              // just the icon: no box at rest, a faint tint only while hovered
+              variant="subtle"
+              color="brand"
+              size="xl"
+              radius="md"
+              aria-label={`Review KYC for ${a.name}`}
+              onClick={(e) => {
+                e.stopPropagation()
+                setReviewing(a)
+              }}
+            >
+              <AppIcon name="contact-round" size={22} strokeWidth={1.75} />
+            </ActionIcon>
+          </Tooltip>
         ) : (
-          <span className="text-xs text-gray-400">View only</span>
+          <Tooltip label="You can view, but not decide, KYC" withArrow openDelay={200}>
+            <span className="inline-flex text-gray-300" aria-label="View only">
+              <AppIcon name="lock-keyhole" size={15} />
+            </span>
+          </Tooltip>
         ),
       exportValue: () => '',
     },

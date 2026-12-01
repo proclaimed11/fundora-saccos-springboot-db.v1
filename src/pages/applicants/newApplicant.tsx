@@ -22,6 +22,8 @@ import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { ErrorState, LoadingState } from '../../components/pageState'
 import { ContractConfirmDialog } from '../loans/contractDialogs'
 import {
+  getIdentifications,
+  identificationKeys,
   saveAddressDetailsRequest,
   saveIdentificationRequest,
   savePersonalDetailsRequest,
@@ -31,6 +33,9 @@ import {
   useUpdateApplicant,
   verifyOtpRequest,
 } from '../../api/applicants'
+import { documentsKey, getDocuments } from '../../api/applicantRecords'
+import { uploadStoredFile } from '../../api/files'
+import { queryClient } from '../../api/queryClient'
 import { AFRICAN_NATIONALITIES } from './africanCountries'
 import { notifications } from '@mantine/notifications'
 
@@ -178,13 +183,31 @@ const addressBody = (applicantId: number, v: FormValues) => ({
   locationPin: v.locationPin.trim(),
 })
 
+// The identification step creates a NIDA row (applicant_identification) and an ID scan row (applicant_document);
+// the picked files are then sent to those rows so the server keeps the real files, not just their names.
+// The newest row of each kind for this applicant is the one this step just wrote.
+async function uploadIdentityFiles(applicantId: number, v: FormValues) {
+  const [ids, docs] = await Promise.all([getIdentifications(), getDocuments()])
+  const newest = <T extends { id: number }>(rows: T[]) => rows.reduce<T | null>((a, b) => (!a || b.id > a.id ? b : a), null)
+  const nidaRow = newest(ids.filter((i) => i.applicantId === applicantId && i.type === 'NIDA'))
+  const scanRow = newest(docs.filter((d) => d.applicantId === applicantId && d.type === 'ID scan'))
+  const uploads: Promise<void>[] = []
+  if (v.nidaDocument && nidaRow) uploads.push(uploadStoredFile({ kind: 'identification', id: nidaRow.id }, v.nidaDocument))
+  if (v.idScan && scanRow) uploads.push(uploadStoredFile({ kind: 'document', id: scanRow.id }, v.idScan))
+  await Promise.all(uploads)
+  // the profile and KYC screens read these lists, so they pick up the stored paths
+  void queryClient.invalidateQueries({ queryKey: identificationKeys.all })
+  void queryClient.invalidateQueries({ queryKey: documentsKey })
+}
+
 const identificationBody = (applicantId: number, v: FormValues) => ({
   applicantId,
   nationality: v.nationality.trim(),
   occupation: v.occupation.trim(),
   nidaNumber: v.nidaNumber.trim(),
-  // TODO: the API has no file upload yet, it only stores a path. The files are NOT sent,
-  //       only these paths. Replace them with the paths an upload endpoint returns.
+  // placeholders the API requires; the real files are uploaded to these rows right after this step
+  // (POST /api/applicant-identifications/{id}/file and /api/applicant-documents/{id}/file), which
+  // replaces each path with the stored, timestamped one
   nidaDocumentPath: `/uploads/${v.nidaDocument?.name ?? ''}`,
   tinNumber: v.tinNumber.trim() || undefined,
   idScanFilePath: `/uploads/${v.idScan?.name ?? ''}`,
@@ -552,8 +575,9 @@ export function NewApplicantPage() {
         await saveAddressDetailsRequest(addressBody(applicantId, values))
         setStatus('ADDRESS_DETAILS')
       } else {
-        // POST /api/onboarding/identification
+        // POST /api/onboarding/identification, then the files themselves to the rows it created
         await saveIdentificationRequest(identificationBody(applicantId, values))
+        await uploadIdentityFiles(applicantId, values)
         setStatus('PENDING_OTP')
       }
     }

@@ -190,10 +190,51 @@ export function OverviewTab({ view }: { view: ApplicationView }) {
     { label: 'Est. total repayable', value: formatTzs(Math.round(totalRepayable(a))) },
   ]
 
+  // A rejection stops the stepper where it happened: at Approval when a level rejected it (or the status history
+  // shows it was rejected from the approval stage), otherwise at Credit (the credit assessment rejected it)
+  const rejectedAtApproval =
+    a.status === 'REJECTED' &&
+    (view.levels.some((l) => l.decision === 'REJECTED') ||
+      view.history.some(
+        (h) => h.to.toUpperCase() === 'REJECTED' && ['CREDIT_APPROVED', 'PENDING_APPROVAL'].includes(h.from.toUpperCase()),
+      ))
+  const step = rejectedAtApproval ? 2 : STATUS[a.status].step
+
+  // why it was rejected, and who said so: the rejecting level's decision, else the credit assessment's
+  const rejectedLevel = view.levels.find((l) => l.decision === 'REJECTED')
+  const creditRejected = view.credit?.decision === 'REJECT' ? view.credit : null
+  const rejectedEntry = view.history.find((h) => h.to.toUpperCase() === 'REJECTED')
+  const rejection =
+    a.status !== 'REJECTED'
+      ? null
+      : rejectedLevel
+        ? {
+            where: `Rejected at Approval · Level ${rejectedLevel.levelNo} (${rejectedLevel.levelName})`,
+            reason: rejectedLevel.comments,
+            by: rejectedLevel.by,
+            role: rejectedLevel.role,
+            date: rejectedLevel.date,
+          }
+        : creditRejected
+          ? {
+              where: 'Rejected at the credit assessment',
+              reason: creditRejected.notes,
+              by: creditRejected.assessedByName,
+              role: '',
+              date: creditRejected.assessedAt,
+            }
+          : {
+              where: rejectedAtApproval ? 'Rejected at Approval' : 'Rejected',
+              reason: rejectedEntry?.remarks ?? '',
+              by: rejectedEntry?.by ?? '',
+              role: '',
+              date: rejectedEntry?.date ?? '',
+            }
+
   return (
     <div className="space-y-6">
       <Stepper
-        active={STATUS[a.status].step}
+        active={step}
         size="xs"
         color={a.status === 'REJECTED' ? 'red' : 'brand'}
         className={`app-stepper${a.status === 'REJECTED' ? ' app-stepper-danger' : ''}`}
@@ -204,6 +245,25 @@ export function OverviewTab({ view }: { view: ApplicationView }) {
         <Stepper.Step label="Contract" {...stepIcon('pen-line')} />
         <Stepper.Step label="Loan" {...stepIcon('banknote')} />
       </Stepper>
+
+      {/* a rejected loan says why, and who decided it, before anything else */}
+      {rejection && (
+        <Alert color="red" variant="light" icon={<AppIcon name="circle-x" />} title={rejection.where}>
+          <Text size="sm" className="text-slate-800">
+            {rejection.reason ? `“${rejection.reason}”` : 'No reason was recorded with this decision.'}
+          </Text>
+          {(rejection.by || rejection.date) && (
+            <Text size="xs" c="dimmed" mt={4}>
+              {[
+                rejection.by && `By ${rejection.by}${rejection.role ? ` (${rejection.role})` : ''}`,
+                rejection.date && dayjs(rejection.date).isValid() ? dayjs(rejection.date).format('MMM D, YYYY · HH:mm') : '',
+              ]
+                .filter(Boolean)
+                .join(' · ')}
+            </Text>
+          )}
+        </Alert>
+      )}
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
         {tiles.map((t) => (

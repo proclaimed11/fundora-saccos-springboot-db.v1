@@ -5,7 +5,6 @@ import { Alert, Badge, Button, Modal, Text, Textarea } from '@mantine/core'
 import { STATUS, type Applicant } from './applicantsData'
 import {
   checkReturningKycRequest,
-  fileUrl,
   useIdentifications,
   useKycDecision,
   useVerifyIdentification,
@@ -14,10 +13,12 @@ import { useApplicantDocuments } from '../../api/applicantRecords'
 import { useAuth } from '../../auth/authContext'
 import { isImage } from './documentDialogs'
 import { notifications } from '@mantine/notifications'
+import { DocumentViewer } from '../../components/documentViewer'
+import type { StoredFile } from '../../api/files'
 
-type FileOnRecord = { key: string; name: string; fileName: string; path: string }
+// a file on the applicant's record and where the server keeps it (loaded with the login token when viewed)
+type FileOnRecord = { key: string; name: string; fileName: string; path: string; stored: StoredFile }
 type ReturningResult = { valid: boolean; message: string; expiresAt: string | null }
-const isPdf = (name: string) => /\.pdf$/i.test(name)
 
 
 export type KycDecision = 'APPROVED' | 'REJECTED'
@@ -54,10 +55,17 @@ export function KycDecisionDialog({ applicant, onClose, onDecided }: KycDecision
         name: `${i.type} document`,
         path: i.documentPath as string,
         fileName: (i.documentPath as string).split('/').pop() ?? '',
+        stored: { kind: 'identification' as const, id: i.id },
       })),
     ...documents
       .filter((d) => d.filePath)
-      .map((d) => ({ key: `doc-${d.id}`, name: d.type, path: d.filePath, fileName: d.fileName })),
+      .map((d) => ({
+        key: `doc-${d.id}`,
+        name: d.type,
+        path: d.filePath,
+        fileName: d.fileName,
+        stored: { kind: 'document' as const, id: d.id },
+      })),
   ]
 
   // POST /api/onboarding/identification/verify, from inside the review
@@ -378,47 +386,13 @@ export function KycDecisionDialog({ applicant, onClose, onDecided }: KycDecision
         )}
       </Modal>
 
-      {/* document preview, the backend serves the stored file at its path */}
-      <Modal opened={preview !== null} onClose={() => setPreview(null)} title={preview?.name ?? ''} size="lg" centered>
-        {preview && (
-          <div className="space-y-3">
-            {isImage(preview.fileName) ? (
-              <div className="flex justify-center rounded-md bg-gray-50 p-2">
-                <img src={fileUrl(preview.path)} alt={preview.fileName} className="max-h-[56vh] object-contain" />
-              </div>
-            ) : isPdf(preview.fileName) ? (
-              <iframe
-                title={preview.fileName}
-                src={fileUrl(preview.path)}
-                className="h-[60vh] w-full rounded-md border border-gray-200"
-              />
-            ) : (
-              <div className="flex h-48 flex-col items-center justify-center gap-2 rounded-md bg-gray-50 text-center">
-                <AppIcon name="file" className="text-gray-300" size={36} />
-                <Text size="sm" c="dimmed">
-                  This file type cannot be previewed here.
-                </Text>
-              </div>
-            )}
-            <div className="flex items-center justify-between gap-2">
-              <Text size="xs" c="dimmed" className="truncate">
-                {preview.fileName}
-              </Text>
-              <Button
-                size="xs"
-                variant="default"
-                component="a"
-                href={fileUrl(preview.path)}
-                target="_blank"
-                rel="noopener noreferrer"
-                leftSection={<AppIcon name="external-link" />}
-              >
-                Open in new tab
-              </Button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      {/* document preview: the shared viewer loads the stored file with the login token */}
+      <DocumentViewer
+        document={
+          preview ? { title: preview.name, fileName: preview.fileName, stored: preview.stored } : null
+        }
+        onClose={() => setPreview(null)}
+      />
     </>
   )
 }

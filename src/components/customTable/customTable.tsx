@@ -1,5 +1,5 @@
 import { AppIcon } from '../appIcon'
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   ActionIcon,
   Badge,
@@ -326,7 +326,8 @@ function FilterTitle({
           <ActionIcon
             size="xs"
             variant={active ? 'filled' : 'subtle'}
-            color={active ? 'dark' : 'gray'}
+            // an active filter fills with the theme colour (was black)
+            color={active ? 'brand' : 'gray'}
             aria-label={`Filter ${label}`}
             onClick={(e) => {
               e.stopPropagation() // don't trigger column sorting
@@ -344,13 +345,28 @@ function FilterTitle({
   )
 }
 
+// Sort indicators: two tiny, separate pointed triangles (up over down) instead of the double arrow.
+// Unsorted: both a soft grey. Sorted: the upper one in the theme colour; the table turns the icon 180° for a
+// descending sort, so the coloured triangle then points down.
+function SortTriangles({ active }: { active: boolean }) {
+  return (
+    <svg width="8" height="12" viewBox="0 0 8 12" aria-hidden="true" className="block">
+      <path d="M4 0.5 L7.5 4.5 H0.5 Z" fill={active ? 'var(--app-brand)' : '#c4c9d1'} />
+      <path d="M4 11.5 L0.5 7.5 H7.5 Z" fill="#c4c9d1" />
+    </svg>
+  )
+}
+const SORT_ICONS = { sorted: <SortTriangles active />, unsorted: <SortTriangles active={false} /> }
+
 // every size-dependent value lives here, and is used in the DataTable below
+// text: the cell text, one notch larger than the size's base (was xs 12 / xs 12 / sm 14 / sm 14 / md 16);
+// head: the header text, also a little larger. The row padding (py / px) is unchanged
 const SIZES = {
-  xs: { fz: 'xs', text: 'xs', py: 6,  px: 'sm', head: 12, pagination: 'xs' },
-  sm: { fz: 'sm', text: 'xs', py: 10, px: 'md', head: 13, pagination: 'sm' },
-  md: { fz: 'md', text: 'sm', py: 14, px: 'md', head: 14, pagination: 'md' },
-  lg: { fz: 'lg', text: 'sm', py: 18, px: 'lg', head: 15, pagination: 'md' },
-  xl: { fz: 'xl', text: 'md', py: 22, px: 'xl', head: 16, pagination: 'md' },
+  xs: { fz: 'xs', text: '12.5px', py: 6,  px: 'sm', head: 12.5, pagination: 'xs' },
+  sm: { fz: 'sm', text: '13px',   py: 10, px: 'md', head: 13.5, pagination: 'sm' },
+  md: { fz: 'md', text: '15px',   py: 14, px: 'md', head: 14.5, pagination: 'md' },
+  lg: { fz: 'lg', text: '15px',   py: 18, px: 'lg', head: 15.5, pagination: 'md' },
+  xl: { fz: 'xl', text: '16.5px', py: 22, px: 'xl', head: 16.5, pagination: 'md' },
 } as const
 
 /* ====================== the table ====================== */
@@ -384,7 +400,8 @@ export function CustomTable<T extends object>({
 
   verticalBorders = false,
   horizontalBorders = true,
-  outerBorder = false,
+  // a very faint frame around the whole table (the reference style); a page can turn it off
+  outerBorder = true,
   striped = false,
   highlightOnHover = true,
   maxHeight,
@@ -407,6 +424,8 @@ export function CustomTable<T extends object>({
   const [dateRanges, setDateRanges] = useState<Record<string, DateRange>>({})
   const [page, setPage] = useState(1)
   const [pageSize, setPageSize] = useState(pageSizeProp)
+  // a unique id per table, so the "Search" label points at its own box (pages can show several tables)
+  const searchId = useId()
   const [sortStatus, setSortStatus] = useState<DataTableSortStatus<T>>(() => {
     if (defaultSort === null) return { columnAccessor: '__none__', direction: 'asc' }
     if (defaultSort) {
@@ -745,13 +764,24 @@ export function CustomTable<T extends object>({
       {showToolbar && (
         <Group justify="space-between" align="flex-start" gap="xs">
           <Group gap="xs">
+            {/* the search box: a small magnifier inside on the left, "Search field" as the placeholder,
+                a light border (like the reference) */}
             {searchInput && (
               <TextInput
+                id={searchId}
                 size="xs"
-                placeholder={searchPlaceholder}
+                // every table shows the same hint; the page's own wording is kept as the box's spoken name
+                aria-label={searchPlaceholder}
+                placeholder="Search field"
+                leftSection={<AppIcon name="search" size={13} strokeWidth={1.75} />}
+                leftSectionPointerEvents="none"
                 value={search}
                 onChange={(e) => setSearch(e.currentTarget.value)}
-                w={240}
+                w={280}
+                classNames={{ input: 'border-slate-200 placeholder:text-slate-400' }}
+                // the typed text and the placeholder a little larger than the xs default (12px)
+                // the magnifier's outline takes the theme colour
+                styles={{ input: { fontSize: 13.5 }, section: { color: 'var(--app-brand)' } }}
               />
             )}
 
@@ -908,14 +938,16 @@ export function CustomTable<T extends object>({
       )}
 
       <DataTable
+        // custom-table: lets src/index.css lift the small text pages draw inside cells (see .custom-table)
+        className="custom-table"
         fz={s.fz}
         verticalSpacing={s.py}
         horizontalSpacing={s.px}
         striped={striped}
         highlightOnHover={highlightOnHover}
         withTableBorder={outerBorder}
-        borderColor="#e9ecef"
-        borderRadius="sm"
+        borderColor="#eceef1"
+        borderRadius="md"
         withColumnBorders={verticalBorders}
         withRowBorders={horizontalBorders}
         rowBorderColor="#e9ecef"
@@ -926,11 +958,13 @@ export function CustomTable<T extends object>({
         paginationSize={s.pagination}
         fetching={loading}
         styles={{
+          // a very faint greyish white, grey medium-weight labels and a hairline underneath;
+          // solid, so rows don't show through when the header sticks
           header: {
-            color: '#1f2937', // dark, clearly readable
+            color: '#374151', // dark slate: sharper than grey, same weight
             fontSize: s.head,
-            fontWeight: 600,
-            backgroundColor: '#fff', // solid, so rows don't show through when the header is sticky
+            fontWeight: 500,
+            backgroundColor: '#fcfcfd',
             borderBottom: '1px solid #e9ecef',
           },
         }}
@@ -939,6 +973,7 @@ export function CustomTable<T extends object>({
         columns={tableColumns}
         sortStatus={sortStatus}
         onSortStatusChange={setSortStatus}
+        sortIcons={SORT_ICONS}
         {...selectionProps}
         {...paginationProps}
         rowClassName={

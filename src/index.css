@@ -3,7 +3,7 @@
 
 html {
   /* every rem size (Mantine and Tailwind) scales from this; was 14.29px, about 5% smaller now */
-  font-size: 14.7px;
+  font-size: 15.7px;
 }
 
 @theme {
@@ -497,8 +497,9 @@ html {
 
 /* the dot sits on the line; its ring is the row's own background, so the line looks cut around it */
 .sub-nav-dot {
-  width: 6px;
-  height: 6px;
+  /* odd sizes (5px, and 7px when active) so the dot's centre lands on the same pixel as the 1px line under it */
+  width: 5px;
+  height: 5px;
   /* a soft, muted dot (the current page's dot stays full theme colour) */
   background: color-mix(in srgb, var(--app-sidebar-muted) 50%, var(--app-sidebar-background));
   box-shadow: 0 0 0 2px var(--app-sidebar-background);
@@ -547,21 +548,28 @@ html {
   font-weight: 300;
 }
 
-.rail-menu__item[data-hovered] {
+.rail-menu__item:hover,
+.rail-menu__item:focus-visible,
+.rail-menu__item[data-menu-active] {
+  /* this Mantine marks a hovered / keyboard-selected item with :hover, :focus and data-menu-active */
   background: var(--app-sidebar-highlight);
   color: var(--app-sidebar-highlight-text);
 }
 
 /* the current page: a soft wash of the theme colour, the text in the theme colour (lighter on the dark sidebar) */
 .rail-menu__item--active,
-.rail-menu__item--active[data-hovered] {
+.rail-menu__item--active:hover,
+.rail-menu__item--active:focus-visible,
+.rail-menu__item--active[data-menu-active] {
   background: color-mix(in srgb, var(--app-brand) 14%, var(--app-sidebar-background));
   color: var(--app-brand);
   font-weight: 400;
 }
 
 [data-sidebar='dark'] .rail-menu__item--active,
-[data-sidebar='dark'] .rail-menu__item--active[data-hovered] {
+[data-sidebar='dark'] .rail-menu__item--active:hover,
+[data-sidebar='dark'] .rail-menu__item--active:focus-visible,
+[data-sidebar='dark'] .rail-menu__item--active[data-menu-active] {
   background: color-mix(in srgb, var(--app-brand) 22%, var(--app-sidebar-background));
   color: color-mix(in srgb, var(--app-brand) 55%, #ffffff);
 }
@@ -573,15 +581,52 @@ html {
   background: color-mix(in srgb, var(--app-sidebar-muted) 55%, var(--app-sidebar-background));
 }
 
-.rail-menu__item[data-hovered] .rail-menu__dot {
+.rail-menu__item:hover .rail-menu__dot,
+.rail-menu__item[data-menu-active] .rail-menu__dot {
   background: var(--app-brand);
 }
 
 .rail-menu__dot--active,
-.rail-menu__item[data-hovered] .rail-menu__dot--active {
+.rail-menu__item:hover .rail-menu__dot--active,
+.rail-menu__item[data-menu-active] .rail-menu__dot--active {
   width: 8px;
   height: 8px;
   background: var(--app-brand);
+}
+
+
+/* ---------- custom tables: larger text inside cells (src/components/customTable/customTable.tsx) ---------- */
+/* Many pages draw their own two-line cells (name + number, phone + email) in small fixed sizes. Inside a table's
+   body those sizes go up one step, so every table reads the same without editing each page. Badges are untouched. */
+
+/* compact rows: the header and the body rows use the same, reduced top/bottom padding (about 50% of the
+   table's size setting), so a one-line row is as tall as the header. Font sizes are untouched */
+.custom-table thead th,
+.custom-table tbody td {
+  padding-top: calc(var(--table-vertical-spacing) * 0.5);
+  padding-bottom: calc(var(--table-vertical-spacing) * 0.5);
+}
+
+.custom-table tbody td .text-xs,
+.custom-table tbody td .mantine-Text-root[data-size='xs'] {
+  font-size: 13.5px;
+  line-height: 1.35;
+}
+
+.custom-table tbody td .text-\[11px\],
+.custom-table tbody td .text-\[11\.5px\] {
+  font-size: 12.5px;
+  line-height: 1.35;
+}
+
+.custom-table tbody td .text-\[10px\],
+.custom-table tbody td .text-\[10\.5px\] {
+  font-size: 11.5px;
+}
+
+.custom-table tbody td .text-sm,
+.custom-table tbody td .mantine-Text-root[data-size='sm'] {
+  font-size: 14.5px;
 }
 
 

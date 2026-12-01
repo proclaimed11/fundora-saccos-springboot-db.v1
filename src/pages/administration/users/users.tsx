@@ -1,5 +1,6 @@
 import { AppIcon } from '../../../components/appIcon'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
+import { notifications } from '@mantine/notifications'
 import { useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
@@ -21,7 +22,16 @@ import { useMinPasswordLength } from '../../../api/security'
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 type TabKey = 'all' | 'active' | 'inactive'
-type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
+// the result of an action, shown as a top-right notification
+type Tone = 'success' | 'info' | 'error'
+const TONE = {
+  success: { color: 'brand', icon: 'circle-check' },
+  info: { color: 'blue', icon: 'info' },
+  error: { color: 'red', icon: 'circle-x' },
+} as const
+function notify(tone: Tone, title: string, message: string) {
+  notifications.show({ color: TONE[tone].color, title, message, icon: <AppIcon name={TONE[tone].icon} size={16} /> })
+}
 type DialogState =
   | { kind: 'create' }
   | { kind: 'edit' | 'password' | 'status' | 'twofa' | 'delete'; id: number }
@@ -209,17 +219,9 @@ export function UsersPage() {
 
   const [tab, setTab] = useState<TabKey>('all')
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
   // an error from the API shown inside the open dialog
   const [dialogError, setDialogError] = useState<string | null>(null)
   const { canCreate, canEdit, canDelete } = usePageAccess('administration', 'users')
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const roles = useMemo(() => rolesQuery.data ?? [], [rolesQuery.data])
   const roleNames = roles.filter((r) => r.isActive).map((r) => r.name)
@@ -296,7 +298,7 @@ export function UsersPage() {
           isTwoFactorEnabled: false,
           passwordHash: input.password,
         })
-        setNotice({ color: 'green', text: `User ${input.username} was created.` })
+        notify('success', 'User created', `${input.username} can now sign in.`)
       } else if (dialogUser) {
         await update.mutateAsync({
           id: dialogUser.id,
@@ -310,7 +312,7 @@ export function UsersPage() {
             roleId,
           }),
         })
-        setNotice({ color: 'green', text: `User ${input.username} was updated.` })
+        notify('success', 'User updated', `${input.username}'s details were saved.`)
       }
       setDialog(null)
     } catch (err) {
@@ -323,12 +325,13 @@ export function UsersPage() {
     if (dialogUser.active && blockReason(dialogUser)) return
     try {
       await update.mutateAsync({ id: dialogUser.id, body: userBody(dialogUser, { isActive: !dialogUser.active }) })
-      setNotice({
-        color: 'blue',
-        text: `${dialogUser.name} was ${dialogUser.active ? 'deactivated and can no longer sign in' : 'activated'}.`,
-      })
+      notify(
+        'info',
+        dialogUser.active ? 'User deactivated' : 'User activated',
+        `${dialogUser.name} ${dialogUser.active ? 'can no longer sign in' : 'can sign in again'}.`,
+      )
     } catch (err) {
-      setNotice({ color: 'red', text: messageOf(err, 'Could not change the status.') })
+      notify('error', 'Status not changed', messageOf(err, 'Could not change the status.'))
     }
     setDialog(null)
   }
@@ -340,12 +343,13 @@ export function UsersPage() {
         id: dialogUser.id,
         body: userBody(dialogUser, { isTwoFactorEnabled: !dialogUser.twoFactor }),
       })
-      setNotice({
-        color: 'blue',
-        text: `Two-factor sign-in is now ${dialogUser.twoFactor ? 'off' : 'on'} for ${dialogUser.name}.`,
-      })
+      notify(
+        'info',
+        dialogUser.twoFactor ? 'Two-factor turned off' : 'Two-factor turned on',
+        `Two-factor sign-in is now ${dialogUser.twoFactor ? 'off' : 'on'} for ${dialogUser.name}.`,
+      )
     } catch (err) {
-      setNotice({ color: 'red', text: messageOf(err, 'Could not change two-factor sign-in.') })
+      notify('error', 'Two-factor not changed', messageOf(err, 'Could not change two-factor sign-in.'))
     }
     setDialog(null)
   }
@@ -356,7 +360,7 @@ export function UsersPage() {
     try {
       // the API checks the length and hashes the plain password
       await update.mutateAsync({ id: dialogUser.id, body: userBody(dialogUser, { passwordHash: password }) })
-      setNotice({ color: 'green', text: `The password for ${dialogUser.name} was reset.` })
+      notify('success', 'Password reset', `${dialogUser.name}'s password was changed.`)
       setDialog(null)
     } catch (err) {
       setDialogError(messageOf(err, 'Could not reset the password.'))
@@ -367,13 +371,14 @@ export function UsersPage() {
     if (!dialogUser || deleteBlock(dialogUser)) return
     try {
       await remove.mutateAsync(dialogUser.id)
-      setNotice({ color: 'blue', text: `User ${dialogUser.name} was deleted.` })
+      notify('info', 'User deleted', `${dialogUser.name} was removed.`)
       if (selected?.id === dialogUser.id) closeView()
     } catch (err) {
-      setNotice({
-        color: 'red',
-        text: `${messageOf(err, 'Could not delete the user.')} A user with sessions or history may need to be deactivated instead.`,
-      })
+      notify(
+        'error',
+        'User not deleted',
+        `${messageOf(err, 'Could not delete the user.')} A user with sessions or history may need to be deactivated instead.`,
+      )
     }
     setDialog(null)
   }
@@ -538,17 +543,6 @@ export function UsersPage() {
     >
       <PageState loading={loading} error={loadError ? messageOf(loadError, 'Could not load the users.') : null} onRetry={retry}>
         <div className="space-y-4">
-          {notice && (
-            <Alert
-              color={notice.color}
-              variant="light"
-              withCloseButton
-              onClose={() => setNotice(null)}
-              icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : notice.color === 'red' ? 'circle-x' : 'info'} />}
-            >
-              <Text size="sm">{notice.text}</Text>
-            </Alert>
-          )}
 
           {noRole.length > 0 && (
             <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
@@ -651,6 +645,8 @@ export function UsersPage() {
             : `Activate ${dialogUser?.name ?? 'this user'}? They will be able to sign in again.`
         }
         confirmLabel={dialogUser?.active ? 'Deactivate' : 'Activate'}
+        // deactivating takes access away, so its button is red; activating stays green
+        danger={!!dialogUser?.active}
         onClose={() => setDialog(null)}
         onConfirm={toggleStatus}
       />
@@ -673,6 +669,7 @@ export function UsersPage() {
         title="Delete user"
         message={`Delete ${dialogUser?.name ?? 'this user'} (@${dialogUser?.username ?? ''})? This cannot be undone. To keep their history, deactivate them instead.`}
         confirmLabel="Delete user"
+        danger
         onClose={() => setDialog(null)}
         onConfirm={removeUser}
       />
