@@ -413,78 +413,52 @@ html {
 
 
 /* ---------- sidebar icon chips: the small boxes behind the menu icons (src/components/layout/sidebar.tsx) ---------- */
-/* A clean white chip that pops off the light sidebar (the dark sidebar has its own version below): a hairline edge with a hint of the theme colour,
-   a soft drop shadow and a thin top highlight. The icon inside is drawn in the theme colour so it reads on white. */
+/* Flat, no shadow: a plain neutral grey border around the chip and the icon in the theme colour.
+   The light sidebar uses a white chip, the dark sidebar a slate one (below). */
 
 .sidebar-icon-box {
   background: #ffffff;
-  /* a hairline edge: half a pixel on sharp (high-density) screens; standard screens round it up to 1px,
-     so the colour is kept light as well */
-  border: 0.5px solid color-mix(in srgb, var(--app-brand) 8%, #eef0f3);
-  box-shadow:
-    0 1px 1px rgb(0 0 0 / 5%),
-    0 1px 2px color-mix(in srgb, var(--app-brand) 3%, transparent),
-    inset 0 1px 0 rgb(255 255 255 / 45%);
-  transition: border-color 150ms ease, box-shadow 150ms ease, transform 150ms ease;
+  /* a plain neutral grey edge (not the theme colour) */
+  border: 1px solid #e5e7eb;
+  box-shadow: none;
+  transition: border-color 150ms ease, background-color 150ms ease;
 }
 
-/* the icon on the white chip (wins over the row's text colour, which is light on the dark sidebar) */
+/* the icon in the theme colour (wins over the row's text colour) */
 .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
   color: var(--app-brand);
   opacity: 1;
 }
 
-/* hovering the row lifts the chip a little more, with a soft theme-coloured glow */
+/* hover: the grey border darkens a little; still no shadow */
 .group:hover .sidebar-icon-box:not(.sidebar-icon-box--active) {
-  border-color: color-mix(in srgb, var(--app-brand) 40%, #e5e7eb);
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 5%),
-    0 1px 4px color-mix(in srgb, var(--app-brand) 7%, transparent),
-    inset 0 1px 0 rgb(255 255 255 / 45%);
-  transform: translateY(-1px);
+  border-color: #d1d5db;
 }
 
-/* the dark sidebar: pure white glares there, so the chip is a flat slate tile a few shades lighter than the sidebar,
-   with a neutral edge and a soft shadow; the icon is a lighter tint of the theme colour */
+/* the dark sidebar: a flat slate chip with a plain, slightly lighter slate border and a calm icon tint */
 [data-sidebar='dark'] .sidebar-icon-box {
-  /* flat slate, neutral hairline edge: no theme colour in the tile itself, so nothing glows inside it */
   background: #3c485b;
-  /* the dark sidebar keeps a full 1px edge (the light sidebar uses a half-pixel hairline) */
-  border-width: 1px;
-  border-color: rgb(255 255 255 / 9%);
-  box-shadow:
-    0 1px 1px rgb(0 0 0 / 11%),
-    0 1px 2px rgb(0 0 0 / 6%);
+  /* solid colours only (no see-through mix), so nothing behind shows through the chip or its edge */
+  border-color: #4b5668;
+  box-shadow: none;
 }
 
 [data-sidebar='dark'] .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
-  /* a muted tint of the theme colour: mostly soft grey-blue, so the icon reads calm on the slate tile */
+  /* a calm tint, mostly soft grey-blue with a little theme colour, so nothing glows on the dark chip */
   color: color-mix(in srgb, var(--app-brand) 25%, #cbd5e1);
 }
 
 [data-sidebar='dark'] .group:hover .sidebar-icon-box:not(.sidebar-icon-box--active) {
-  /* hover: a shade lighter, and only now a hint of the theme colour on the edge */
   background: #434f63;
-  border-color: color-mix(in srgb, var(--app-brand) 35%, rgb(255 255 255 / 8%));
-  box-shadow:
-    0 1px 2px rgb(0 0 0 / 11%),
-    0 1px 4px rgb(0 0 0 / 7%);
+  border-color: #566275;
 }
 
-/* the current page: filled with the brand colour and a soft brand glow (on both sidebars) */
+/* the current page: filled with the theme colour, no shadow (on both sidebars) */
 .sidebar-icon-box--active,
 [data-sidebar='dark'] .sidebar-icon-box--active {
   background: var(--app-brand);
-  border-color: transparent;
-  box-shadow:
-    0 1px 3px color-mix(in srgb, var(--app-brand) 11%, transparent),
-    inset 0 1px 0 rgb(255 255 255 / 10%);
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .group:hover .sidebar-icon-box {
-    transform: none;
-  }
+  border-color: var(--app-brand);
+  box-shadow: none;
 }
 
 
@@ -524,6 +498,17 @@ html {
 }
 
 
+/* inside the highlighted block of the current section, the dots' ring matches the block's colour */
+.sub-nav-group .sub-nav-dot {
+  box-shadow: 0 0 0 2px var(--app-sidebar-highlight);
+}
+.sub-nav-group .sub-nav-dot--active {
+  box-shadow:
+    0 0 0 2px var(--app-sidebar-highlight),
+    0 0 0 3px color-mix(in srgb, var(--app-brand) 28%, transparent);
+}
+
+
 /* ---------- the collapsed rail's pop-up menus (sidebar.tsx RailSection): the sidebar's own colours ---------- */
 /* built from the --app-sidebar-* variables, so a dark sidebar gets a dark menu and a light sidebar a light one */
 
@@ -546,6 +531,13 @@ html {
   color: var(--app-sidebar-text);
   font-size: 13.25px;
   font-weight: 300;
+  /* the same rounded pill as the full sidebar's rows */
+  border-radius: 6px;
+}
+
+/* a tiny gap between rows, so a hovered row never looks joined to the current one (as in the full sidebar) */
+.rail-menu__item + .rail-menu__item {
+  margin-top: 3px;
 }
 
 .rail-menu__item:hover,
@@ -556,22 +548,18 @@ html {
   color: var(--app-sidebar-highlight-text);
 }
 
-/* the current page: a soft wash of the theme colour, the text in the theme colour (lighter on the dark sidebar) */
+/* the current page: the same highlight as the full sidebar's current row (was a theme-coloured wash) */
 .rail-menu__item--active,
 .rail-menu__item--active:hover,
 .rail-menu__item--active:focus-visible,
-.rail-menu__item--active[data-menu-active] {
-  background: color-mix(in srgb, var(--app-brand) 14%, var(--app-sidebar-background));
-  color: var(--app-brand);
-  font-weight: 400;
-}
-
+.rail-menu__item--active[data-menu-active],
 [data-sidebar='dark'] .rail-menu__item--active,
 [data-sidebar='dark'] .rail-menu__item--active:hover,
 [data-sidebar='dark'] .rail-menu__item--active:focus-visible,
 [data-sidebar='dark'] .rail-menu__item--active[data-menu-active] {
-  background: color-mix(in srgb, var(--app-brand) 22%, var(--app-sidebar-background));
-  color: color-mix(in srgb, var(--app-brand) 55%, #ffffff);
+  background: var(--app-sidebar-highlight);
+  color: var(--app-sidebar-highlight-text);
+  font-weight: 400;
 }
 
 /* the small dot before each link, like the full sidebar's stepper */

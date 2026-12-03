@@ -90,7 +90,7 @@ function RailSection({
         <UnstyledButton
           aria-label={section.label}
           title={section.label}
-          className={`group relative flex w-full items-center justify-center py-[5px] transition-colors hover:bg-sidebar-highlight ${
+          className={`group relative mx-2 w-[calc(100%-1rem)] rounded-md flex items-center justify-center py-[5px] transition-colors hover:bg-sidebar-highlight ${
             here ? 'bg-sidebar-highlight' : ''
           } ${className}`}
         >
@@ -112,7 +112,6 @@ function RailSection({
               </span>
             )}
           </span>
-          {here && <span aria-hidden="true" className="absolute inset-y-0 left-0 w-1 bg-sidebar-indicator" />}
         </UnstyledButton>
       </Menu.Target>
       <Menu.Dropdown>
@@ -258,11 +257,14 @@ export function Sidebar({
               const foldable = foldingOn && section.items.length >= 2
               const isOpen = !foldable || !!openSections[section.label]
               const keys = section.items.map((i) => i.key)
+              // the open section holding the current page: its main nav and sub navs share one highlighted block
+              const grouped = foldable && isOpen && keys.includes(active)
               // the group label (Overview, Operations...) goes above the first visible section of each group
               const startsGroup = index === 0 || sections[index - 1].group !== section.group
               return (
               // groups are set apart by space and their label (no lines in the full sidebar)
-              <div key={section.label} className={startsGroup ? 'mt-5 first:mt-2' : ''}>
+              // a tiny 3px gap between main navs, so a hovered row never looks joined to the highlighted block above it
+              <div key={section.label} className={startsGroup ? 'mt-5 first:mt-2' : 'mt-[3px]'}>
                 {startsGroup && (
                   <>
                     {/* small uppercase label in the full sidebar, a thin divider on the icon rail */}
@@ -287,10 +289,22 @@ export function Sidebar({
                   <UnstyledButton
                     onClick={() => toggleSection(section.label)}
                     aria-expanded={isOpen}
-                    className={`group flex w-full items-center gap-3 px-5 py-[5px] text-left text-sidebar-text transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${expandedOnly}`}
+                    // the section holding the current page shows the same active state as a single nav (Dashboard):
+                    // the highlighted pill and the filled theme-coloured icon chip
+                    className={`group flex ml-3.5 mr-2 w-[calc(100%-22px)] rounded-md items-center gap-3 pl-1.5 pr-3 py-[5px] text-left transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${
+                      keys.includes(active) ? 'bg-sidebar-highlight text-sidebar-highlight-text' : 'text-sidebar-text'
+                    } ${grouped ? 'rounded-b-none' : ''} ${expandedOnly}`}
                   >
-                    <span className="sidebar-icon-box flex h-6 w-6 shrink-0 items-center justify-center rounded-md">
-                      <AppIcon name={section.icon ?? 'file'} strokeWidth={1.5} className="w-4 opacity-90" />
+                    <span
+                      className={`sidebar-icon-box flex h-6 w-6 shrink-0 items-center justify-center rounded-md ${
+                        keys.includes(active) ? 'sidebar-icon-box--active' : ''
+                      }`}
+                    >
+                      <AppIcon
+                        name={section.icon ?? 'file'}
+                        strokeWidth={1.5}
+                        className={`w-4 ${keys.includes(active) ? 'text-white' : ''}`}
+                      />
                     </span>
                     <Text
                       size="14px"
@@ -327,7 +341,7 @@ export function Sidebar({
                 <div
                   className={`grid grid-rows-[1fr] transition-[grid-template-rows,visibility] duration-200 ${
                     foldable ? expandedOnly : ''
-                  } ${
+                  } ${grouped ? 'sub-nav-group ml-3.5 mr-2 rounded-b-md bg-sidebar-highlight pb-1' : ''} ${
                     isOpen
                       ? ''
                       : `${!collapsed ? 'lg:invisible lg:grid-rows-[0fr]' : ''} ${open ? 'max-lg:invisible max-lg:grid-rows-[0fr]' : ''}`
@@ -344,14 +358,26 @@ export function Sidebar({
                       aria-current={isActive ? 'page' : undefined}
                       title={item.label}
                       // a sub nav (inside a foldable section) is indented under its main nav and a bit tighter
-                      className={`group relative ml-0 flex w-full items-center rounded-none text-left transition-colors ${
-                        foldable ? 'gap-2 py-[7px] pl-16 pr-5' : 'gap-3 px-5 py-[5px]'
+                      // inset from the sidebar edges with rounded corners, so the hover / current-page highlight
+                      // is a soft pill (no bar on the left edge any more)
+                      // the highlight starts 6px before the icon chip; on the icon rail it is centred instead
+                      className={`group relative ${
+                        grouped ? 'w-full' : 'ml-3.5 mr-2 w-[calc(100%-22px)]'
+                      } rounded-md flex items-center text-left transition-colors ${
+                        foldable ? 'gap-2 py-[7px] pl-[50px] pr-3' : 'gap-3 pl-1.5 pr-3 py-[5px]'
+                      } ${collapsed ? 'lg:mx-2 lg:w-[calc(100%-1rem)]' : ''} ${
+                        !open ? 'max-lg:mx-2 max-lg:w-[calc(100%-1rem)]' : ''
                       } ${
                         collapsed ? 'lg:justify-center lg:px-0' : ''
                       } ${!open ? 'max-lg:justify-center max-lg:px-0' : ''} ${
-                        isActive
-                          ? 'bg-sidebar-highlight text-sidebar-highlight-text'
-                          : 'text-sidebar-text hover:bg-sidebar-highlight hover:text-sidebar-highlight-text'
+                        grouped
+                          ? // inside the highlighted block: the current page reads by its text and dot, hover by its text
+                            isActive
+                            ? 'text-sidebar-highlight-text'
+                            : 'text-sidebar-text hover:text-sidebar-highlight-text'
+                          : isActive
+                            ? 'bg-sidebar-highlight text-sidebar-highlight-text'
+                            : 'text-sidebar-text hover:bg-sidebar-highlight hover:text-sidebar-highlight-text'
                       }`}
                     >
                       {/* sub navs in the full sidebar: an indented line (48px in, past the main nav's icon) with a dot on it for
@@ -361,11 +387,11 @@ export function Sidebar({
                         <>
                           <span
                             aria-hidden="true"
-                            className={`sub-nav-line absolute left-[47px] top-0 w-px ${isLastItem ? 'h-1/2' : 'h-full'} ${expandedOnly}`}
+                            className={`sub-nav-line absolute left-[33px] top-0 w-px ${isLastItem ? 'h-1/2' : 'h-full'} ${expandedOnly}`}
                           />
                           <span
                             aria-hidden="true"
-                            className={`sub-nav-dot absolute left-[47.5px] top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
+                            className={`sub-nav-dot absolute left-[33.5px] top-1/2 -translate-x-1/2 -translate-y-1/2 rounded-full ${
                               isActive ? 'sub-nav-dot--active' : ''
                             } ${expandedOnly}`}
                           />
@@ -382,7 +408,7 @@ export function Sidebar({
                           name={item.icon}
                           // a thinner line inside the small chip (default 2)
                           strokeWidth={1.5}
-                          className={`w-4 text-center opacity-90 ${
+                          className={`w-4 text-center ${
                             isActive
                               ? 'text-white'
                               : 'text-sidebar-text group-hover:text-sidebar-highlight-text'
@@ -402,12 +428,6 @@ export function Sidebar({
                       </Text>
                       {item.key === 'kyc-review' && <KycPendingCount collapsed={collapsed} open={open} />}
                       {item.key === 'approvals' && <ApprovalsMineCount collapsed={collapsed} open={open} />}
-                      {isActive && (
-                        <span
-                          aria-hidden="true"
-                          className="absolute inset-y-0 left-0 w-1 bg-sidebar-indicator"
-                        />
-                      )}
                     </UnstyledButton>
                   )
                 })}
