@@ -14,16 +14,13 @@ import { writeOffFor } from '../collections/writeOffStore'
 import type { WriteOffEntry } from '../collections/collectionsData'
 import { LoanBalanceDrawer } from './loanBalanceDrawer'
 import {
-  LOANS,
   LOAN_STATE,
   NPL_STYLE,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
   methodLabel,
-  viewOf,
   type LoanState,
   type LoanView,
 } from './loanApplicationsData'
+import { useLoanViews } from '../../api/loans'
 
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
@@ -52,22 +49,17 @@ const STATUS_STYLE: Record<LoanStatus, { label: string; color: string }> = {
   WRITTEN_OFF: { label: 'Written off', color: 'dark' },
 }
 
-const statusOptions = (Object.keys(STATUS_STYLE) as LoanStatus[]).map((s) => ({
-  value: s,
-  label: STATUS_STYLE[s].label,
-}))
-
 export function LoansPage() {
   const navigate = useNavigate()
   const { canCreate: canPay } = usePageAccess('repayments', 'payments')
   const [tab, setTab] = useState<TabKey>('active')
   const [balanceId, setBalanceId] = useState<number | null>(null)
 
-  // SAMPLE ONLY: replaced by GET /api/loans and the balance endpoint later.
-  // Write-offs made in this session come from the shared write-off store.
-  const rows: Row[] = LOANS.map((l) => {
-    const v = viewOf(l, SAMPLE_PAYMENTS, SAMPLE_PENALTIES)
-    const writtenOff = writeOffFor(l.id)
+  // the disbursed loans from the API, with their real schedules, payments and penalties (src/api/loans.ts).
+  // Write-offs made in this session still come from the shared write-off store.
+  const loans = useLoanViews()
+  const rows: Row[] = loans.views.map((v) => {
+    const writtenOff = writeOffFor(v.id)
     return {
       ...v,
       writtenOff,
@@ -82,10 +74,10 @@ export function LoansPage() {
   const closed = rows.filter((r) => r.status === 'CLOSED')
   const written = rows.filter((r) => r.writtenOff)
   const outstanding = active.reduce((s, r) => s + r.owed, 0)
-  const collected = SAMPLE_PAYMENTS.filter((p) => dayjs(p.date).isSame(dayjs(), 'month')).reduce(
-    (s, p) => s + p.amount,
-    0,
-  )
+  const collected = rows
+    .flatMap((r) => r.payments)
+    .filter((p) => dayjs(p.date).isSame(dayjs(), 'month'))
+    .reduce((s, p) => s + p.amount, 0)
 
   const tabData: Record<TabKey, Row[]> = { active, overdue, npl, closed, written, all: rows }
   const balanceRow = rows.find((r) => r.id === balanceId) ?? null
@@ -99,101 +91,119 @@ export function LoansPage() {
     { label: 'Collected This Month', value: formatTzs(collected), miniLabel: 'TZS', icon: 'circle-check', color: 'var(--app-brand)' },
   ]
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<Row>[] = [
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       accessor: 'applicantName',
       header: 'Borrower',
+    },
+    // status, balance and arrears come early, so they are in view without scrolling sideways
+    {
+      accessor: 'status',
+      header: 'Status',
       render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
+        <Badge variant={r.writtenOff ? 'filled' : 'light'} color={STATUS_STYLE[r.status].color} radius="sm" size="sm">
+          {STATUS_STYLE[r.status].label}
+        </Badge>
       ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
+      exportValue: (r) => STATUS_STYLE[r.status].label,
     },
     {
-      accessor: 'principal',
-      header: 'Loan',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.principal)}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            {r.tenure} months · {r.interestRate}% · {methodLabel(r.interestMethod)}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => r.principal,
+      // the arrears class only matters once a loan is overdue
+      accessor: 'classification',
+      header: 'Classification',
+      render: (r) =>
+        r.status === 'OVERDUE' ? (
+          <Badge variant="outline" color={NPL_STYLE[r.classification].color} radius="sm" size="sm">
+            {r.isNpl ? 'NPL · ' : ''}
+            {NPL_STYLE[r.classification].label}
+          </Badge>
+        ) : (
+          '—'
+        ),
+      exportValue: (r) => (r.status === 'OVERDUE' ? `${r.isNpl ? 'NPL ' : ''}${NPL_STYLE[r.classification].label}` : ''),
     },
     {
       accessor: 'owed',
       header: 'Outstanding',
-      render: (r) =>
-        r.writtenOff ? (
-          <div>
-            <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(0)}</div>
-            <div className="whitespace-nowrap text-xs text-gray-500">{formatTzs(r.writtenOff.amount)} written off</div>
+      exportValue: (r) => formatTzs(r.owed),
+    },
+    {
+      // an exception to one value per cell, like the level bar on Approvals: the bar with a small caption under it
+      accessor: 'repaidPct',
+      header: 'Repaid',
+      render: (r) => (
+        <div className="w-28 whitespace-nowrap">
+          <Progress value={r.writtenOff ? 0 : r.repaidPct} size="xs" radius="xl" color="brand" />
+          <div className="mt-1 text-[11px] text-gray-500">
+            {r.writtenOff ? `${formatTzs(r.writtenOff.amount)} written off` : `${r.repaidPct}% repaid`}
           </div>
-        ) : (
-          <div className="w-36">
-            <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.outstanding)}</div>
-            <Progress value={r.repaidPct} size="xs" radius="xl" color="brand" mt={4} />
-            <div className="mt-0.5 text-[11px] text-gray-500">{r.repaidPct}% repaid</div>
-          </div>
-        ),
-      exportValue: (r) => r.owed,
+        </div>
+      ),
+      exportValue: (r) => `${r.repaidPct}%`,
     },
     {
       // sorting by this puts the worst overdue loans first
       accessor: 'overdueDays',
-      header: 'Next due',
-      render: (r) => {
-        if (r.writtenOff) return <span className="text-xs text-gray-400">Written off</span>
-        if (!r.next) return <span className="text-xs text-gray-400">Fully repaid</span>
-
-        if (r.overdueDays > 0) {
-          return (
-            <div>
-              <div className="whitespace-nowrap text-sm font-medium text-red-600">
-                <AppIcon name="triangle-alert" className="mr-1" />
-                {r.overdueDays} days overdue
-              </div>
-              <div className="whitespace-nowrap text-xs text-gray-500">{formatTzs(r.overdueAmount)} past due</div>
-            </div>
-          )
-        }
-
-        const days = dayjs(r.next.dueDate).startOf('day').diff(dayjs().startOf('day'), 'day')
-        return (
-          <div>
-            <div className="whitespace-nowrap text-sm text-gray-800">{dayjs(r.next.dueDate).format('MMM D, YYYY')}</div>
-            <div className="whitespace-nowrap text-xs text-gray-500">
-              {days === 0 ? 'Due today' : `In ${days} days`} · {formatTzs(r.next.outstanding)}
-            </div>
-          </div>
-        )
-      },
-      exportValue: (r) => r.overdueDays,
+      header: 'Overdue',
+      render: (r) =>
+        r.overdueDays > 0 && !r.writtenOff ? (
+          <Text size="sm" fw={500} c="red.6">
+            {r.overdueDays} days
+          </Text>
+        ) : (
+          '—'
+        ),
+      exportValue: (r) => (r.overdueDays > 0 && !r.writtenOff ? `${r.overdueDays} days` : ''),
     },
     {
-      accessor: 'status',
-      header: 'Status',
+      accessor: 'overdueAmount',
+      header: 'Past due',
+      exportValue: (r) => (r.overdueAmount > 0 && !r.writtenOff ? formatTzs(r.overdueAmount) : '—'),
+    },
+    {
+      accessor: 'nextDueDate',
+      header: 'Next due',
+      exportValue: (r) =>
+        r.writtenOff ? 'Written off' : r.next ? dayjs(r.next.dueDate).format('MMM D, YYYY') : 'Fully repaid',
+    },
+    {
+      // "next" is only the accessor, the column is not sortable
+      accessor: 'next',
+      header: 'Next amount',
       sortable: false,
+      exportValue: (r) => (r.next && !r.writtenOff ? formatTzs(r.next.outstanding) : '—'),
+    },
+    {
+      accessor: 'principal',
+      header: 'Principal',
+      exportValue: (r) => formatTzs(r.principal),
+    },
+    {
+      accessor: 'tenure',
+      header: 'Tenure',
+      exportValue: (r) => `${r.tenure} months`,
+    },
+    {
+      accessor: 'interestRate',
+      header: 'Interest rate',
+      exportValue: (r) => `${r.interestRate}% p.a.`,
+    },
+    {
+      accessor: 'interestMethod',
+      header: 'Interest method',
+      // the same badges as on the other loan tables
       render: (r) => (
-        <div className="space-y-1">
-          <Badge variant={r.writtenOff ? 'filled' : 'light'} color={STATUS_STYLE[r.status].color} radius="sm" size="sm">
-            {STATUS_STYLE[r.status].label}
-          </Badge>
-          {r.status === 'OVERDUE' && (
-            <div>
-              <Badge variant="outline" color={NPL_STYLE[r.classification].color} radius="sm" size="sm">
-                {r.isNpl ? 'NPL · ' : ''}
-                {NPL_STYLE[r.classification].label}
-              </Badge>
-            </div>
-          )}
-        </div>
+        <Badge variant="light" color={r.interestMethod === 'FLAT' ? 'blue' : 'violet'} radius="sm" size="sm">
+          {methodLabel(r.interestMethod)}
+        </Badge>
       ),
-      exportValue: (r) => STATUS_STYLE[r.status].label,
+      exportValue: (r) => methodLabel(r.interestMethod),
     },
     {
       accessor: 'disbursed',
@@ -206,7 +216,6 @@ export function LoansPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the loan
         <div onClick={(e) => e.stopPropagation()}>
@@ -292,8 +301,11 @@ export function LoansPage() {
             </Text>
           </div>
 
-          {/* TODO: pass loading, error and onRetry from the API call */}
-          <PageState>
+          <PageState
+            loading={loans.isLoading}
+            error={loans.error ? (loans.error instanceof Error ? loans.error.message : 'The loans could not be loaded') : null}
+            onRetry={() => void loans.refetch()}
+          >
             <CustomTable<Row>
               size="md"
               data={tabData[tab]}
@@ -301,7 +313,8 @@ export function LoansPage() {
               searchInput
               searchPlaceholder="Search borrower or loan"
               searchKeys={['loanNo', 'applicantName', 'loanOfficer']}
-              filters={{ status: statusOptions, disbursed: 'date' }}
+              // status is picked by the tabs above, so the table only filters by date
+              filters={{ disbursed: 'date' }}
               // the most overdue loans first
               defaultSort={{ accessor: 'overdueDays', direction: 'desc' }}
               noRecordText={TAB_EMPTY[tab]}

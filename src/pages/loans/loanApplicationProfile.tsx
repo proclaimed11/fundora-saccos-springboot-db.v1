@@ -240,7 +240,7 @@ export function LoanApplicationProfile() {
         color: 'red',
         title: 'Application deleted',
         message: `${application.applicationNo} was deleted.`,
-        icon: <AppIcon name="trash-2" size={16} />,
+        icon: <AppIcon name="hand-coins" size={18} />,
       })
       navigate('/loan-applications', { replace: true })
     } catch (err) {

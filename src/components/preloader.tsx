@@ -39,7 +39,8 @@ export function Preloader() {
             <span key={i} style={{ animationDelay: `${diagonal * 110}ms` }} />
           ))}
         </div>
-        <span className="route-loader__label">Loading</span>
+        {/* hidden on screen, still read out by screen readers */}
+        <span className="sr-only">Loading</span>
       </div>
     </div>
   )

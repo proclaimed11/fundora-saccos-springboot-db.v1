@@ -1,6 +1,6 @@
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useMemo, useState } from 'react'
-import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
+import { useMemo, useState } from 'react'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
@@ -10,19 +10,30 @@ import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
 import { DisbursementDialog, JournalPreview, type DisbursementInput } from './disbursementDialog'
 import {
-  COMPANY_ACCOUNTS,
   METHOD_LABEL,
-  SAMPLE_DISBURSEMENTS,
-  applications,
-  contractFor,
+  applicationFromDraft,
   estimateInstallment,
   journalFor,
-  memberAccountsFor,
   methodLabel,
   type CompanyAccount,
   type DisbursementRecord,
   type LoanApplication,
+  type MemberAccount,
+  type PaymentMethod,
 } from './loanApplicationsData'
+import { notifications } from '@mantine/notifications'
+import {
+  accountLabel,
+  disburseLoan,
+  postDisbursementToLedger,
+  useDisbursementData,
+  type BorrowerAccount,
+} from '../../api/disbursements'
+import { useLoanApplications } from '../../api/loanApplications'
+import { useApplicants } from '../../api/applicants'
+import { toUser, useApiUsers, useUserNames } from '../../api/users'
+import { useAuth } from '../../auth/authContext'
+import { useChartOfAccounts } from '../../api/chartOfAccounts'
 import { printVoucher } from './printDocs'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
 import { Can } from '../auth/requirePermission'
@@ -36,8 +47,25 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 type Stage = 'PENDING' | 'DISBURSED'
 type TabKey = 'pending' | 'disbursed' | 'gl' | 'all'
 
+// the backend's ledger entry always credits CASH (POST /api/gl-workflow/disbursements/{id}/post)
+const ledgerCash = (accounts: CompanyAccount[]) => accounts.find((x) => x.code === 'CASH')
+
+// a real borrower account in the shape the voucher printout reads
+const asMember = (a: BorrowerAccount | undefined): MemberAccount | undefined =>
+  a && {
+    id: a.id,
+    applicantId: a.applicantId,
+    method: a.method,
+    label: a.provider || METHOD_LABEL[a.method],
+    detail: a.number,
+  }
+
 type Row = LoanApplication & {
+  /** the loan on the server (GET /api/loans), the disburse call needs it */
+  loanId: number
+  loanNo: string
   stage: Stage
+  /** the real disbursement record (GET /api/disbursements), null while pending */
   record: DisbursementRecord | null
   /** days since the loan was created */
   waiting: number
@@ -97,17 +125,21 @@ function GlBadge({ record }: { record: DisbursementRecord }) {
 
 type DrawerProps = {
   row: Row
+  borrowerAccounts: BorrowerAccount[]
+  /** the money accounts from the chart of accounts */
   accounts: CompanyAccount[]
   onDisburse: (r: Row) => void
   onPostGl: (r: Row) => void
   onOpenApplication: (r: Row) => void
 }
 
-function DrawerBody({ row: r, accounts, onDisburse, onPostGl, onOpenApplication }: DrawerProps) {
+function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, onOpenApplication }: DrawerProps) {
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
   const record = r.record
-  const source = record ? accounts.find((x) => x.id === record.sourceAccountId) : undefined
-  const member = record ? memberAccountsFor(r.applicantId).find((x) => x.id === record.memberAccountId) : undefined
+  // the paid-from account is not saved by the API yet, the ledger entry credits Cash
+  const source = record ? ledgerCash(accounts) : undefined
+  const paidTo = record ? borrowerAccounts.find((x) => x.id === record.memberAccountId) : undefined
+  const member = asMember(paidTo)
   const installment = Math.round(estimateInstallment(r))
   const firstDue = dayjs(record?.date ?? undefined).add(1, 'month')
 
@@ -178,11 +210,11 @@ function DrawerBody({ row: r, accounts, onDisburse, onPostGl, onOpenApplication 
 
           <div>
             <SectionTitle>Payment details</SectionTitle>
-            <Field label="Paid from" value={source?.name ?? '—'} />
-            <Field label="Paid to" value={member ? `${member.label} · ${member.detail}` : '—'} />
+            <Field label="Paid from" value="Not saved yet" />
+            <Field label="Paid to" value={paidTo ? accountLabel(paidTo) : '—'} />
             <Field label="Method" value={METHOD_LABEL[record.method]} />
             <Field label="Reference" value={record.reference || 'None (cash)'} />
-            <Field label="Date sent" value={dayjs(record.date).format('MMM D, YYYY')} />
+            <Field label="Date recorded" value={record.date ? dayjs(record.date).format('MMM D, YYYY') : '—'} />
             <Field label="Processed by" value={record.processedBy} />
             <Field label="Approved by" value={record.approvedBy} />
             {record.notes && <Field label="Notes" value={record.notes} />}
@@ -244,6 +276,7 @@ function DrawerBody({ row: r, accounts, onDisburse, onPostGl, onOpenApplication 
           <Field label="Interest" value={`${r.interestRate}% per year · ${methodLabel(r.interestMethod)}`} />
           <Field label="Tenure" value={`${r.tenure} months`} />
           <Field label="Penalty rate" value={`${r.penaltyRate}%`} />
+          <Field label="Loan number" value={r.loanNo} />
           <Field label="Waiting" value={r.waiting <= 0 ? 'Created today' : `${r.waiting} days since creation`} />
         </div>
       )}
@@ -264,52 +297,103 @@ function DrawerBody({ row: r, accounts, onDisburse, onPostGl, onOpenApplication 
 
 /* ---------- page ---------- */
 
-type Notice = { text: string; viewId?: number } | null
 
 export function DisbursementsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
   const { canCreate } = usePageAccess('loans', 'disbursements')
 
-  const location = useLocation()
-    // a loan created in this session on the Contracts page, not in the sample data yet
-  const [createdId] = useState<number | undefined>(
-    () => (location.state as { createdId?: number } | null)?.createdId,
-    )
-    const source = useMemo(
-    () => applications.map((a) => (a.id === createdId ? { ...a, status: 'LOAN_CREATED' as const } : a)),
-    [createdId],
+  const { user } = useAuth()
+  const data = useDisbursementData()
+  const applicationsQuery = useLoanApplications()
+  const { data: applicantList = [] } = useApplicants()
+  const userNames = useUserNames()
+  const { data: rawUsers } = useApiUsers()
+  // who can approve a payout: active users other than you (the backend refuses the same person, maker-checker)
+  const approvers = useMemo(
+    () =>
+      (rawUsers ?? [])
+        .map((raw) => toUser(raw, []))
+        .filter((u) => u.id && u.active && u.id !== user?.id)
+        .map((u) => ({ value: String(u.id), label: u.name !== 'Unknown' ? u.name : u.username }))
+        .sort((x, y) => x.label.localeCompare(y.label)),
+    [rawUsers, user?.id],
   )
+  const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
 
-  // UI only: recorded disbursements and account balances change for this session, nothing is saved yet
-  const [records, setRecords] = useState<Record<number, DisbursementRecord>>(SAMPLE_DISBURSEMENTS)
-  const [accounts, setAccounts] = useState<CompanyAccount[]>(COMPANY_ACCOUNTS)
-  const [notice, setNotice] = useState<Notice>(null)
+  // "Paid from": the money accounts in the chart of accounts (GET /api/chart-of-accounts, the ones with a payment
+  // method: CASH, BANK_..., MPESA...), with their real balances. Which one was used is not saved yet (issue 4)
+  const chart = useChartOfAccounts()
+  const accounts: CompanyAccount[] = useMemo(
+    () =>
+      (chart.data ?? [])
+        .filter((a) => a.paymentMethod)
+        .map((a) => ({ id: a.id, code: a.accountCode, name: a.accountName, method: a.paymentMethod!, balance: a.currentBalance })),
+    [chart.data],
+  )
+  const [busy, setBusy] = useState(false)
+  // a ledger posting that failed right after a disbursement in this session (retry from the row)
+  const [ledgerFailed, setLedgerFailed] = useState<Set<number>>(() => new Set())
   const [tab, setTab] = useState<TabKey>('pending')
 
-  // /loan-disbursements?disburse=12 opens the dialog for application 12
-    const [dialogId, setDialogId] = useState<number | null>(() => {
-    const id = Number(params.get('disburse'))
-    const known = source.some((a) => a.id === id && a.status === 'LOAN_CREATED')
-    return known && !SAMPLE_DISBURSEMENTS[id] ? id : null
-    })
-
-    const rows: Row[] = useMemo(
-    () =>
-        source
-        .filter((a) => a.status === 'LOAN_CREATED')
-        .map((a) => {
-            const record = records[a.id] ?? null
-            const since = contractFor(a)?.signed ?? a.created
-            return {
-            ...a,
+  // one row per loan that is waiting for disbursement or has been disbursed; keyed by application id
+  const rows: Row[] = useMemo(() => {
+    const drafts = applicationsQuery.data ?? []
+    return data.loans
+      .filter((l) => l.applicationId !== null)
+      .flatMap((loan) => {
+        const d = drafts.find((x) => x.id === loan.applicationId)
+        if (!d) return []
+        const found = data.records.find((x) => x.loanId === loan.id)
+        if (!found && loan.status !== 'PENDING_DISBURSEMENT') return []
+        const app = applicationFromDraft(
+          d,
+          applicantList.find((x) => x.id === d.applicantId)?.name ?? `Applicant #${d.applicantId}`,
+          d.loanOfficerId ? (userNames.get(d.loanOfficerId) ?? `User #${d.loanOfficerId}`) : '—',
+        )
+        const posted = data.postedLoanIds.has(loan.id)
+        const record: DisbursementRecord | null = found
+          ? {
+              id: found.id,
+              applicationId: app.id,
+              amount: found.amount || loan.principal,
+              sourceAccountId: 0, // not saved by the API yet
+              memberAccountId: found.accountId ?? 0,
+              method: (['BANK_TRANSFER', 'MOBILE_MONEY', 'CASH'].includes(found.paymentMethod)
+                ? found.paymentMethod
+                : 'BANK_TRANSFER') as PaymentMethod,
+              reference: found.referenceNumber,
+              date: (found.date || loan.disbursementDate).slice(0, 10),
+              processedBy: nameOf(found.processedBy),
+              approvedBy: nameOf(found.approvedBy),
+              proofName: null, // not saved by the API yet
+              notes: '',
+              // posted when the ledger shows it; unknown ledger counts as posted unless it failed here
+              glStatus: posted || (!data.ledgerKnown && !ledgerFailed.has(found.id)) ? 'POSTED' : 'PENDING',
+            }
+          : null
+        return [
+          {
+            ...app,
+            // the amount to pay out is the loan's principal
+            requestedAmount: loan.principal || app.requestedAmount,
+            loanId: loan.id,
+            loanNo: loan.loanNo,
             record,
             stage: record ? ('DISBURSED' as const) : ('PENDING' as const),
-            waiting: dayjs().diff(dayjs(since), 'day'),
-            }
-        }),
-    [records, source],
-    )
+            waiting: dayjs().diff(dayjs(loan.createdAt || app.created), 'day'),
+          },
+        ]
+      })
+    // nameOf only reads userNames
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [data.loans, data.records, data.postedLoanIds, data.ledgerKnown, applicationsQuery.data, applicantList, userNames, ledgerFailed])
+
+  // /loan-disbursements?disburse=12 opens the dialog for application 12 (e.g. straight from Contracts)
+  const [dialogId, setDialogId] = useState<number | null>(() => {
+    const id = Number(params.get('disburse'))
+    return id > 0 ? id : null
+  })
 
   const pending = rows.filter((r) => r.stage === 'PENDING')
   const disbursed = rows.filter((r) => r.stage === 'DISBURSED')
@@ -348,134 +432,189 @@ export function DisbursementsPage() {
     if (params.get('disburse')) setParams({}, { replace: true })
   }
 
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
-
-  const record = (input: DisbursementInput) => {
-    if (!dialogRow) return
-    // TODO: POST /api/disbursement/loans/{loanId}/disburse
-    //       { accountId: memberAccountId, amount, paymentMethod, referenceNumber, approvedBy, processedBy }
-    //       then POST /api/gl-workflow/disbursements/{disbursementId}/post
-    //       The source account, the date and the proof upload are not in the API yet.
-    const created: DisbursementRecord = {
-      id: Date.now(),
-      applicationId: dialogRow.id,
-      glStatus: 'POSTED',
-      ...input,
+  // POST /api/disbursement/loans/{loanId}/disburse, then straight on to the ledger posting
+  const record = async (input: DisbursementInput, approverId: number): Promise<boolean> => {
+    if (!dialogRow || !user) return false
+    const row = dialogRow
+    setBusy(true)
+    let disbursementId: number | null = null
+    try {
+      const res = await disburseLoan(row.loanId, {
+        accountId: input.memberAccountId,
+        amount: input.amount,
+        paymentMethod: input.method,
+        referenceNumber: input.reference,
+        // maker-checker: someone else approves, you process
+        approvedBy: approverId,
+        processedBy: user.id,
+      })
+      disbursementId = res.id
+    } catch (err) {
+      setBusy(false)
+      notifications.show({
+        icon: <AppIcon name="banknote" size={18} />,
+        color: 'red',
+        title: 'Not disbursed',
+        message: err instanceof Error ? err.message : 'Could not record the disbursement. Please try again.',
+      })
+      return false
     }
-    setRecords((r) => ({ ...r, [dialogRow.id]: created }))
-    setAccounts((list) =>
-      list.map((x) => (x.id === input.sourceAccountId ? { ...x, balance: x.balance - input.amount } : x)),
-    )
-    setNotice({
-      text: `${formatTzs(input.amount)} recorded for ${dialogRow.applicantName}. The loan is now active and its repayment schedule is created.`,
-      viewId: dialogRow.id,
-    })
+
+    // the loan is disbursed now; a failed ledger post is retried from the row ("Post to ledger")
+    let ledgerOk = true
+    if (disbursementId) {
+      try {
+        await postDisbursementToLedger(disbursementId)
+      } catch (err) {
+        ledgerOk = false
+        setLedgerFailed((all) => new Set(all).add(disbursementId!))
+        notifications.show({
+          icon: <AppIcon name="banknote" size={18} />,
+          color: 'orange',
+          title: 'Disbursed, ledger not posted',
+          message: `${err instanceof Error ? err.message : 'The ledger entry failed.'} Use "Post to ledger" on the row to try again.`,
+        })
+      }
+    }
+    setBusy(false)
+
+    if (ledgerOk) {
+      notifications.show({
+        icon: <AppIcon name="banknote" size={18} />,
+        color: 'green',
+        title: 'Loan disbursed',
+        message: `${formatTzs(input.amount)} recorded for ${row.applicantName}. The loan is active and its repayment schedule is created.`,
+      })
+    }
     setTab('disbursed')
     closeDialog()
+    return true
   }
 
-  const postGl = (r: Row) => {
+  // POST /api/gl-workflow/disbursements/{id}/post; "already posted" counts as done
+  const postGl = async (r: Row) => {
     if (!r.record) return
-    // TODO: POST /api/gl-workflow/disbursements/{disbursementId}/post (safe to retry, it never posts twice)
-    setRecords((all) => ({ ...all, [r.id]: { ...r.record!, glStatus: 'POSTED' } }))
-    setNotice({ text: `The ledger entry for ${r.applicantName} is posted.` })
+    const id = r.record.id
+    try {
+      const result = await postDisbursementToLedger(id)
+      setLedgerFailed((all) => {
+        const next = new Set(all)
+        next.delete(id)
+        return next
+      })
+      notifications.show({
+        icon: <AppIcon name="banknote" size={18} />,
+        color: 'green',
+        title: result === 'already' ? 'Already posted' : 'Posted to ledger',
+        message: `The ledger entry for ${r.applicantName} is posted.`,
+      })
+    } catch (err) {
+      notifications.show({
+        icon: <AppIcon name="banknote" size={18} />,
+        color: 'red',
+        title: 'Ledger not posted',
+        message: err instanceof Error ? err.message : 'Could not post the ledger entry. Please try again.',
+      })
+    }
   }
 
-  const usedReferences = Object.values(records)
-    .map((r) => r.reference)
-    .filter(Boolean)
+  // a reference can only be used once: every reference already on a real disbursement
+  const usedReferences = data.records.map((r) => r.referenceNumber).filter(Boolean)
 
-  const accountName = (id: number) => accounts.find((x) => x.id === id)?.name ?? '—'
+  const paidToLabel = (r: Row) => {
+    const to = r.record ? data.accounts.find((x) => x.id === r.record!.memberAccountId) : undefined
+    return to ? accountLabel(to) : '—'
+  }
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style. Some columns are
+  // built from the disbursement record, so their accessor only carries the column and they are not sortable
   const columns: CustomTableColumn<Row>[] = [
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       accessor: 'applicantName',
       header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.applicationNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.applicationNo} (${r.applicantName})`,
+    },
+    // the status, ledger and waiting time come early, so they are in view without scrolling sideways
+    {
+      accessor: 'stage',
+      header: 'Status',
+      render: (r) => <StageBadge row={r} />,
+      exportValue: (r) => (r.stage === 'PENDING' ? 'Pending disbursement' : 'Disbursed'),
+    },
+    {
+      accessor: 'loanId',
+      header: 'Ledger',
+      sortable: false,
+      render: (r) => (r.record ? <GlBadge record={r.record} /> : '—'),
+      exportValue: (r) => (r.record ? (r.record.glStatus === 'POSTED' ? 'Posted to ledger' : 'Ledger posting pending') : ''),
+    },
+    {
+      accessor: 'waiting',
+      header: 'Waiting',
+      render: (r) => {
+        if (r.record) return '—'
+        const isLate = r.waiting > LATE_AFTER_DAYS
+        return (
+          <Text size="sm" fw={isLate ? 500 : 400} c={isLate ? 'orange.7' : undefined}>
+            {isLate && <AppIcon name="triangle-alert" className="mr-1" />}
+            {r.waiting <= 0 ? 'Created today' : `${r.waiting} days`}
+          </Text>
+        )
+      },
+      exportValue: (r) => (r.record ? '' : `${r.waiting} days`),
     },
     {
       accessor: 'requestedAmount',
       header: 'Amount',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.requestedAmount)}</div>
-          <div className="text-xs text-gray-500">
-            {r.tenure} months · {methodLabel(r.interestMethod)}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => r.requestedAmount,
+      exportValue: (r) => formatTzs(r.requestedAmount),
     },
     {
-      accessor: 'stage',
-      header: 'Status',
-      sortable: false,
-      render: (r) => (
-        <div className="space-y-1">
-          <StageBadge row={r} />
-          {r.record && (
-            <div>
-              <GlBadge record={r.record} />
-            </div>
-          )}
-        </div>
-      ),
-      exportValue: (r) => (r.stage === 'PENDING' ? 'Pending disbursement' : 'Disbursed'),
-    },
-    {
-      // accessor only carries the column, the content is built from the disbursement record
       accessor: 'currentStage',
-      header: 'Paid from → to',
+      header: 'Paid to',
       sortable: false,
-      render: (r) => {
-        if (!r.record) return <span className="text-xs text-gray-400">Not recorded yet</span>
-        const to = memberAccountsFor(r.applicantId).find((x) => x.id === r.record!.memberAccountId)
-        return (
-          <div>
-            <div className="max-w-[220px] truncate text-sm text-gray-800">{accountName(r.record.sourceAccountId)}</div>
-            <div className="max-w-[220px] truncate text-xs text-gray-500">
-              → {to ? `${to.label} · ${to.detail}` : '—'}
-            </div>
-          </div>
-        )
-      },
-      exportValue: (r) => (r.record ? accountName(r.record.sourceAccountId) : ''),
+      exportValue: (r) => (r.record ? paidToLabel(r) : 'Not recorded yet'),
     },
     {
-      accessor: 'waiting',
-      header: 'Date',
-      render: (r) => {
-        if (r.record) {
-          return (
-            <div>
-              <div className="whitespace-nowrap text-sm text-gray-800">{dayjs(r.record.date).format('MMM D, YYYY')}</div>
-              <div className="whitespace-nowrap text-xs text-gray-500">{r.record.reference || 'Cash'}</div>
-            </div>
-          )
-        }
-        const isLate = r.waiting > LATE_AFTER_DAYS
-        return (
-          <div>
-            <div className={`whitespace-nowrap text-sm ${isLate ? 'font-medium text-amber-600' : 'text-gray-800'}`}>
-              {isLate && <AppIcon name="triangle-alert" className="mr-1" />}
-              {r.waiting <= 0 ? 'Created today' : `Waiting ${r.waiting} days`}
-            </div>
-            <div className="whitespace-nowrap text-xs text-gray-500">Loan created</div>
-          </div>
-        )
-      },
-      exportValue: (r) => r.record?.date ?? '',
+      accessor: 'record',
+      header: 'Method',
+      sortable: false,
+      exportValue: (r) => (r.record ? METHOD_LABEL[r.record.method] : '—'),
+    },
+    {
+      accessor: 'status',
+      header: 'Disbursed on',
+      sortable: false,
+      exportValue: (r) => (r.record ? dayjs(r.record.date).format('MMM D, YYYY') : '—'),
+    },
+    {
+      accessor: 'interestRate',
+      header: 'Reference',
+      sortable: false,
+      exportValue: (r) => (r.record ? r.record.reference || 'Cash' : '—'),
+    },
+    {
+      accessor: 'tenure',
+      header: 'Tenure',
+      exportValue: (r) => `${r.tenure} months`,
+    },
+    {
+      accessor: 'interestMethod',
+      header: 'Interest method',
+      // the same badges as on Loan Applications, Approvals and Contracts
+      render: (r) => (
+        <Badge variant="light" color={r.interestMethod === 'FLAT' ? 'blue' : 'violet'} radius="sm" size="sm">
+          {methodLabel(r.interestMethod)}
+        </Badge>
+      ),
+      exportValue: (r) => methodLabel(r.interestMethod),
+    },
+    {
+      accessor: 'applicationNo',
+      header: 'Application No.',
     },
     {
     // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -483,7 +622,6 @@ export function DisbursementsPage() {
     header: 'Actions',
     sortable: false,
     align: 'right',
-    width: 80,
     render: (r) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>
@@ -516,7 +654,7 @@ export function DisbursementsPage() {
                 <Menu.Item
                 fw={500}
                 leftSection={<AppIcon name="arrow-left-right" />}
-                onClick={() => postGl(r)}
+                onClick={() => void postGl(r)}
                 >
                 Post to ledger
                 </Menu.Item>
@@ -551,31 +689,6 @@ export function DisbursementsPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Disbursements' }]}
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color="green"
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="circle-check" />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.viewId && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    openView(notice.viewId!)
-                    setNotice(null)
-                  }}
-                >
-                  View details
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
         {/* row 1: key numbers */}
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
           {stats.map((s) => (
@@ -609,7 +722,8 @@ export function DisbursementsPage() {
             columns={columns}
             searchInput
             searchPlaceholder="Search borrower or application"
-            searchKeys={['applicationNo', 'applicantName', 'loanOfficer']}
+            searchKeys={['applicationNo', 'applicantName', 'loanOfficer', 'loanNo']}
+            loading={data.isLoading || applicationsQuery.isLoading}
             // loans waiting longest first
             defaultSort={{ accessor: 'waiting', direction: 'desc' }}
             noRecordText={TAB_EMPTY[tab]}
@@ -627,12 +741,13 @@ export function DisbursementsPage() {
         {selected && (
           <DrawerBody
             row={selected}
+            borrowerAccounts={data.accounts}
             accounts={accounts}
             onDisburse={(r) => {
               closeView()
               openDialog(r)
             }}
-            onPostGl={postGl}
+            onPostGl={(r) => void postGl(r)}
             onOpenApplication={(r) => navigate(`/loan-applications/${r.id}`)}
           />
         )}
@@ -642,7 +757,10 @@ export function DisbursementsPage() {
         opened={!!dialogRow}
         application={dialogRow ?? null}
         accounts={accounts}
+        borrowerAccounts={data.accounts}
         usedReferences={usedReferences}
+        approvers={approvers}
+        busy={busy}
         onClose={closeDialog}
         onSubmit={record}
       />

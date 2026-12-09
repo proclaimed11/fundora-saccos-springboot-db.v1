@@ -1,5 +1,5 @@
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
@@ -10,7 +10,6 @@ import { AccountDialog, type AccountInput } from './accountDialogs'
 import {
   ACCOUNT_TYPE,
   ACCOUNT_TYPES,
-  SAMPLE_ACCOUNTS,
   SYSTEM_USAGE,
   deleteBlockReason,
   isSystemAccount,
@@ -21,11 +20,20 @@ import {
 import { METHOD_LABEL } from '../loans/loanApplicationsData'
 import { usePageAccess } from '../auth/usePageAccess'
 import { Can } from '../auth/requirePermission'
+import { notifications } from '@mantine/notifications'
+import { createAccount, deleteAccount, updateAccount, useChartOfAccounts } from '../../api/chartOfAccounts'
+
+// every accounting toast carries the Accounting menu icon (calculator)
+const notifyAccounting = (options: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="calculator" size={18} />, ...options })
+
+// red toast for a failed save or delete; the dialog stays open so nothing typed is lost
+const failed = (title: string, err: unknown) =>
+  notifyAccounting({ color: 'red', title, message: err instanceof Error ? err.message : 'Please try again.' })
 
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 type TypeFilter = AccountType | 'ALL'
-type Notice = { text: string; color: 'green' | 'blue' } | null
 type DialogState = { kind: 'create' } | { kind: 'edit' | 'delete'; id: number } | null
 
 /* ---------- small pieces ---------- */
@@ -186,24 +194,33 @@ function AccountDrawerBody({ account: a, onEdit, onDelete, onTransactions }: Dra
 
 /* ---------- page ---------- */
 
+
+// a table row: the account plus the values its own columns show (normal balance, system flag, change since opening)
+type AccountRow = Account & { normal: string; system: boolean; change: number; payment: 'yes' | 'no' }
+
+// the options of the "Payment accounts" table filter: accounts money is paid into or out of, or the rest
+const PAYMENT_FILTER = [
+  { value: 'yes', label: 'Payment accounts only' },
+  { value: 'no', label: 'Other accounts' },
+]
+const toRow = (a: Account): AccountRow => ({
+  ...a,
+  normal: ACCOUNT_TYPE[a.accountTypeName].normal,
+  system: isSystemAccount(a),
+  change: a.currentBalance - a.openingBalance,
+  payment: a.paymentMethod ? 'yes' : 'no',
+})
 export function ChartOfAccountsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
 
-  // UI only: changes made in this session, nothing is saved yet
-  const [accounts, setAccounts] = useState<Account[]>(SAMPLE_ACCOUNTS)
+  // GET /api/chart-of-accounts (account numbers and payment methods are worked out, see src/api/chartOfAccounts.ts)
+  const accountsQuery = useChartOfAccounts()
+  const accounts: Account[] = accountsQuery.data ?? []
+  const [busy, setBusy] = useState(false)
   const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL')
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
-  const [paymentOnly, setPaymentOnly] = useState(false)
   const { canCreate, canEdit, canDelete } = usePageAccess('accounting', 'chart-of-accounts')
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const typeTotals = ACCOUNT_TYPES.map((t) => {
     const list = accounts.filter((a) => a.accountTypeName === t)
@@ -212,7 +229,6 @@ export function ChartOfAccountsPage() {
 
     const visible = accounts
     .filter((a) => typeFilter === 'ALL' || a.accountTypeName === typeFilter)
-    .filter((a) => !paymentOnly || !!a.paymentMethod)
 
   // /chart-of-accounts?account=5 opens the drawer for account 5
   const accountParam = params.get('account')
@@ -229,41 +245,49 @@ export function ChartOfAccountsPage() {
 
   /* ---------- actions ---------- */
 
-  const save = (input: AccountInput) => {
-    if (dialog?.kind === 'create') {
-      // TODO: POST /api/chart-of-accounts { accountCode, accountName, accountTypeName, openingBalance, currentBalance }
-      const id = Math.max(0, ...accounts.map((a) => a.id)) + 1
-            setAccounts((list) => [
-        ...list,
-        { id, ...input, paymentMethod: input.paymentMethod ?? undefined, currentBalance: input.openingBalance },
-      ])
-      setNotice({ color: 'green', text: `Account ${input.accountCode} was created.` })
-    } else if (dialogAccount) {
-      // TODO: PUT /api/chart-of-accounts/{id}
-      setAccounts((list) =>
-        list.map((a) =>
-          a.id === dialogAccount.id
-            ? {
-                ...a,
-                accountNo: input.accountNo,
-                accountCode: input.accountCode,
-                accountName: input.accountName,
-                accountTypeName: input.accountTypeName,
-                 paymentMethod: input.paymentMethod ?? undefined,
-            }
-            : a,
-        ),
-      )
-      setNotice({ color: 'green', text: `Account ${input.accountCode} was updated.` })
+  // POST /api/chart-of-accounts, or PUT /api/chart-of-accounts/{id} when editing
+  const save = async (input: AccountInput): Promise<boolean> => {
+    setBusy(true)
+    try {
+      if (dialog?.kind === 'create') {
+        await createAccount({
+          accountCode: input.accountCode,
+          accountName: input.accountName,
+          accountTypeName: input.accountTypeName,
+          openingBalance: input.openingBalance,
+        })
+        notifyAccounting({ color: 'green', title: 'Account created', message: `Account ${input.accountCode} was created.` })
+      } else if (dialogAccount) {
+        await updateAccount(dialogAccount.id, {
+          accountCode: input.accountCode,
+          accountName: input.accountName,
+          accountTypeName: input.accountTypeName,
+        })
+        notifyAccounting({ color: 'green', title: 'Account updated', message: `Account ${input.accountCode} was updated.` })
+      }
+    } catch (err) {
+      failed(dialog?.kind === 'create' ? 'Account not created' : 'Account not updated', err)
+      return false
+    } finally {
+      setBusy(false)
     }
     setDialog(null)
+    return true
   }
 
-  const remove = () => {
-    if (!dialogAccount || deleteBlockReason(dialogAccount)) return
-    // TODO: DELETE /api/chart-of-accounts/{id}
-    setAccounts((list) => list.filter((a) => a.id !== dialogAccount.id))
-    setNotice({ color: 'blue', text: `Account ${dialogAccount.accountCode} was deleted.` })
+  // DELETE /api/chart-of-accounts/{id}; system accounts and accounts holding a balance are kept
+  const remove = async () => {
+    if (!dialogAccount || deleteBlockReason(dialogAccount) || busy) return
+    setBusy(true)
+    try {
+      await deleteAccount(dialogAccount.id)
+    } catch (err) {
+      failed('Account not deleted', err)
+      return
+    } finally {
+      setBusy(false)
+    }
+    notifyAccounting({ color: 'green', title: 'Account deleted', message: `Account ${dialogAccount.accountCode} was deleted.` })
     if (selected?.id === dialogAccount.id) closeView()
     setDialog(null)
   }
@@ -284,76 +308,77 @@ export function ChartOfAccountsPage() {
 
   /* ---------- columns ---------- */
 
-  const columns: CustomTableColumn<Account>[] = [
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
+  const columns: CustomTableColumn<AccountRow>[] = [
     {
       accessor: 'accountNo',
       header: 'No.',
-      width: 90,
-      render: (a) => (
-        <span className="whitespace-nowrap font-mono text-xs font-semibold text-gray-800">{a.accountNo}</span>
-      ),
-      exportValue: (a) => a.accountNo,
     },
     {
       accessor: 'accountCode',
-      header: 'Account',
-      render: (a) => (
-        <div className="min-w-0">
-          <div className="flex items-center gap-2">
-            <span className="truncate text-sm font-medium text-gray-800">{a.accountCode}</span>
-            {a.paymentMethod && (
-              <Badge variant="light" color="teal" radius="sm" size="xs">
-                {METHOD_LABEL[a.paymentMethod]}
-              </Badge>
-            )}
-            {isSystemAccount(a) && (
-              <Badge variant="outline" color="gray" radius="sm" size="xs">
-                System
-              </Badge>
-            )}
-          </div>
-          <div className="truncate text-xs text-gray-500">{a.accountName}</div>
-        </div>
-      ),
-      exportValue: (a) => `${a.accountCode} (${a.accountName})`,
+      header: 'Account code',
     },
+    {
+      accessor: 'accountName',
+      header: 'Account name',
+    },
+    // type and balances come early, so they are in view without scrolling sideways
     {
       accessor: 'accountTypeName',
       header: 'Type',
-      sortable: false,
-      render: (a) => (
-        <div>
-          <TypeBadge type={a.accountTypeName} />
-          <div className="mt-0.5 text-[11px] text-gray-500">{ACCOUNT_TYPE[a.accountTypeName].normal} balance</div>
-        </div>
-      ),
+      render: (a) => <TypeBadge type={a.accountTypeName} />,
       exportValue: (a) => ACCOUNT_TYPE[a.accountTypeName].label,
-    },
-    {
-      accessor: 'openingBalance',
-      header: 'Opening balance',
-      render: (a) => <span className="whitespace-nowrap text-sm text-gray-800">{formatTzs(a.openingBalance)}</span>,
-      exportValue: (a) => a.openingBalance,
     },
     {
       accessor: 'currentBalance',
       header: 'Current balance',
-      render: (a) => {
-        const change = a.currentBalance - a.openingBalance
-        return (
-          <div>
-            <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(a.currentBalance)}</div>
-            <div
-              className={`whitespace-nowrap text-xs ${
-                change === 0 ? 'text-gray-400' : change > 0 ? 'text-green-600' : 'text-red-600'
-              }`}
-            >
-              {change === 0 ? 'No change' : `${change > 0 ? '+' : ''}${formatTzs(change)} since opening`}
-            </div>
-          </div>
-        )
-      },
-      exportValue: (a) => a.currentBalance,
+      exportValue: (a) => formatTzs(a.currentBalance),
+    },
+    {
+      accessor: 'change',
+      header: 'Change',
+      render: (a) => (
+        <Text size="sm" c={a.change === 0 ? 'dimmed' : a.change > 0 ? 'green.7' : 'red.6'}>
+          {a.change === 0 ? 'No change' : `${a.change > 0 ? '+' : ''}${formatTzs(a.change)}`}
+        </Text>
+      ),
+      exportValue: (a) => a.change,
+    },
+    {
+      accessor: 'openingBalance',
+      header: 'Opening balance',
+      exportValue: (a) => formatTzs(a.openingBalance),
+    },
+    {
+      accessor: 'normal',
+      header: 'Normal balance',
+    },
+    {
+      accessor: 'paymentMethod',
+      header: 'Payment method',
+      render: (a) =>
+        a.paymentMethod ? (
+          <Badge variant="light" color="teal" radius="sm" size="sm">
+            {METHOD_LABEL[a.paymentMethod]}
+          </Badge>
+        ) : (
+          '—'
+        ),
+      exportValue: (a) => (a.paymentMethod ? METHOD_LABEL[a.paymentMethod] : ''),
+    },
+    {
+      accessor: 'system',
+      header: 'System',
+      render: (a) =>
+        a.system ? (
+          <Badge variant="outline" color="gray" radius="sm" size="sm">
+            System
+          </Badge>
+        ) : (
+          '—'
+        ),
+      exportValue: (a) => (a.system ? 'System' : ''),
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -361,7 +386,6 @@ export function ChartOfAccountsPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (a) => {
         const blocked = deleteBlockReason(a)
         return (
@@ -418,18 +442,6 @@ export function ChartOfAccountsPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
-
         {/* row 1: the account types, they summarise the books and filter the table */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {typeTotals.map((t) => (
@@ -452,23 +464,12 @@ export function ChartOfAccountsPage() {
               for automatic posting and cannot be deleted
             </Text>
             <div className="flex items-center gap-1">
-              <Button
-                size="compact-xs"
-                variant={paymentOnly ? 'filled' : 'default'}
-                leftSection={<AppIcon name="landmark" size={12} />}
-                onClick={() => setPaymentOnly((v) => !v)}
-              >
-                Payment accounts only
-              </Button>
-              {(typeFilter !== 'ALL' || paymentOnly) && (
+              {typeFilter !== 'ALL' && (
                 <Button
                   size="compact-xs"
                   variant="subtle"
                   color="gray"
-                  onClick={() => {
-                    setTypeFilter('ALL')
-                    setPaymentOnly(false)
-                  }}
+                  onClick={() => setTypeFilter('ALL')}
                 >
                   Clear filter
                 </Button>
@@ -476,16 +477,20 @@ export function ChartOfAccountsPage() {
             </div>
           </div>
 
-          <CustomTable<Account>
+          <CustomTable<AccountRow>
             size="md"
-            data={visible}
+            data={visible.map(toRow)}
             columns={columns}
             searchInput
             searchPlaceholder="Search account code or name"
             searchKeys={['accountCode', 'accountName']}
+            // "Payment accounts" is a table filter (it was a toggle button above the table)
+            filters={{ payment: PAYMENT_FILTER }}
+            filterLabels={{ payment: 'Payment accounts' }}
             // grouped by type, then by code
             defaultSort={{ accessor: 'accountNo', direction: 'asc' }}
-            noRecordText="No accounts match this filter"
+            noRecordText={accountsQuery.error ? 'The accounts could not be loaded' : 'No accounts match this filter'}
+            loading={accountsQuery.isLoading}
             onRowClick={(row) => openView(row.id)}
             exportCsv
             exportFileName="chart-of-accounts"
@@ -507,6 +512,7 @@ export function ChartOfAccountsPage() {
         account={dialog?.kind === 'edit' ? (dialogAccount ?? null) : null}
         existingCodes={accounts.map((a) => a.accountCode)}
         existingNumbers={accounts.map((a) => a.accountNo)}
+        busy={busy}
         onClose={() => setDialog(null)}
         onSubmit={save}
         />
@@ -516,8 +522,10 @@ export function ChartOfAccountsPage() {
         title="Delete account"
         message={`Delete ${dialogAccount?.accountCode ?? 'this account'} (${dialogAccount?.accountName ?? ''}) from the chart of accounts? This cannot be undone.`}
         confirmLabel="Delete account"
+        danger
+        loading={busy}
         onClose={() => setDialog(null)}
-        onConfirm={remove}
+        onConfirm={() => void remove()}
       />
     </DashboardLayout>
   )

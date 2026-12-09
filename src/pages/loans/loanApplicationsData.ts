@@ -1,5 +1,6 @@
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
+import type { LoanContractRow, LoanDraft } from '../../api/loanApplications'
 
 export type ApplicationStatus =
   | 'DRAFT'
@@ -38,6 +39,8 @@ export type LoanApplication = {
   credit?: CreditRow | null // set when an assessment is run in the UI
   cancelReason?: string | null
   cancelledAt?: string | null
+  /** the real contract from GET /api/loan-contracts, when there is one (the Contracts page reads it) */
+  contract?: ContractRow | null
 }
 
 // Emptied: the sample applications were removed. The Loan applications page reads GET /api/loan-applications
@@ -283,11 +286,61 @@ export function approvalsFor(a: LoanApplication): ApprovalRow[] {
 }
 
 export type ContractRow = {
+  /** the contract's id on the server, for the send / sign / create-loan calls (sample rows have none) */
+  id?: number
   contractNo: string
   status: 'GENERATED' | 'SENT' | 'SIGNED'
   generated: string
   sent: string | null
   signed: string | null
+  /** the terms written on the contract (copied from the application when it was generated); real rows only */
+  finalAmount?: number | null
+  finalInterestRate?: number | null
+  /** months */
+  finalTenure?: number | null
+}
+
+// a GET /api/loan-contracts row -> the shape the Contracts screens use (dates as yyyy-MM-dd)
+export function contractFromApi(c: LoanContractRow): ContractRow {
+  const day = (v: string) => (v ? v.slice(0, 10) : null)
+  const status = c.status === 'SIGNED' ? 'SIGNED' : c.status === 'SENT' ? 'SENT' : 'GENERATED'
+  return {
+    id: c.id,
+    contractNo: c.contractNo || `CT-${c.id}`,
+    status,
+    generated: day(c.generatedAt) ?? '',
+    sent: day(c.sentAt),
+    signed: day(c.signedAt),
+    finalAmount: c.finalAmount,
+    finalInterestRate: c.finalInterestRate,
+    finalTenure: c.finalTenure,
+  }
+}
+
+// a GET /api/loan-applications row -> the application shape the loan screens use; names come from the
+// applicants and users lists
+export function applicationFromDraft(d: LoanDraft, applicantName: string, officerName: string): LoanApplication {
+  const status: ApplicationStatus =
+    d.status in STATUS ? (d.status as ApplicationStatus) : d.finalized ? 'SUBMITTED' : 'DRAFT'
+  return {
+    id: d.id,
+    applicationNo: d.applicationNo || `#${d.id}`,
+    applicantId: d.applicantId,
+    applicantName,
+    loanOfficer: officerName,
+    requestedAmount: d.requestedAmount ?? 0,
+    interestMethod: d.interestMethod ?? 'REDUCING',
+    interestRate: d.interestRate ?? 0,
+    tenure: d.tenure ?? 0,
+    penaltyRate: d.penaltyRate ?? 0,
+    guarantorRequired: d.guarantorRequired,
+    collateralRequired: d.collateralRequired,
+    creditAssessmentRequired: d.creditAssessmentRequired,
+    status,
+    currentStage: d.currentStage || 'APPLICANT',
+    created: d.createdAt,
+    submittedAt: d.submittedAt,
+  }
 }
 
 export function contractFor(a: LoanApplication): ContractRow | null {

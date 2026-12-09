@@ -2005,7 +2005,7 @@ export function NewLoanApplicationPage() {
                 color: 'red',
                 title: 'Application submitted, credit check failed',
                 message: `${no} was submitted but rejected by the credit assessment.`,
-                icon: <AppIcon name="circle-x" size={16} />,
+                icon: <AppIcon name="hand-coins" size={18} />,
               }
             : {
                 color: 'brand',
@@ -2014,7 +2014,7 @@ export function NewLoanApplicationPage() {
                   result === 'CREDIT_APPROVED'
                     ? `${no} passed the credit assessment and is waiting for approval.`
                     : `${no} was submitted successfully.`,
-                icon: <AppIcon name="check" size={16} />,
+                icon: <AppIcon name="hand-coins" size={18} />,
               },
         )
       })

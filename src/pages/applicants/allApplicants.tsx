@@ -50,37 +50,17 @@ export function Applicants() {
     { label: 'Rejected', value: count('REJECTED'), icon: 'circle-x', color: '#ef4444' },
   ]
 
+  // one value per cell: each detail has its own column instead of a second line under another value
   const columns: CustomTableColumn<Applicant>[] = [
+    {
+      accessor: 'applicantNo',
+      header: 'Applicant No.',
+    },
     {
       accessor: 'name',
       header: 'Applicant',
-      render: (a) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{a.name}</div>
-          <div className="truncate text-xs text-gray-500">{a.applicantNo}</div>
-        </div>
-      ),
     },
-    {
-      accessor: 'phone',
-      header: 'Contact',
-      render: (a) => (
-        <div>
-          <div className="text-xs text-gray-800">{a.phone}</div>
-          <div className="text-[11px] text-gray-500">{a.email}</div>
-        </div>
-      ),
-    },
-    {
-      accessor: 'occupation',
-      header: 'Occupation',
-      render: (a) => (
-        <div>
-          <div className="text-xs text-gray-800">{a.occupation || '—'}</div>
-          <div className="text-[11px] text-gray-500">{a.location}</div>
-        </div>
-      ),
-    },
+    // the KYC status and type come early, so they are in view without scrolling sideways
     {
       accessor: 'status',
       header: 'Status',
@@ -95,6 +75,22 @@ export function Applicants() {
         </Badge>
       ),
       exportValue: (a) => (a.isReturning ? 'Returning' : 'New'),
+    },
+    {
+      accessor: 'phone',
+      header: 'Phone',
+    },
+    {
+      accessor: 'email',
+      header: 'Email',
+    },
+    {
+      accessor: 'occupation',
+      header: 'Occupation',
+    },
+    {
+      accessor: 'location',
+      header: 'Location',
     },
     {
       accessor: 'registered',

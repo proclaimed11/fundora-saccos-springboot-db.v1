@@ -29,34 +29,7 @@ type StatWidgetProps = {
 
 const formatChange = (change: number) => `${Math.abs(change).toFixed(1)}%`
 
-// the number is shortened only when the full text is too long for the card
-const MAX_FULL = 9
-
-const UNITS = [
-  { value: 1e12, label: 'T' },
-  { value: 1e9, label: 'B' },
-  { value: 1e6, label: 'M' },
-  { value: 1e3, label: 'K' },
-]
-
-// "10,000,000" -> "10M", "1,250,000,000" -> "1.25B", short values are left as they are
-// "10,000,000" -> { num: "10", unit: "M" }, short values keep an empty unit
-function shorten(text: string): { num: string; unit: string } {
-  if (text.length <= MAX_FULL) return { num: text, unit: '' }
-
-  const n = Number(text.replace(/,/g, ''))
-  if (!Number.isFinite(n)) return { num: text, unit: '' }
-
-  const abs = Math.abs(n)
-  const unit = UNITS.find((u) => abs >= u.value)
-  if (!unit) return { num: text, unit: '' }
-
-  // up to 2 decimals, trailing zeros removed: 100.00 -> 100, 1.50 -> 1.5
-  const scaled = (n / unit.value).toFixed(2).replace(/\.?0+$/, '')
-  return { num: scaled, unit: unit.label }
-}
-
-// long currency values shrink instead of being cut off
+// the value is always shown in full (e.g. 12,500,000), never shortened to K / M / B; the font shrinks instead
 const sizeFor = (text: string) =>
   text.length > 16 ? 'text-[14px]' : text.length > 12 ? 'text-[16px]' : text.length > 8 ? 'text-[19px]' : 'text-[21px]'
 
@@ -82,8 +55,7 @@ export function StatWidget({
   // "TZS 3,000,000" -> prefix "TZS" and number "3,000,000"
   const prefix = hasTzsPrefix ? (miniLabel === undefined ? 'TZS' : miniLabel) : null
   const full = hasTzsPrefix ? text.slice(4) : text
-  const { num, unit } = shorten(full)
-  const shown = num + unit
+  const shown = full
   const suffix = !hasTzsPrefix && miniLabel ? miniLabel : null
 
   const hasChange = change !== undefined
@@ -161,12 +133,7 @@ export function StatWidget({
                 style={valueColor ? { color: valueColor } : undefined}
               >
                 {prefix && <span className="text-[10px] font-semibold tracking-wide text-slate-400">{prefix}</span>}
-                <span className="truncate">
-                  {num}
-                  {unit && (
-                    <span style={{ color: 'color-mix(in srgb, var(--app-brand) 55%, transparent)' }}>{unit}</span>
-                  )}
-                </span>
+                <span className="truncate">{shown}</span>
                 {suffix && <span className="text-[10px] font-medium text-slate-400">{suffix}</span>}
               </div>
 

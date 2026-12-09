@@ -115,6 +115,11 @@ const DIGITS = /^\d+$/
 
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback)
 
+// the server's answer when the ID step is sent again for an applicant who is already past it, e.g.
+// "Invalid onboarding step: address details first (current status IDENTITY_VERIFICATION)"
+const identityAlreadySaved = (err: unknown) =>
+  /current status (IDENTITY_VERIFICATION|OTP_VERIFIED|KYC_APPROVED)/i.test(messageOf(err, ''))
+
 const pick = (from: FormValues, keys: (keyof FormValues)[]): Partial<FormValues> =>
   Object.fromEntries(keys.map((k) => [k, from[k]]))
 
@@ -575,8 +580,14 @@ export function NewApplicantPage() {
         await saveAddressDetailsRequest(addressBody(applicantId, values))
         setStatus('ADDRESS_DETAILS')
       } else {
-        // POST /api/onboarding/identification, then the files themselves to the rows it created
-        await saveIdentificationRequest(identificationBody(applicantId, values))
+        // POST /api/onboarding/identification, then the files themselves to the rows it created.
+        // If an earlier try saved the ID details but its file upload failed, the server is already past this
+        // step and refuses a second save: that counts as saved, and only the upload is tried again
+        try {
+          await saveIdentificationRequest(identificationBody(applicantId, values))
+        } catch (err) {
+          if (!identityAlreadySaved(err)) throw err
+        }
         await uploadIdentityFiles(applicantId, values)
         setStatus('PENDING_OTP')
       }

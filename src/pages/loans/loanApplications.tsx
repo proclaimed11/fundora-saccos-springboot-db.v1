@@ -116,59 +116,59 @@ export function LoanApplications() {
     }
   }
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<LoanApplication>[] = [
     {
       accessor: 'applicationNo',
-      header: 'Application',
-      render: (a) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{a.applicationNo}</div>
-          <div className="truncate text-xs text-gray-500">{a.applicantName}</div>
-        </div>
-      ),
-      exportValue: (a) => `${a.applicationNo} (${a.applicantName})`,
+      header: 'Application No.',
+    },
+    {
+      accessor: 'applicantName',
+      header: 'Applicant',
+    },
+    // the status and amount come early, so they are in view without scrolling sideways
+    {
+      accessor: 'status',
+      header: 'Status',
+      render: (a) => <StatusBadge status={a.status} />,
+      exportValue: (a) => STATUS[a.status].label,
     },
     {
       accessor: 'requestedAmount',
       header: 'Amount',
-      render: (a) => (
-        <div>
-          <div className="text-xs font-medium text-gray-800">{formatTzs(a.requestedAmount)}</div>
-          <div className="text-[11px] text-gray-500">{a.tenure} months</div>
-        </div>
-      ),
-      exportValue: (a) => a.requestedAmount,
+      exportValue: (a) => formatTzs(a.requestedAmount),
+    },
+    {
+      accessor: 'tenure',
+      header: 'Tenure',
+      exportValue: (a) => `${a.tenure} months`,
+    },
+    {
+      accessor: 'interestRate',
+      header: 'Interest rate',
+      exportValue: (a) => `${a.interestRate}% p.a.`,
     },
     {
       accessor: 'interestMethod',
-      header: 'Terms',
+      header: 'Interest method',
+      // a badge, so the two methods are told apart at a glance: Flat in blue, Reducing balance in violet
       render: (a) => (
-        <div>
-          <div className="text-xs text-gray-800">{a.interestRate}% p.a.</div>
-          <div className="text-[11px] text-gray-500">{methodLabel(a.interestMethod)}</div>
-        </div>
+        <Badge variant="light" color={a.interestMethod === 'FLAT' ? 'blue' : 'violet'} radius="sm" size="sm">
+          {methodLabel(a.interestMethod)}
+        </Badge>
       ),
-      exportValue: (a) => `${a.interestRate}% ${a.interestMethod}, ${a.tenure} months`,
+      exportValue: (a) => methodLabel(a.interestMethod),
     },
     {
       accessor: 'loanOfficer',
       header: 'Loan officer',
-      render: (a) => <div className="text-xs text-gray-800">{a.loanOfficer}</div>,
     },
     {
-      accessor: 'status',
-      header: 'Status',
-      render: (a) => (
-        <div>
-          <StatusBadge status={a.status} />
-          {a.status === 'DRAFT' && (
-            <div className="mt-0.5 text-[11px] text-gray-500">
-              Stage: {a.currentStage.replace('_', ' ').toLowerCase()}
-            </div>
-          )}
-        </div>
-      ),
-      exportValue: (a) => STATUS[a.status].label,
+      accessor: 'currentStage',
+      header: 'Draft stage',
+      // only a draft has a stage worth showing: where the wizard stopped
+      exportValue: (a) => (a.status === 'DRAFT' ? a.currentStage.replace(/_/g, ' ').toLowerCase() : '—'),
     },
     {
       accessor: 'created',

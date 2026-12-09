@@ -7,6 +7,7 @@ import {
   methodLabel,
   scheduleFor,
   totalRepayable,
+  type ContractRow,
   type LoanApplication,
 } from './loanApplicationsData'
 import { escapeHtml, printHtml } from '../../utils/printHtml'
@@ -36,12 +37,30 @@ const REQUIRED = ['principal', 'interestRate', 'tenure'] as const
 
 const labelOf = (key: string) => PLACEHOLDERS.find((p) => p.key === key)?.label ?? key
 
-// the real values for one application
-export function valuesFor(a: LoanApplication): Record<string, string> {
-  const contract = contractFor(a)
+// the application's contract: the real one from GET /api/loan-contracts when the screen loaded it
+// (null = none generated yet), else the sample one (sample screens never set a.contract)
+export const contractOf = (a: LoanApplication): ContractRow | null =>
+  a.contract !== undefined ? a.contract : contractFor(a)
+
+// the application with the terms written on its contract (finalAmount / finalInterestRate / finalTenure),
+// so the amounts, installment and total match the contract even if they differ from what was requested
+export function withContractTerms(a: LoanApplication): LoanApplication {
+  const c = contractOf(a)
+  return {
+    ...a,
+    requestedAmount: c?.finalAmount ?? a.requestedAmount,
+    interestRate: c?.finalInterestRate ?? a.interestRate,
+    tenure: c?.finalTenure ?? a.tenure,
+  }
+}
+
+// the real values for one application; companyName comes from GET /api/company-profiles/current (useCompanyName)
+export function valuesFor(application: LoanApplication, companyName = SAMPLE_PROFILE.companyName): Record<string, string> {
+  const contract = contractOf(application)
+  const a = withContractTerms(application)
   const firstDue = scheduleFor(a)[0]?.dueDate
   return {
-    companyName: SAMPLE_PROFILE.companyName, // TODO: from GET /api/company-profiles/current
+    companyName,
     borrowerName: a.applicantName,
     applicationNo: a.applicationNo,
     contractNo: contract?.contractNo ?? '',

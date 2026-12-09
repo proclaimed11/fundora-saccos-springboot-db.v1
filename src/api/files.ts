@@ -9,11 +9,15 @@ import { tokenStore } from './token'
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
-/** which record a file belongs to: an applicant document (ID scan, photo...) or a NIDA/TIN identification */
-export type StoredFile = { kind: 'document' | 'identification'; id: number }
+/** which record a file belongs to: an applicant document (ID scan, photo...), a NIDA/TIN identification,
+ *  or a loan contract (its signed copy; id is the contract id, view only) */
+export type StoredFile = { kind: 'document' | 'identification' | 'contract'; id: number }
 
 const fileAddress = ({ kind, id }: StoredFile) =>
-  `${BASE_URL}/api/${kind === 'document' ? 'applicant-documents' : 'applicant-identifications'}/${id}/file`
+  kind === 'contract'
+    ? // the latest signed copy, stored in the database (contract_document.file_data)
+      `${BASE_URL}/api/loan-origination/contracts/${id}/document`
+    : `${BASE_URL}/api/${kind === 'document' ? 'applicant-documents' : 'applicant-identifications'}/${id}/file`
 
 const authHeader = (): Record<string, string> => {
   const token = tokenStore.get()

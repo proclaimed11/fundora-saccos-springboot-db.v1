@@ -630,6 +630,9 @@ export type WfContract = {
   contractNo: string
   status: string
   finalAmount: number | null
+  finalInterestRate: number | null
+  /** months */
+  finalTenure: number | null
   generatedAt: string
   sentAt: string
   signedAt: string
@@ -700,6 +703,8 @@ export async function getApplicationWorkflow(id: number): Promise<ApplicationWor
           contractNo: str(contractRaw.contractNo),
           status: str(contractRaw.status).toUpperCase(),
           finalAmount: num(contractRaw.finalAmount),
+          finalInterestRate: num(contractRaw.finalInterestRate),
+          finalTenure: num(contractRaw.finalTenure),
           generatedAt: str(contractRaw.generatedAt),
           sentAt: str(contractRaw.sentAt),
           signedAt: str(contractRaw.signedAt),
@@ -843,6 +848,93 @@ export function useAwaitingApprovals() {
     })
   }
   return { rows, isLoading: list.isLoading || decisions.isLoading || chains.isLoading }
+}
+
+/* ---------- contracts: GET /api/loan-contracts (raw CRUD, read only; changes go through /loan-origination) ---------- */
+
+export type LoanContractRow = {
+  id: number
+  applicationId: number
+  contractNo: string
+  /** GENERATED, SENT or SIGNED */
+  status: string
+  finalAmount: number | null
+  finalInterestRate: number | null
+  finalTenure: number | null
+  generatedAt: string
+  sentAt: string
+  signedAt: string
+}
+
+export const contractsKey = ['loan-contracts'] as const
+
+export async function getLoanContracts(): Promise<LoanContractRow[]> {
+  const raw = await api<unknown>('/api/loan-contracts')
+  const list = Array.isArray(raw) ? raw : arr(asRecord(raw).data)
+  return list
+    .map(asRecord)
+    .map((c) => ({
+      id: num(c.id) ?? 0,
+      // the link comes back as an id or as a nested application object
+      applicationId: num(pick(c, 'applicationId', 'loanApplicationId')) ?? idOf(pick(c, 'application', 'loanApplication')) ?? 0,
+      contractNo: str(c.contractNo),
+      status: str(c.status).toUpperCase(),
+      finalAmount: num(c.finalAmount),
+      finalInterestRate: num(c.finalInterestRate),
+      finalTenure: num(c.finalTenure),
+      generatedAt: str(c.generatedAt),
+      sentAt: str(c.sentAt),
+      signedAt: str(c.signedAt),
+    }))
+    .filter((c) => c.id > 0)
+}
+
+export const useLoanContracts = () => useQuery({ queryKey: contractsKey, queryFn: getLoanContracts })
+
+// POST /api/loan-origination/applications/{id}/generate-contract: needs status APPROVED, creates the contract (GENERATED)
+// and moves the application to CONTRACT_GENERATED. Both lists are re-read afterwards, also when it fails
+// POST /api/loan-origination/contracts/{id}/send: needs contract status GENERATED, emails the applicant a link to
+// the printable contract and sets the contract to SENT. No body: it goes to the email on the applicant's profile
+export async function sendContract(contractId: number) {
+  try {
+    await api<unknown>(`/api/loan-origination/contracts/${contractId}/send`, { method: 'POST' })
+  } finally {
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: contractsKey })])
+  }
+}
+
+// POST /api/loan-origination/contracts/{id}/sign (multipart, part: file): needs contract status SENT, stores the
+// signed hard copy, marks the contract SIGNED and moves the application to CONTRACT_SIGNED
+export async function signContract(contractId: number, file: File) {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    await api<unknown>(`/api/loan-origination/contracts/${contractId}/sign`, { method: 'POST', body: form })
+  } finally {
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: contractsKey })])
+  }
+}
+
+// POST /api/loan-origination/contracts/{id}/create-loan (no body): needs contract status SIGNED, creates the Loan
+// (PENDING_DISBURSEMENT) and moves the application to LOAN_CREATED. The loans list is re-read too
+export async function createLoanFromContract(contractId: number) {
+  try {
+    await api<unknown>(`/api/loan-origination/contracts/${contractId}/create-loan`, { method: 'POST' })
+  } finally {
+    await Promise.all([
+      refresh(),
+      queryClient.invalidateQueries({ queryKey: contractsKey }),
+      queryClient.invalidateQueries({ queryKey: loansKey }),
+    ])
+  }
+}
+
+export async function generateContract(applicationId: number) {
+  try {
+    await api<unknown>(`/api/loan-origination/applications/${applicationId}/generate-contract`, { method: 'POST' })
+  } finally {
+    await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: contractsKey })])
+  }
 }
 
 /* ---------- POST /api/loan-applications/{id}/finalize ---------- */

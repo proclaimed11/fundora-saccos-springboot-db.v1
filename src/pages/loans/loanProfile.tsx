@@ -1,5 +1,5 @@
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { Alert, Badge, Button, Progress, Tabs, Text } from '@mantine/core'
@@ -10,19 +10,14 @@ import { formatTzs } from '../../utils/format'
 import { PaymentDialog, type PaymentInput } from './paymentDialog'
 import {
   INSTALLMENT_STATUS,
-  LOANS,
   LOAN_STATE,
   METHOD_LABEL,
   NPL_STYLE,
   SAMPLE_GRACE_PERIODS,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  allocatePayment,
   graceDaysFor,
   loanActivity,
   methodLabel,
   penaltiesToCharge,
-  viewOf,
   type InstallmentState,
   type LoanPayment,
   type LoanView,
@@ -30,6 +25,16 @@ import {
   type JournalLine
 } from './loanApplicationsData'
 import { JournalPreview } from './disbursementDialog'
+import { accruePenalties, payLoan, postPaymentToLedger, useLoanViews } from '../../api/loans'
+import { PageState } from '../../components/pageState'
+import { useAuth } from '../../auth/authContext'
+import { notifications } from '@mantine/notifications'
+
+// toasts for payments and penalties, all with the cash icon
+const notifyPayment = (o: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="banknote" size={18} />, ...o })
+
+const errorText = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong')
 import { writeOffFor } from '../collections/writeOffStore'
 import type { WriteOffEntry } from '../collections/collectionsData'
 
@@ -37,7 +42,6 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 type PaymentRow = LoanPayment & { penalty: number; interest: number; principal: number; applied: string }
 type PenaltyRow = PenaltyRecord & { paidStatus: 'Paid' | 'Partly paid' | 'Unpaid' }
-type Notice = { text: string; color: 'green' | 'blue' } | null
 
 /* ---------- small pieces ---------- */
 
@@ -301,27 +305,33 @@ export function LoanProfile() {
   const [tab, setTab] = useState<string | null>('overview')
   // /loans/1?pay=1 opens the payment dialog straight away
   const [payOpen, setPayOpen] = useState(() => params.get('pay') === '1')
-  // UI only: payments and penalties added in this session, nothing is saved yet
-  const [addedPayments, setAddedPayments] = useState<LoanPayment[]>([])
-  const [addedPenalties, setAddedPenalties] = useState<PenaltyRecord[]>([])
-  const [notice, setNotice] = useState<Notice>(null)
+  // a payment or a penalty run is being saved
+  const [paying, setPaying] = useState(false)
+  const [accruing, setAccruing] = useState(false)
+  const { user } = useAuth()
 
-  const loan = LOANS.find((l) => String(l.id) === id)
+  // the loan from the API with its real schedule, payments and penalties (src/api/loans.ts);
+  // after each action the query reloads, so the page always shows what the database holds
+  const loans = useLoanViews()
+  const view = loans.views.find((l) => String(l.id) === id) ?? null
 
-  const view = useMemo(
-    () =>
-      loan
-        ? viewOf(loan, [...SAMPLE_PAYMENTS, ...addedPayments], [...SAMPLE_PENALTIES, ...addedPenalties])
-        : null,
-    [loan, addedPayments, addedPenalties],
-  )
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
+  // still loading, or the list failed: a skeleton or an error panel with a retry
+  if (!view && (loans.isLoading || loans.error)) {
+    return (
+      <DashboardLayout
+        title="Loan"
+        breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans', to: '/loans' }, { label: 'Loan' }]}
+      >
+        <PageState
+          loading={loans.isLoading}
+          error={loans.error ? (loans.error instanceof Error ? loans.error.message : 'The loan could not be loaded') : null}
+          onRetry={() => void loans.refetch()}
+        >
+          {null}
+        </PageState>
+      </DashboardLayout>
+    )
+  }
 
   if (!view) {
     return (
@@ -347,58 +357,117 @@ export function LoanProfile() {
     view.penalties,
     graceDaysFor(view.id, SAMPLE_GRACE_PERIODS),
   )
-  const usedReferences = [...SAMPLE_PAYMENTS, ...addedPayments].map((p) => p.reference).filter(Boolean)
+  const usedReferences = view.payments.map((p) => p.reference).filter(Boolean)
 
   const closePay = () => {
     setPayOpen(false)
     if (params.get('pay')) setParams({}, { replace: true })
   }
 
-  const record = (input: PaymentInput) => {
-    // TODO: POST /api/payments-workflow/loans/{loanId}/pay { amount, paymentMethod, referenceNumber, receivedBy }
-    const { allocations, unallocated } = allocatePayment(input.amount, view.installments)
-    const payment: LoanPayment = {
-      id: Date.now(),
-      loanId: view.id,
-      ...input,
-      date: dayjs().format('YYYY-MM-DD'),
-      allocations,
-      unallocated,
+  // POST /api/gl-workflow/payments/{id}/post; if it fails the payment is still saved, and the toast offers a retry
+  const postToLedger = async (paymentId: number) => {
+    const toastId = `payment-ledger-${paymentId}`
+    try {
+      await postPaymentToLedger(paymentId)
+    } catch (err) {
+      notifyPayment({
+        id: toastId,
+        color: 'orange',
+        title: 'Payment saved, ledger not updated',
+        autoClose: false,
+        message: (
+          <div className="space-y-2">
+            <Text size="sm">{errorText(err)}</Text>
+            <Button
+              size="compact-xs"
+              variant="light"
+              color="orange"
+              onClick={() => {
+                notifications.hide(toastId)
+                void postToLedger(paymentId)
+              }}
+            >
+              Retry posting
+            </Button>
+          </div>
+        ),
+      })
     }
-    const after = viewOf(view, [...view.payments, payment], view.penalties)
-    const sum = (key: 'penalty' | 'interest' | 'principal') => allocations.reduce((s, a) => s + a[key], 0)
-
-    setAddedPayments((list) => [...list, payment])
-    setNotice({
-      color: 'green',
-      text: `${formatTzs(input.amount)} recorded: penalty ${formatTzs(sum('penalty'))}, interest ${formatTzs(sum('interest'))}, principal ${formatTzs(sum('principal'))}. ${
-        after.state === 'CLOSED'
-          ? 'The loan is fully repaid and now closed.'
-          : `${formatTzs(after.outstanding)} is still outstanding.`
-      }`,
-    })
-    setTab('payments')
-    closePay()
   }
 
-  const accrue = () => {
-    // TODO: POST /api/payments-workflow/loans/{loanId}/accrue-penalties (safe to repeat, it never charges twice)
-    if (toCharge.length === 0) {
-      setNotice({ color: 'blue', text: 'No new penalties to charge. Every late installment has already been charged.' })
-      return
+  // POST /api/payments-workflow/loans/{id}/pay, then the ledger post straight after
+  const record = async (input: PaymentInput): Promise<boolean> => {
+    if (!user) {
+      notifyPayment({ color: 'red', title: 'Payment not recorded', message: 'Your session has ended. Sign in again.' })
+      return false
     }
-    const today = dayjs().format('YYYY-MM-DD')
-    setAddedPenalties((list) => [
-      ...list,
-      ...toCharge.map((p, i) => ({ id: Date.now() + i, loanId: view.id, ...p, date: today })),
-    ])
-    setNotice({
-      color: 'green',
-      text: `${toCharge.length} ${toCharge.length === 1 ? 'penalty' : 'penalties'} charged, ${formatTzs(
-        toCharge.reduce((s, p) => s + p.amount, 0),
-      )} in total.`,
-    })
-    setTab('penalties')
+    setPaying(true)
+    try {
+      const r = await payLoan(view.id, {
+        amount: input.amount,
+        paymentMethod: input.method,
+        referenceNumber: input.reference,
+        receivedBy: user.id,
+      })
+      notifyPayment({
+        color: 'green',
+        title: 'Payment recorded',
+        message: `${formatTzs(input.amount)} recorded: penalty ${formatTzs(r.penalty)}, interest ${formatTzs(r.interest)}, principal ${formatTzs(r.principal)}.${
+          r.closed ? ' The loan is fully repaid and now closed.' : ''
+        }`,
+      })
+      if (r.unallocated > 0) {
+        notifyPayment({
+          color: 'orange',
+          title: 'Overpayment not stored',
+          autoClose: false,
+          message: `${formatTzs(r.unallocated)} was more than the balance. The system keeps no record of it, so refund or credit it by hand.`,
+        })
+      }
+      if (r.paymentId) void postToLedger(r.paymentId)
+      else {
+        notifyPayment({
+          color: 'orange',
+          title: 'Ledger not updated',
+          message: 'The payment was saved, but its id did not come back, so it could not be posted to the ledger.',
+        })
+      }
+      setTab('payments')
+      closePay()
+      return true
+    } catch (err) {
+      notifyPayment({ color: 'red', title: 'Payment not recorded', message: errorText(err) })
+      return false
+    } finally {
+      setPaying(false)
+    }
+  }
+
+  // POST /api/payments-workflow/loans/{id}/accrue-penalties (safe to repeat, it never charges twice)
+  const accrue = async () => {
+    if (accruing) return
+    setAccruing(true)
+    try {
+      const r = await accruePenalties(view.id)
+      if (r.count === 0) {
+        notifyPayment({
+          color: 'blue',
+          title: 'No new penalties',
+          message: 'Every late installment has already been charged.',
+        })
+      } else {
+        notifyPayment({
+          color: 'green',
+          title: 'Penalties charged',
+          message: `${r.count} ${r.count === 1 ? 'penalty' : 'penalties'} charged, ${formatTzs(r.total)} in total.`,
+        })
+        setTab('penalties')
+      }
+    } catch (err) {
+      notifyPayment({ color: 'red', title: 'Penalties not charged', message: errorText(err) })
+    } finally {
+      setAccruing(false)
+    }
   }
 
   const paymentRows: PaymentRow[] = view.payments.map((p) => {
@@ -461,7 +530,8 @@ export function LoanProfile() {
                 size="xs"
                 variant="default"
                 leftSection={<AppIcon name="triangle-alert" />}
-                onClick={accrue}
+                loading={accruing}
+                onClick={() => void accrue()}
               >
                 Accrue penalties
               </Button>
@@ -478,18 +548,6 @@ export function LoanProfile() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
-
         {writeOff && (
           <Alert color="red" variant="light" icon={<AppIcon name="triangle-alert" />}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -636,7 +694,7 @@ export function LoanProfile() {
                             been charged yet, about {formatTzs(toCharge.reduce((s, p) => s + p.amount, 0))} in total. The
                             daily job charges them at 06:30 UTC, or you can do it now.
                           </Text>
-                          <Button size="compact-xs" onClick={accrue}>
+                          <Button size="compact-xs" loading={accruing} onClick={() => void accrue()}>
                             Charge now
                           </Button>
                         </div>
@@ -669,6 +727,8 @@ export function LoanProfile() {
         usedReferences={usedReferences}
         onClose={closePay}
         onSubmit={record}
+        receiverName={user?.name ?? 'You'}
+        busy={paying}
       />
     </DashboardLayout>
   )

@@ -90,7 +90,8 @@ export function QueueCard({ title, subtitle, notificationCount, tabs }: QueueCar
         tabs={tabs.map((tab) => ({
           value: tab.value,
           label: tab.label,
-          count: tab.rows.length,
+          // no "0" bubble on empty tabs, a count only shows when there is something waiting
+          count: tab.rows.length || undefined,
           icon: tab.icon,
         }))}
         value={selectedTab.value}

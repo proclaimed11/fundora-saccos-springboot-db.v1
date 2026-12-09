@@ -236,8 +236,8 @@ export function Sidebar({
             : 'relative z-20 h-full w-14'
         // a very faint shadow, only to the right: clip-path cuts it off at the top and bottom edges (none on the header)
         } flex shrink-0 flex-col overflow-hidden rounded-tr-[6px] bg-sidebar-background shadow-[2px_0_8px_rgba(15,23,42,0.04)] [clip-path:inset(0_-16px_0_0)] transition-[width,transform] duration-200 lg:relative lg:inset-auto lg:z-20 lg:h-full lg:translate-x-0 ${
-          // open width (was 13.5rem, 12.75rem, 12.7rem); the header's logo area in dashboardHeader.tsx uses the same value
-          collapsed ? 'lg:w-14' : 'lg:w-[13.25rem]'
+          // open width (was 13.5rem, 12.75rem, 12.7rem, 12.75rem, 13rem, 13.25rem); the header's logo area in dashboardHeader.tsx uses the same value
+          collapsed ? 'lg:w-14' : 'lg:w-[13.5rem]'
         }`}
       >
         {/* thin scrollbar that only appears while scrolling */}

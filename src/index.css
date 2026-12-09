@@ -2,8 +2,10 @@
 @import "tailwindcss";
 
 html {
-  /* every rem size (Mantine and Tailwind) scales from this; was 14.29px, about 5% smaller now */
-  font-size: 15.7px;
+  /* every rem size (Mantine and Tailwind) scales from this (same as the financeERP app; was 15.7px) */
+  font-size: 15.1px;
+  /* tabular figures: every digit the same width, so amounts in columns line up like a bank statement */
+  font-variant-numeric: tabular-nums;
 }
 
 @theme {
@@ -413,7 +415,7 @@ html {
 
 
 /* ---------- sidebar icon chips: the small boxes behind the menu icons (src/components/layout/sidebar.tsx) ---------- */
-/* Flat, no shadow: a plain neutral grey border around the chip and the icon in the theme colour.
+/* Flat, no shadow: a plain neutral grey border around the chip and a neutral slate icon.
    The light sidebar uses a white chip, the dark sidebar a slate one (below). */
 
 .sidebar-icon-box {
@@ -424,9 +426,9 @@ html {
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 
-/* the icon in the theme colour (wins over the row's text colour) */
+/* the icon in a neutral slate, no theme colour (as in financeERP); only the current page's chip uses the theme colour */
 .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
-  color: var(--app-brand);
+  color: #475569;
   opacity: 1;
 }
 
@@ -444,8 +446,8 @@ html {
 }
 
 [data-sidebar='dark'] .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
-  /* a calm tint, mostly soft grey-blue with a little theme colour, so nothing glows on the dark chip */
-  color: color-mix(in srgb, var(--app-brand) 25%, #cbd5e1);
+  /* a calm soft grey-blue, with no theme colour (only the current page's chip uses it) */
+  color: #cbd5e1;
 }
 
 [data-sidebar='dark'] .group:hover .sidebar-icon-box:not(.sidebar-icon-box--active) {
@@ -587,12 +589,28 @@ html {
 /* Many pages draw their own two-line cells (name + number, phone + email) in small fixed sizes. Inside a table's
    body those sizes go up one step, so every table reads the same without editing each page. Badges are untouched. */
 
-/* compact rows: the header and the body rows use the same, reduced top/bottom padding (about 50% of the
-   table's size setting), so a one-line row is as tall as the header. Font sizes are untouched */
+/* compact rows: the header and the body rows use the same, reduced top/bottom padding (about 40% of the
+   table's size setting, was 50%, then 30%), so a one-line row is as tall as the header. Font sizes are untouched */
 .custom-table thead th,
 .custom-table tbody td {
-  padding-top: calc(var(--table-vertical-spacing) * 0.5);
-  padding-bottom: calc(var(--table-vertical-spacing) * 0.5);
+  padding-top: calc(var(--table-vertical-spacing) * 0.7);
+  padding-bottom: calc(var(--table-vertical-spacing) * 0.7);
+}
+
+/* every column takes the width its content needs: nothing is squeezed, cut short or shown as "…";
+   a table wider than its card scrolls sideways, and a narrow one still fills the card */
+.custom-table table {
+  width: max-content;
+  min-width: 100%;
+}
+.custom-table tbody td {
+  white-space: nowrap;
+}
+.custom-table .mantine-Badge-root,
+.custom-table .mantine-Badge-label {
+  overflow: visible;
+  text-overflow: clip;
+  flex-shrink: 0;
 }
 
 .custom-table tbody td .text-xs,
@@ -614,7 +632,7 @@ html {
 
 .custom-table tbody td .text-sm,
 .custom-table tbody td .mantine-Text-root[data-size='sm'] {
-  font-size: 14.5px;
+  font-size: 14px; /* the same as TABLE_TEXT in customTable.tsx */
 }
 
 

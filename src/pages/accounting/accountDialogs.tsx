@@ -2,7 +2,6 @@ import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, NumberInput, Select, SimpleGrid, Text, TextInput } from '@mantine/core'
 import {
-  ACCOUNT_RANGE,
   ACCOUNT_TYPE,
   ACCOUNT_TYPES,
   isSystemAccount,
@@ -12,6 +11,7 @@ import {
   type AccountType,
 } from './accountingData'
 import { METHOD_LABEL, type PaymentMethod } from '../loans/loanApplicationsData'
+import { methodFromCode } from '../../api/chartOfAccounts'
 
 export type AccountInput = {
   accountNo: number
@@ -30,38 +30,36 @@ type Props = {
   existingCodes: string[]
   /** numbers that already exist, a number can only be used once */
   existingNumbers: number[]
+  /** spinner on the save button while the request runs */
+  busy?: boolean
   onClose: () => void
-  onSubmit: (input: AccountInput) => void
+  /** resolves to false when saving failed, so the dialog stays open */
+  onSubmit: (input: AccountInput) => Promise<boolean>
 }
 
-type Errors = Partial<Record<'no' | 'code' | 'name' | 'type', string>>
+type Errors = Partial<Record<'code' | 'name' | 'type', string>>
 
 const CODE = /^[A-Z0-9_]+$/
 
-const METHOD_OPTIONS = (Object.keys(METHOD_LABEL) as PaymentMethod[]).map((k) => ({ value: k, label: METHOD_LABEL[k] }))
 const TYPE_OPTIONS = ACCOUNT_TYPES.map((t) => ({ value: t, label: ACCOUNT_TYPE[t].label }))
 
-export function AccountDialog({ opened, account, existingCodes, existingNumbers, onClose, onSubmit }: Props) {
+export function AccountDialog({ opened, account, existingCodes, existingNumbers, busy = false, onClose, onSubmit }: Props) {
   const editing = account !== null
   const system = account ? isSystemAccount(account) : false
 
-  const [no, setNo] = useState<number | ''>('')
   const [code, setCode] = useState('')
   const [name, setName] = useState('')
   const [type, setType] = useState<AccountType | null>(null)
   const [opening, setOpening] = useState<number | ''>(0)
-    const [method, setMethod] = useState<PaymentMethod | null>(null)
   const [errors, setErrors] = useState<Errors>({})
 
   // start from the account being edited, or from an empty form
   useEffect(() => {
     if (!opened) return
-    setNo(account?.accountNo ?? '')
     setCode(account?.accountCode ?? '')
     setName(account?.accountName ?? '')
     setType(account?.accountTypeName ?? null)
     setOpening(account?.openingBalance ?? 0)
-        setMethod(account?.paymentMethod ?? null)
     setErrors({})
   }, [opened, account])
 
@@ -70,19 +68,16 @@ export function AccountDialog({ opened, account, existingCodes, existingNumbers,
     onClose()
   }
 
-  const submit = () => {
+  // not stored by the API (BACKEND_ISSUES.md, issue 5): the number is given per type range, and the payment
+  // method is read from the code, so both are shown read-only
+  const no = account?.accountNo ?? (type ? nextAccountNo(type, existingNumbers) : null)
+  const method: PaymentMethod | null = type === 'ASSET' ? methodFromCode(code.trim()) : null
+
+  const submit = async () => {
     const found: Errors = {}
     const c = code.trim()
 
     if (!type) found.type = 'Select the account type'
-
-    if (no === '') found.no = 'Enter the account number'
-    else if (!Number.isInteger(no)) found.no = 'Enter a whole number'
-    else if (type && (no < ACCOUNT_RANGE[type].from || no > ACCOUNT_RANGE[type].to)) {
-      found.no = `${ACCOUNT_TYPE[type].label} accounts use ${rangeLabel(type)}`
-    } else if (existingNumbers.some((x) => x !== account?.accountNo && x === no)) {
-      found.no = 'This number is already used by another account'
-    }
 
     if (!c) found.code = 'Enter the account code'
     else if (!CODE.test(c)) found.code = 'Use capital letters, numbers and underscores only'
@@ -93,18 +88,16 @@ export function AccountDialog({ opened, account, existingCodes, existingNumbers,
     if (!name.trim()) found.name = 'Enter the account name'
 
     setErrors(found)
-    if (Object.keys(found).length > 0 || !type || no === '') return
+    if (Object.keys(found).length > 0 || !type) return
 
-    // TODO: POST /api/chart-of-accounts, or PUT /api/chart-of-accounts/{id} when editing
-    //       { accountCode, accountName, accountTypeName, openingBalance, currentBalance }
-    //       The account number is not in the API yet, it needs a new field on the account.
-    onSubmit({
-      accountNo: no,
+    // the page sends POST /api/chart-of-accounts, or PUT /api/chart-of-accounts/{id} when editing
+    await onSubmit({
+      accountNo: no ?? 0,
       accountCode: c,
       accountName: name.trim(),
       accountTypeName: type,
       openingBalance: opening === '' ? 0 : opening,
-      paymentMethod: type === 'ASSET' ? method : null,
+      paymentMethod: method,
     })
   }
 
@@ -133,26 +126,19 @@ export function AccountDialog({ opened, account, existingCodes, existingNumbers,
             onChange={(v) => {
               const t = v as AccountType | null
               setType(t)
-              setErrors((x) => ({ ...x, type: undefined, no: undefined }))
-              // a new account gets the next free number of that type
-              if (!editing && t) setNo(nextAccountNo(t, existingNumbers) ?? '')
+              setErrors((x) => ({ ...x, type: undefined }))
             }}
             error={errors.type}
           />
-          <NumberInput
+          <TextInput
             label="Account number"
-            description={type ? `${ACCOUNT_TYPE[type].label} accounts use ${rangeLabel(type)}` : 'Pick the type first'}
-            placeholder="1050"
+            description={
+              type ? `Numbered for you in ${rangeLabel(type)} · not saved yet` : 'Numbered for you once the type is picked'
+            }
             size="sm"
-            hideControls
-            allowNegative={false}
-            allowDecimal={false}
-            value={no}
-            onChange={(v) => {
-              setNo(v === '' ? '' : Number(v))
-              setErrors((x) => ({ ...x, no: undefined }))
-            }}
-            error={errors.no}
+            readOnly
+            value={no ?? ''}
+            placeholder="—"
           />
           <TextInput
             label="Account code"
@@ -181,16 +167,13 @@ export function AccountDialog({ opened, account, existingCodes, existingNumbers,
           />
         </SimpleGrid>
 
-                {type === 'ASSET' && (
-          <Select
-            label="Payment account (optional)"
-            description="Choose this if the company pays from or receives money into this account. It then appears in the payment and disbursement forms."
-            placeholder="Not a payment account"
+        {type === 'ASSET' && (
+          <TextInput
+            label="Payment account"
+            description="Worked out from the code: CASH is cash, BANK_… is a bank, MPESA or …PESA is mobile money. Payment accounts appear in the payment and disbursement forms."
             size="sm"
-            clearable
-            data={METHOD_OPTIONS}
-            value={method}
-            onChange={(v) => setMethod(v as PaymentMethod | null)}
+            readOnly
+            value={method ? METHOD_LABEL[method] : 'Not a payment account'}
           />
         )}
 
@@ -213,10 +196,10 @@ export function AccountDialog({ opened, account, existingCodes, existingNumbers,
         />
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" onClick={close} disabled={busy}>
             Cancel
           </Button>
-          <Button size="xs" leftSection={<AppIcon name="check" />} onClick={submit}>
+          <Button size="xs" leftSection={<AppIcon name="check" />} loading={busy} onClick={() => void submit()}>
             {editing ? 'Save changes' : 'Create account'}
           </Button>
         </div>

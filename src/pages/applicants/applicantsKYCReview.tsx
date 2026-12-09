@@ -69,31 +69,53 @@ export function KycReview() {
     { label: 'Waiting over 7 days', value: rows.filter((r) => r.waiting > 7).length, icon: 'clock', color: '#ef4444' },
   ]
 
+  // one value per cell: each detail has its own column instead of a second line under another value
   const columns: CustomTableColumn<Row>[] = [
+    {
+      accessor: 'applicantNo',
+      header: 'Applicant No.',
+    },
     {
       accessor: 'name',
       header: 'Applicant',
+    },
+    // waiting time, NIDA status and type come early, so they are in view without scrolling sideways
+    {
+      accessor: 'waiting',
+      header: 'Waiting',
       render: (a) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{a.name}</div>
-          <div className="truncate text-xs text-gray-500">{a.applicantNo}</div>
-        </div>
+        <Text size="sm" c={a.waiting > 7 ? 'red' : undefined} fw={a.waiting > 7 ? 600 : 400}>
+          {a.waiting} {a.waiting === 1 ? 'day' : 'days'}
+        </Text>
       ),
+      exportValue: (a) => `${a.waiting} days`,
+    },
+    {
+      accessor: 'nidaVerified',
+      header: 'NIDA status',
+      render: (a) =>
+        a.nidaVerified === null ? (
+          '—'
+        ) : (
+          <Badge variant="light" color={a.nidaVerified ? 'green' : 'gray'} radius="sm" size="sm">
+            {a.nidaVerified ? 'Verified' : 'Not verified'}
+          </Badge>
+        ),
+      exportValue: (a) => (a.nidaVerified === null ? '' : a.nidaVerified ? 'Verified' : 'Not verified'),
+    },
+    {
+      accessor: 'isReturning',
+      header: 'Type',
+      render: (a) => (
+        <Badge variant="outline" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
+          {a.isReturning ? 'Returning' : 'New'}
+        </Badge>
+      ),
+      exportValue: (a) => (a.isReturning ? 'Returning' : 'New'),
     },
     {
       accessor: 'nida',
       header: 'NIDA number',
-      render: (a) => (
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-xs text-gray-700">{a.nida}</span>
-          {a.nidaVerified !== null && (
-            <Badge variant="light" color={a.nidaVerified ? 'green' : 'gray'} radius="sm" size="xs">
-              {a.nidaVerified ? 'Verified' : 'Not verified'}
-            </Badge>
-          )}
-        </div>
-      ),
-      exportValue: (a) => `${a.nida}${a.nidaVerified === null ? '' : a.nidaVerified ? ' (verified)' : ' (not verified)'}`,
     },
     {
       accessor: 'phone',
@@ -114,27 +136,7 @@ export function KycReview() {
         ),
       exportValue: (a) => a.docs.map((d) => d.name).join(', ') || 'None',
     },
-    {
-      accessor: 'isReturning',
-      header: 'Type',
-      render: (a) => (
-        <Badge variant="outline" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
-          {a.isReturning ? 'Returning' : 'New'}
-        </Badge>
-      ),
-      exportValue: (a) => (a.isReturning ? 'Returning' : 'New'),
-    },
     { accessor: 'registered', header: 'Registered', type: 'date' },
-    {
-      accessor: 'waiting',
-      header: 'Waiting',
-      render: (a) => (
-        <Text size="sm" c={a.waiting > 7 ? 'red' : undefined} fw={a.waiting > 7 ? 600 : 400}>
-          {a.waiting} {a.waiting === 1 ? 'day' : 'days'}
-        </Text>
-      ),
-      exportValue: (a) => `${a.waiting} days`,
-    },
     {
       accessor: 'id',
       header: 'Action',

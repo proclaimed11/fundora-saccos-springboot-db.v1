@@ -252,8 +252,9 @@ function LevelBar({ r }: { r: Row }) {
       ? `Rejected at ${rejected.levelName}`
       : `${r.levels.length} ${r.levels.length === 1 ? 'level' : 'levels'} approved`
 
+  // an exception to one value per cell: the level text sits under its bar, in smaller type
   return (
-    <div>
+    <div className="whitespace-nowrap">
       <div className="flex w-28 gap-0.5" aria-hidden="true">
         {r.levels.map((l, i) => (
           <span
@@ -270,7 +271,7 @@ function LevelBar({ r }: { r: Row }) {
           />
         ))}
       </div>
-      <div className="mt-1 text-xs text-gray-500">{text}</div>
+      <div className="mt-1 text-[11px] text-gray-500">{text}</div>
     </div>
   )
 }
@@ -655,7 +656,7 @@ export function ApprovalsPage() {
         color: 'red',
         title: 'Loan rejected',
         message: `${r.applicationNo} was rejected at ${level?.levelName ?? 'the current level'}.`,
-        icon: <AppIcon name="circle-x" size={16} />,
+        icon: <AppIcon name="square-check" size={18} />,
       })
       return
     }
@@ -667,64 +668,68 @@ export function ApprovalsPage() {
       message: isLast
         ? `${r.applicationNo} is fully approved and ready for its contract.`
         : `${r.applicationNo} now waits for ${next?.levelName ?? 'the next level'}.`,
-      icon: <AppIcon name="circle-check" size={16} />,
+      icon: <AppIcon name="square-check" size={18} />,
     })
   }
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<Row>[] = [
     {
       accessor: 'applicationNo',
-      header: 'Application',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.applicationNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.applicationNo} (${r.applicantName})`,
+      header: 'Application No.',
+    },
+    {
+      accessor: 'applicantName',
+      header: 'Applicant',
+    },
+    // the approval and its level come early, so they are in view without scrolling sideways
+    {
+      accessor: 'status',
+      header: 'Approval',
+      render: (r) => <DecisionBadge r={r} />,
+      exportValue: (r) => STATUS[r.status].label,
+    },
+    {
+      accessor: 'levels',
+      header: 'Level',
+      sortable: false,
+      render: (r) => <LevelBar r={r} />,
+      exportValue: (r) => (r.current ? `Level ${r.current.levelNo} of ${r.levels.length}` : ''),
     },
     {
       accessor: 'requestedAmount',
       header: 'Amount',
+      exportValue: (r) => formatTzs(r.requestedAmount),
+    },
+    {
+      accessor: 'tenure',
+      header: 'Tenure',
+      exportValue: (r) => `${r.tenure} months`,
+    },
+    {
+      accessor: 'interestMethod',
+      header: 'Interest method',
+      // the same badges as on Loan Applications: Flat in blue, Reducing balance in violet
       render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.requestedAmount)}</div>
-          <div className="text-xs text-gray-500">
-            {r.tenure} months · {methodLabel(r.interestMethod)}
-          </div>
-        </div>
+        <Badge variant="light" color={r.interestMethod === 'FLAT' ? 'blue' : 'violet'} radius="sm" size="sm">
+          {methodLabel(r.interestMethod)}
+        </Badge>
       ),
-      exportValue: (r) => r.requestedAmount,
+      exportValue: (r) => methodLabel(r.interestMethod),
     },
     {
       // the estimate from the loan terms; cash flow and the checks are in the drawer
-      accessor: 'creditAssessmentRequired',
+      // ("rejected" is only the accessor, the column is not sortable)
+      accessor: 'rejected',
       header: 'Installment',
       sortable: false,
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">
-            {r.tenure > 0 ? formatTzs(Math.round(estimateInstallment(r))) : '—'}
-          </div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            {r.creditAssessmentRequired ? 'Credit checked' : 'Credit check skipped'}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => (r.tenure > 0 ? Math.round(estimateInstallment(r)) : ''),
+      exportValue: (r) => (r.tenure > 0 ? formatTzs(Math.round(estimateInstallment(r))) : '—'),
     },
     {
-      accessor: 'status',
-      header: 'Approval',
-      render: (r) => (
-        <div>
-          <DecisionBadge r={r} />
-          <div className="mt-1.5">
-            <LevelBar r={r} />
-          </div>
-        </div>
-      ),
-      exportValue: (r) => STATUS[r.status].label,
+      accessor: 'creditAssessmentRequired',
+      header: 'Credit check',
+      exportValue: (r) => (r.creditAssessmentRequired ? 'Checked' : 'Skipped'),
     },
     {
       accessor: 'submittedAt',
@@ -732,24 +737,25 @@ export function ApprovalsPage() {
       render: (r) => {
         const late = r.awaiting && waitingDays(r) > LATE_AFTER_DAYS
         return (
-          <div>
-            <div className={`whitespace-nowrap text-sm ${late ? 'font-medium text-amber-600' : 'text-gray-800'}`}>
-              {r.awaiting ? `${waitingDays(r)} days` : '—'}
-            </div>
-            <div className="whitespace-nowrap text-xs text-gray-500">
-              Submitted {dayjs(r.submittedAt || r.created).format('MMM D, YYYY')}
-            </div>
-          </div>
+          <Text size="sm" fw={late ? 500 : 400} c={late ? 'orange.7' : undefined}>
+            {r.awaiting ? `${waitingDays(r)} days` : '—'}
+          </Text>
         )
       },
-      exportValue: (r) => r.submittedAt || r.created,
+      exportValue: (r) => (r.awaiting ? `${waitingDays(r)} days` : ''),
+    },
+    {
+      // sorted by the created date; shows the submitted date when there is one
+      accessor: 'created',
+      header: 'Submitted',
+      exportValue: (r) => dayjs(r.submittedAt || r.created).format('MMM D, YYYY'),
     },
     {
       // the row menu; "id" is only used as the accessor
       accessor: 'id',
       header: 'Actions',
       sortable: false,
-      width: 80,
+      // no fixed width: the column takes what its header needs, so "Actions" is never cut short
       align: 'right',
       render: (r) => (
         // stop the click so the row doesn't also open the drawer

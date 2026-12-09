@@ -11,6 +11,8 @@ type ConfirmProps = {
   confirmLabel: string
   /** red confirm button, for actions that delete something */
   danger?: boolean
+  /** spinner on the confirm button while the request runs */
+  loading?: boolean
   onClose: () => void
   onConfirm: () => void
 }
@@ -21,6 +23,7 @@ export function ContractConfirmDialog({
   message,
   confirmLabel,
   danger = false,
+  loading = false,
   onClose,
   onConfirm,
 }: ConfirmProps) {
@@ -29,10 +32,10 @@ export function ContractConfirmDialog({
       <div className="space-y-4">
         <Text size="sm">{message}</Text>
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={onClose}>
+          <Button size="xs" variant="default" onClick={onClose} disabled={loading}>
             Cancel
           </Button>
-          <Button size="xs" color={danger ? 'red' : undefined} onClick={onConfirm}>
+          <Button size="xs" color={danger ? 'red' : undefined} onClick={onConfirm} loading={loading}>
             {confirmLabel}
           </Button>
         </div>
@@ -47,10 +50,13 @@ type SignedProps = {
   opened: boolean
   contractNo: string
   onClose: () => void
-  onUploaded: (file: File) => void
+  /** resolves to false when the upload failed, so the window stays open with the file still chosen */
+  onUploaded: (file: File) => Promise<boolean>
+  /** spinner on the upload button while the file goes up */
+  uploading?: boolean
 }
 
-export function SignedContractDialog({ opened, contractNo, onClose, onUploaded }: SignedProps) {
+export function SignedContractDialog({ opened, contractNo, onClose, onUploaded, uploading = false }: SignedProps) {
   const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string>()
 
@@ -60,14 +66,13 @@ export function SignedContractDialog({ opened, contractNo, onClose, onUploaded }
     onClose()
   }
 
-  const upload = () => {
+  const upload = async () => {
     if (!file) {
       setError('Choose the signed contract to upload')
       return
     }
-    // TODO: call POST /api/loan-origination/contracts/{contractId}/sign as multipart/form-data (part: file)
-    onUploaded(file)
-    close()
+    // the page calls POST /api/loan-origination/contracts/{contractId}/sign; close only when it went through
+    if (await onUploaded(file)) close()
   }
 
   return (
@@ -95,19 +100,20 @@ export function SignedContractDialog({ opened, contractNo, onClose, onUploaded }
 
         <Alert color="blue" variant="light" icon={<AppIcon name="info" />}>
           <Text size="sm">
-            The contract will be marked as signed and the application moves to the next step, where the
-            loan can be created.
+            The contract will be marked as signed and the loan is created straight away, ready for
+            disbursement.
           </Text>
         </Alert>
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" onClick={close} disabled={uploading}>
             Cancel
           </Button>
           <Button
             size="xs"
             leftSection={<AppIcon name="upload" />}
-            onClick={upload}
+            loading={uploading}
+            onClick={() => void upload()}
           >
             Upload
           </Button>

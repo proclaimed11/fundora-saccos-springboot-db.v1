@@ -351,26 +351,70 @@ Registration can also be completed step-by-step; each call advances the applican
 - `GET /api/applicant-documents/{id}/file` — streams the document (photos, ID scans, etc.) inline
 - `GET /api/applicant-identifications/{id}/file` — streams the NIDA/TIN document inline
 
+**Uploading files (multipart):**
+
+- `POST /api/applicant-documents/{id}/file` — `multipart/form-data` field `file`; stores the binary under `UPLOAD_DIR` and sets `file_path`/`file_name`/`mime_type` on the row
+- `POST /api/applicant-identifications/{id}/file` — same; sets `document_path`
+
+The filename is sanitized to a safe basename (no directories or `..`) and prefixed with a timestamp, so the stored path looks like `/uploads/1796129909156-test-upload.png`. `400` for an empty file, `404` for an unknown record.
+
 All extensions are served — the response `Content-Type` comes from `mime_type`, else guessed from the file extension, else `application/octet-stream`. `Content-Disposition: inline` renders images/PDFs in the browser; other types download. `file_path`/`document_path` may be a path under the upload dir, a `data:` base64 URI, or an `http(s)` URL (returned as a redirect). All filesystem references resolve **inside `UPLOAD_DIR` only** — a leading `/` and an `uploads/` prefix are stripped (so `/uploads/x.png` → `UPLOAD_DIR/x.png`), and absolute paths or `..` escapes return `404`. `404` also when the row or the underlying file is missing.
 
 **Production:** `UPLOAD_DIR=/home/ubuntu/fundora-uploads` (set in `.env` — outside the git checkout so media survives redeploys). Default is `uploads/` under the app working dir.
 
-**Frontend usage — important:** the raw `file_path`/`document_path` value is only a storage reference and is **not** a displayable URL. To show an applicant image or open a document, point the UI at the `/file` endpoint instead:
+**Frontend guide — upload & display:**
 
-```html
-<img src="/api/applicant-documents/12/file" />
-<a href="/api/applicant-identifications/7/file" target="_blank">View NIDA document</a>
-```
+⚠️ `file_path`/`document_path` from the API (e.g. `/uploads/1796...-x.png`) is a **storage reference, not a URL**. Never use it as `<img src>` or a link — always go through the `/file` endpoints. The visible symptom of skipping this: the image previews right after upload (browser-local blob), then **disappears after refresh** because it was never sent to the server.
 
-These routes require the session token — for `<img>`/`<a>` tags that cannot set headers, fetch the bytes yourself and create an object URL:
+*Upload — send the file after the record exists:*
 
 ```js
-const res = await fetch(`/api/applicant-documents/${doc.id}/file`, {
-  headers: { Authorization: `Bearer ${sessionToken}` }
-});
-const blobUrl = URL.createObjectURL(await res.blob());
-img.src = blobUrl;
+async function uploadApplicantFile(id, file, kind /* 'document' | 'identification' */) {
+  const fd = new FormData();
+  fd.append('file', file);
+  const res = await fetch(
+    `/api/${kind === 'document' ? 'applicant-documents' : 'applicant-identifications'}/${id}/file`,
+    { method: 'POST',
+      headers: { Authorization: `Bearer ${sessionToken}` }, // do NOT set Content-Type — the browser adds the boundary
+      body: fd }
+  );
+  if (!res.ok) throw new Error('upload failed');
+  return res.json(); // updated row — file_path now points at the stored binary
+}
 ```
+
+*Display — `<img>`/`<a>` cannot send `Authorization`, so fetch bytes + object URL:*
+
+```js
+async function loadApplicantFile(id, kind) {
+  const res = await fetch(
+    `/api/${kind === 'document' ? 'applicant-documents' : 'applicant-identifications'}/${id}/file`,
+    { headers: { Authorization: `Bearer ${sessionToken}` } }
+  );
+  return res.ok ? URL.createObjectURL(await res.blob()) : null; // 404 = no file stored yet
+}
+img.src = await loadApplicantFile(docId, 'document');
+```
+
+*React example:*
+
+```jsx
+function ApplicantDocImage({ id, kind = 'document' }) {
+  const [src, setSrc] = useState(null);
+  useEffect(() => {
+    let url;
+    (async () => {
+      const res = await fetch(`/api/applicant-${kind === 'document' ? 'documents' : 'identifications'}/${id}/file`,
+        { headers: { Authorization: `Bearer ${token}` } });
+      if (res.ok) { url = URL.createObjectURL(await res.blob()); setSrc(url); }
+    })();
+    return () => url && URL.revokeObjectURL(url);
+  }, [id, kind]);
+  return src ? <img src={src} alt="applicant file" /> : <span>No file uploaded</span>;
+}
+```
+
+*Lifecycle:* create/lookup the row (`POST /api/applicant-documents` or the onboarding step that creates it) → `POST .../{id}/file` with the binary → on every render/refresh reload the row and fetch `GET .../{id}/file` for bytes. Uploading replaces the previous binary; the stored filename is timestamp-prefixed, so collisions never overwrite another record's file.
 
 The status names the **last completed step** — an applicant at `PERSONAL_DETAILS` is ready for the address step. Out-of-order calls fail with `success=false` and a message naming the expected step. `POST /api/onboarding/register` (single call, lands directly on `IDENTITY_VERIFICATION`) remains supported for backward compatibility.
 
@@ -394,6 +438,12 @@ Generates and sends a one-time password (also logged as a `Notification` row —
 
 OTP expires in **5 minutes** and is single-use.
 
+Failure cases:
+```json
+{ "success": false, "message": "Applicant not found" }
+{ "success": false, "message": "A code was sent recently. Please wait 60 seconds before requesting a new one." }
+```
+
 ### POST `/api/onboarding/otp/verify`
 
 **Request body**
@@ -414,6 +464,8 @@ Failure cases:
 { "success": false, "message": "OTP has expired" }
 { "success": false, "message": "Invalid OTP code" }
 ```
+
+After **5 wrong attempts** the code is invalidated — a further verify then returns `"No pending OTP for this applicant"` and the frontend must call `otp/send` again (respecting the cooldown).
 
 ### POST `/api/onboarding/identification/verify`
 
@@ -643,27 +695,85 @@ On the final level's `APPROVED` decision the application becomes `APPROVED`; any
 
 ### POST `/api/loan-origination/applications/{applicationId}/generate-contract`
 
-Requires application status `APPROVED`. Creates a `LoanContract` (status `GENERATED`) using the application's requested amount/rate/tenure. Application moves to `CONTRACT_GENERATED`.
+**Request** — no body; `applicationId` is the path variable.
+
+Requires application status `APPROVED`. Creates a `LoanContract` (status `GENERATED`) using the application's requested amount/rate/tenure. `contractNo` is auto-generated as `LC-<unixMillis>`. Application moves to `CONTRACT_GENERATED`.
+
+**Response `200 OK`**
+```json
+{
+  "success": true,
+  "message": "Contract generated",
+  "data": {
+    "id": 7,
+    "applicationId": 26,
+    "contractNo": "LC-1796130283126",
+    "finalAmount": 500000.00,
+    "finalInterestRate": 10.00,
+    "finalTenure": 12,
+    "status": "GENERATED",
+    "generatedAt": "2026-12-08T13:00:00.000000",
+    "sentAt": null,
+    "signedAt": null
+  }
+}
+```
+
+`finalAmount`/`finalInterestRate`/`finalTenure` are copied from `requestedAmount`/`interestRate`/`tenure` on the application. `sentAt`/`signedAt` stay `null` until those steps run.
+
+**Failure**
+```json
+{ "success": false, "message": "Application must be fully APPROVED before generating a contract (current: PENDING_APPROVAL)" }
+```
 
 ### POST `/api/loan-origination/contracts/{contractId}/send`
 
-Requires contract status `GENERATED`. Sends a "Loan Contract Ready for Download" email to the applicant's email address with a public link to the printable contract. Sets contract status to `SENT`.
+**Request** — no body; `contractId` is the path variable.
+
+Requires contract status `GENERATED`. Sends a "Loan Contract Ready for Download" email to the applicant's email address containing the contract number and a public link to the printable contract page (`/contracts/{id}/print`). Sets contract status to `SENT` and stamps `sentAt`. The email body does not carry JSON — it carries `contractNo` + the print link.
+
+**Response `200 OK`**
+```json
+{
+  "success": true,
+  "message": "Contract sent to applicant",
+  "data": {
+    "id": 7,
+    "applicationId": 26,
+    "contractNo": "LC-1796130283126",
+    "finalAmount": 500000.00,
+    "finalInterestRate": 10.00,
+    "finalTenure": 12,
+    "status": "SENT",
+    "generatedAt": "2026-12-08T13:00:00.000000",
+    "sentAt": "2026-12-08T13:02:00.000000",
+    "signedAt": null
+  }
+}
+```
+
+**Failure**
+```json
+{ "success": false, "message": "Contract must be in GENERATED status to be sent (current: SENT)" }
+```
 
 ### GET `/api/loan-origination/contracts/{contractId}/print`
 
-**Public** — no session token required.
+**Public** — no session token required. This is the link embedded in the applicant email.
 
-Returns a printable HTML contract page for the borrower to download/print, sign, and return to the office. The page includes:
+Returns `text/html` — a printable contract page for the borrower to download/print, sign, and return to the office. The page includes:
 
 - the contract number, borrower details, loan terms, and a signature line
 - a **"Download / Print Contract"** button (hidden in the printed/PDF output)
 - a **QR code** that links to `GET /api/loan-origination/contracts/{contractId}/verify` for contract authenticity verification
 
+`400` with `"Contract not found"` for an unknown ID. For an in-app preview embed the URL in an `<iframe>` or open it in a new tab — the response is a full HTML page, not JSON.
+
 ### GET `/api/loan-origination/contracts/{contractId}/verify`
 
 **Public** — no session token required.
 
-Returns a contract verification HTML page that can be used to confirm the contract is registered in the Fundora system. Scanning the QR code on the printed contract opens this page.
+Returns `text/html` — a contract verification page confirming the contract is registered in the Fundora system. Scanning the QR code on the printed contract opens this page.
 
 The page displays:
 
@@ -673,10 +783,11 @@ The page displays:
 
 ### POST `/api/loan-origination/contracts/{contractId}/sign`
 
-Requires contract status `SENT`. Upload the signed hard copy as `multipart/form-data`. Creates a `ContractDocument` record, stores the uploaded file, and marks the contract `SIGNED`. The loan application then moves to `CONTRACT_SIGNED`.
+Requires contract status `SENT`. Staff uploads the returned signed hard copy as `multipart/form-data`. Creates a `ContractDocument` record (`documentType = SIGNED_CONTRACT`), stores the file under `UPLOAD_DIR/contracts/`, and marks the contract `SIGNED` (stamps `signedAt`). The loan application then moves to `CONTRACT_SIGNED`.
 
 **Request**
 ```
+POST /api/loan-origination/contracts/7/sign
 Content-Type: multipart/form-data
 ```
 
@@ -684,14 +795,96 @@ Content-Type: multipart/form-data
 |---|---|---|
 | `file` | file (required) | The signed contract document (PDF, image, etc.) |
 
+```js
+const fd = new FormData();
+fd.append('file', fileInput.files[0]);
+const res = await fetch(`/api/loan-origination/contracts/${contractId}/sign`, {
+  method: 'POST',
+  headers: { Authorization: `Bearer ${token}` }, // do NOT set Content-Type
+  body: fd
+});
+```
+
 **Response `200 OK`**
 ```json
-{ "success": true, "message": "Contract signed", "data": { "id": 1, "status": "SIGNED", ... } }
+{
+  "success": true,
+  "message": "Contract signed",
+  "data": {
+    "id": 7,
+    "applicationId": 26,
+    "contractNo": "LC-1796130283126",
+    "finalAmount": 500000.00,
+    "finalInterestRate": 10.00,
+    "finalTenure": 12,
+    "status": "SIGNED",
+    "generatedAt": "2026-12-08T13:00:00.000000",
+    "sentAt": "2026-12-08T13:02:00.000000",
+    "signedAt": "2026-12-08T13:40:00.000000"
+  }
+}
+```
+
+**Failures**
+```json
+{ "success": false, "message": "Contract must be SENT before it can be signed (current: GENERATED)" }
+{ "success": false, "message": "Signed contract document is required" }
+```
+
+**Where the file lives:** the uploaded bytes are persisted in `contract_document.file_data` (Postgres `bytea`) alongside `mime_type`, plus a filesystem copy under `UPLOAD_DIR/contracts/`. `GET /api/contract-documents` JSON exposes `hasFileData` — the blob itself is never serialized; fetch it via the endpoint below.
+
+### GET `/api/loan-origination/contracts/{contractId}/document`
+
+Streams the latest signed-contract binary stored in the database (`contract_document.file_data`). Falls back to the filesystem copy for rows uploaded before DB storage existed.
+
+**Response `200 OK`** — raw bytes with `Content-Type: <mime_type>` (e.g. `application/pdf`) and `Content-Disposition: inline; filename="<file_name>"`. `404` if no document exists.
+
+```js
+// open in a new tab / embed — send the token in the header
+const res = await fetch(`/api/loan-origination/contracts/${contractId}/document`, {
+  headers: { Authorization: `Bearer ${token}` }
+});
+const url = URL.createObjectURL(await res.blob()); // -> <a href={url}> or iframe src
 ```
 
 ### POST `/api/loan-origination/contracts/{contractId}/create-loan`
 
+**Request** — no body; `contractId` is the path variable.
+
 Requires contract status `SIGNED`. Creates the `Loan` record (`status = PENDING_DISBURSEMENT`), computing `interestAmount`/`totalAmount` via the flat or reducing-balance formula matching the application's `interestMethod`. Application moves to `LOAN_CREATED`. See [Disbursement & Repayment Schedule](#disbursement--repayment-schedule) for the next step.
+
+**Response `200 OK`**
+```json
+{
+  "success": true,
+  "message": "Loan created",
+  "data": {
+    "id": 3,
+    "loanNo": "LN-1796130283126",
+    "applicationId": 26,
+    "applicantId": 36,
+    "principalAmount": 500000.00,
+    "interestAmount": 50000.00,
+    "totalAmount": 550000.00,
+    "outstandingPrincipal": 500000.00,
+    "outstandingInterest": 50000.00,
+    "outstandingPenalty": 0.00,
+    "status": "PENDING_DISBURSEMENT",
+    "disbursementDate": null,
+    "maturityDate": null,
+    "overdueDays": 0,
+    "isNpl": false,
+    "isWrittenOff": false,
+    "createdAt": "2026-12-08T13:45:00.000000",
+    "updatedAt": "2026-12-08T13:45:00.000000"
+  }
+}
+```
+
+**Failure**
+```json
+{ "success": false, "message": "Contract must be SIGNED before a loan can be created (current: SENT)" }
+```
 
 ### GET `/api/loan-origination/applications/{applicationId}/workflow`
 
@@ -718,9 +911,12 @@ Starts a new draft application for a `KYC_APPROVED` applicant.
 ```json
 {
   "applicantId": 1,
-  "loanOfficerId": 2
+  "loanOfficerId": 2,
+  "approvePolicyId": 1
 }
 ```
+
+`approvePolicyId` is optional — id of an active `approval_hierarchy` to use for this application's approval routing.
 
 **Response `200 OK`**
 ```json
@@ -735,6 +931,7 @@ Starts a new draft application for a `KYC_APPROVED` applicant.
     "status": "DRAFT",
     "currentStage": "APPLICANT",
     "finalized": false,
+    "approvePolicyId": 1,
     "createdAt": "2026-08-14T09:50:00",
     "updatedAt": "2026-08-14T09:50:00"
   }
@@ -745,6 +942,7 @@ Failure cases:
 ```json
 { "success": false, "message": "Applicant not found" }
 { "success": false, "message": "Applicant must have an approved KYC before a loan application can be started" }
+{ "success": false, "message": "Approve policy (approval hierarchy) not found or inactive" }
 ```
 
 ### PUT `/api/loan-applications/{id}/progress`
@@ -763,7 +961,8 @@ Saves progress for a draft application. Any provided fields are updated and `cur
   "guarantorRequired": true,
   "creditAssessmentRequired": false,
   "collateralRequired": false,
-  "loanOfficerId": 2
+  "loanOfficerId": 2,
+  "approvePolicyId": 1
 }
 ```
 
@@ -782,6 +981,7 @@ Failure cases:
 ```json
 { "success": false, "message": "Loan application not found" }
 { "success": false, "message": "Application is already finalized and cannot be edited" }
+{ "success": false, "message": "Approve policy (approval hierarchy) not found or inactive" }
 ```
 
 ### GET `/api/loan-applications/latest`
@@ -801,6 +1001,7 @@ Resumes the most recent non-finalized application for an applicant.
     "status": "DRAFT",
     "currentStage": "LOAN_DETAILS",
     "finalized": false,
+    "approvePolicyId": 1,
     ...
   }
 }

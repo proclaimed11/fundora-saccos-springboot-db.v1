@@ -10,22 +10,30 @@ import { formatTzs } from '../../utils/format'
 import { ContractConfirmDialog, SignedContractDialog } from './contractDialogs'
 import { ContractReviewDialog } from './contractReviewDialog'
 import {
-  applications,
-  contractFor,
+  applicationFromDraft,
+  contractFromApi,
   estimateInstallment,
   methodLabel,
   totalRepayable,
   type ContractRow,
   type LoanApplication,
 } from './loanApplicationsData'
-import { defaultContent, printContract, valuesFor, type ContractContent } from './contractTemplate'
+import { defaultContent, printContract, valuesFor, withContractTerms, type ContractContent } from './contractTemplate'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
 import { usePageAccess } from '../auth/usePageAccess'
+import { createLoanFromContract, generateContract, sendContract, signContract, useApprovalDecisions, useLoanApplications, useLoanContracts } from '../../api/loanApplications'
+import { notifications } from '@mantine/notifications'
+import { useCompanyName } from '../../api/companyProfile'
+import { useApplicants } from '../../api/applicants'
+import { useUserNames } from '../../api/users'
 
 // our own rule, the API has no deadline: warn when a contract waits longer than this at one stage
 const LATE_AFTER_DAYS = 7
 
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
+
+// the backend's address, for the public contract pages (empty in development, where the dev server forwards /api)
+const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || window.location.origin
 
 /* ---------- stages ---------- */
 
@@ -37,7 +45,8 @@ const STAGES: { key: Stage; label: string; icon: string; color: string; badge: s
   { key: 'GENERATED', label: 'To be sent', icon: 'mail', color: '#45bdfc', badge: 'violet' },
   { key: 'SENT', label: 'Awaiting signature', icon: 'hourglass', color: '#e08a1e', badge: 'blue' },
   { key: 'SIGNED', label: 'Signed', icon: 'pen-line', color: 'var(--app-brand)', badge: 'teal' },
-  { key: 'LOAN', label: 'Loan created', icon: 'hand-coins', color: '#0077b5', badge: 'brand' },
+  // the loan exists and waits for disbursement (status PENDING_DISBURSEMENT); was labelled "Loan created"
+  { key: 'LOAN', label: 'Ready for disbursement', icon: 'hand-coins', color: '#0077b5', badge: 'brand' },
 ]
 
 const STAGE_ORDER = STAGES.map((s) => s.key)
@@ -48,21 +57,38 @@ const NEXT: Record<Stage, { kind: DialogKind | null; label: string; icon: string
   READY: { kind: 'generate', label: 'Generate contract', icon: 'file-text', hint: 'The application is approved. Generate the contract to continue.' },
   GENERATED: { kind: 'review', label: 'Review and send', icon: 'eye', hint: 'Review the generated contract, then send it to the borrower by email.' },
   SENT: { kind: 'upload', label: 'Upload signed copy', icon: 'upload', hint: 'Waiting for the borrower to sign and return the hard copy. Upload the scan when it arrives.' },
-  SIGNED: { kind: 'loan', label: 'Create loan', icon: 'hand-coins', hint: 'The signed copy is on file. Create the loan to move on to disbursement.' },
+  // only reached when the automatic loan creation after the signed upload failed
+  SIGNED: { kind: 'loan', label: 'Create loan', icon: 'hand-coins', hint: 'The signed copy is on file, but the loan was not created. Try again to move on to disbursement.' },
   LOAN: { kind: null, label: 'View application', icon: 'external-link', hint: 'The loan has been created and is waiting for disbursement. Disburse it to release the money.' },
 }
 
+// the contract of an application, read from GET /api/loan-contracts (null until one is generated)
+const contractFor = (a: LoanApplication) => a.contract ?? null
+
+// the statuses this page lists: approved and on through to the loan
+const CONTRACT_STATUSES = ['APPROVED', 'CONTRACT_GENERATED', 'CONTRACT_SIGNED', 'LOAN_CREATED']
+
 function stageOf(a: LoanApplication): Stage | null {
-  if (a.status === 'APPROVED') return 'READY'
   if (a.status === 'LOAN_CREATED') return 'LOAN'
   const c = contractFor(a)
-  if (!c) return null
+  if (!c) {
+    if (a.status === 'APPROVED') return 'READY'
+    // a status past approval but no contract row read yet: show it where the status says
+    if (a.status === 'CONTRACT_GENERATED') return 'GENERATED'
+    if (a.status === 'CONTRACT_SIGNED') return 'SIGNED'
+    return null
+  }
   return c.status === 'SIGNED' ? 'SIGNED' : c.status === 'SENT' ? 'SENT' : 'GENERATED'
 }
 
+/* ---------- toasts ---------- */
+
+// every contract toast carries the same clipboard-pen icon (inside the toast's coloured circle)
+const notifyContract = (options: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="clipboard-pen-line" size={18} />, ...options })
+
 /* ---------- time helpers ---------- */
 
-const today = () => dayjs().format('YYYY-MM-DD')
 const daysSince = (date: string) => dayjs().diff(dayjs(date), 'day')
 const ago = (n: number) => (n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 
@@ -102,10 +128,10 @@ type Row = LoanApplication & { stage: Stage; since: string | null }
 const stageOptions = STAGES.map((s) => ({ value: s.key, label: s.label }))
 
 // the date the contract entered its current stage, read by the Timeline date filter
-function timelineDate(a: LoanApplication, stage: Stage): string | null {
+function timelineDate(a: LoanApplication, stage: Stage, approvedAt: string | null): string | null {
   const c = contractFor(a)
-  // SAMPLE ONLY: the approval date comes from the approvals API later, this matches the activity timeline
-  if (stage === 'READY') return dayjs(a.created).add(2, 'day').format('YYYY-MM-DD')
+  // the day the last approval level signed it off (GET /api/approvals)
+  if (stage === 'READY') return approvedAt
   if (stage === 'LOAN') return c?.signed ?? null
   return sinceOf(c, stage)
 }
@@ -138,17 +164,26 @@ function StageBadge({ stage }: { stage: Stage }) {
 }
 
 // three dots: generated, sent, signed
-function Dots({ stage }: { stage: Stage }) {
-  const done = { READY: 0, GENERATED: 1, SENT: 2, SIGNED: 3, LOAN: 3 }[stage]
-  const labels = ['Generated', 'Sent', 'Signed']
+// the contract's three steps as a segmented bar, the same look as the level bar on Approvals:
+// done steps in the brand colour, the step being waited on in yellow, the rest grey; a small caption sits under it
+const PROGRESS_STEPS = ['Generated', 'Sent', 'Signed']
+const stepsDone = (stage: Stage) => ({ READY: 0, GENERATED: 1, SENT: 2, SIGNED: 3, LOAN: 3 })[stage]
+
+function ProgressBar({ stage }: { stage: Stage }) {
+  const done = stepsDone(stage)
+  const caption = done === 0 ? 'Not started' : `Step ${done} of ${PROGRESS_STEPS.length} · ${PROGRESS_STEPS[done - 1]}`
   return (
-    <div className="flex items-center" aria-hidden="true">
-      {labels.map((label, i) => (
-        <div key={label} className="flex items-center">
-          <span title={label} className={`h-2.5 w-2.5 rounded-full ${i < done ? 'bg-brand' : 'bg-gray-200'}`} />
-          {i < labels.length - 1 && <span className={`h-0.5 w-6 ${i < done - 1 ? 'bg-brand' : 'bg-gray-200'}`} />}
-        </div>
-      ))}
+    <div className="whitespace-nowrap">
+      <div className="flex w-28 gap-0.5" aria-hidden="true">
+        {PROGRESS_STEPS.map((label, i) => (
+          <span
+            key={label}
+            title={label}
+            className={`h-1.5 flex-1 rounded-full ${i < done ? 'bg-brand' : i === done ? 'bg-yellow-400' : 'bg-gray-200'}`}
+          />
+        ))}
+      </div>
+      <div className="mt-1 text-[11px] text-gray-500">{caption}</div>
     </div>
   )
 }
@@ -175,8 +210,8 @@ function DrawerBody({ application: a, canAct, onAct, onPreview, onOpenApplicatio
 
   const next = NEXT[stage]
   const installment = Math.round(estimateInstallment(a))
-  // SAMPLE ONLY: the real link comes from the API
-  const link = contract ? `${window.location.origin}/verify/${contract.contractNo}` : ''
+  // GET /api/loan-origination/contracts/{id}/verify: the public page the QR code on the printed contract opens
+  const link = contract?.id ? `${API_BASE}/api/loan-origination/contracts/${contract.id}/verify` : ''
 
   const doneCount = { READY: 1, GENERATED: 2, SENT: 3, SIGNED: 4, LOAN: 5 }[stage]
   const steps = [
@@ -337,6 +372,8 @@ function DrawerBody({ application: a, canAct, onAct, onPreview, onOpenApplicatio
                       title: 'Signed copy',
                       fileName: `${contract.contractNo}-signed.pdf`,
                       subtitle: `Signed on ${dayjs(contract.signed!).format('MMM D, YYYY')}`,
+                      // the real file from the database: GET /api/loan-origination/contracts/{id}/document
+                      stored: contract.id ? { kind: 'contract', id: contract.id } : null,
                     })
                   }
                 >
@@ -386,7 +423,6 @@ function DrawerBody({ application: a, canAct, onAct, onPreview, onOpenApplicatio
 
 /* ---------- page ---------- */
 
-type Notice = { text: string; next?: { label: string; kind: DialogKind; id: number } } | null
 type DialogState = { kind: DialogKind; id: number } | null
 
 export function ContractsPage() {
@@ -407,16 +443,60 @@ export function ContractsPage() {
   const [edits, setEdits] = useState<Record<number, ContractContent>>({})
   // UI only: contract files uploaded instead of the generated wording, by application id
   const [uploads, setUploads] = useState<Record<number, File>>({})
-  // UI only: actions change the contracts for this session, nothing is saved yet
-  const [overrides, setOverrides] = useState<Record<number, Partial<LoanApplication>>>(() =>
-    approvedId ? { [approvedId]: { status: 'APPROVED' } } : {},
-  )
-  const [notice, setNotice] = useState<Notice>(() => {
-    const approved = applications.find((a) => a.id === approvedId)
-    return approved ? { text: `${approved.applicantName}'s application is approved. Generate the contract to continue.` } : null
-  })
+  // arriving from Approvals with ?approved=<id>: one toast saying what to do next (the id stops a repeat)
+  useEffect(() => {
+    if (!approvedId) return
+    notifyContract({
+      id: `contract-approved-${approvedId}`,
+      color: 'blue',
+      title: 'Application approved',
+      message: 'Generate the contract to continue.',
+    })
+  }, [approvedId])
 
-  const all = useMemo(() => applications.map((a) => ({ ...a, ...overrides[a.id] })), [overrides])
+  // GET /api/loan-applications and /api/loan-contracts, with names from the applicants and users lists
+  const listQuery = useLoanApplications()
+  const contractsQuery = useLoanContracts()
+  // the company name printed on contracts, from GET /api/company-profiles/current
+  const companyName = useCompanyName()
+  const decisionsQuery = useApprovalDecisions()
+  const { data: applicantList = [] } = useApplicants()
+  const userNames = useUserNames()
+  const loading = listQuery.isLoading || contractsQuery.isLoading
+  const loadError = listQuery.error ?? contractsQuery.error
+
+  // the latest contract per application, and the day each application was last approved
+  const contractByApp = useMemo(() => {
+    const map = new Map<number, ReturnType<typeof contractFromApi>>()
+    for (const c of [...(contractsQuery.data ?? [])].sort((x, y) => x.id - y.id)) map.set(c.applicationId, contractFromApi(c))
+    return map
+  }, [contractsQuery.data])
+  const approvedAtByApp = useMemo(() => {
+    const map = new Map<number, string>()
+    for (const d of decisionsQuery.data ?? []) {
+      if (!d.decision.includes('APPROV') || !d.decidedAt) continue
+      const prev = map.get(d.applicationId)
+      if (!prev || d.decidedAt > prev) map.set(d.applicationId, d.decidedAt)
+    }
+    return map
+  }, [decisionsQuery.data])
+
+  const all = useMemo(
+    () =>
+      (listQuery.data ?? [])
+        .filter((d) => CONTRACT_STATUSES.includes(d.status))
+        // amounts, rate and tenure come from the contract once it exists (finalAmount / finalInterestRate /
+        // finalTenure), so the table, drawer and totals show what was actually agreed
+        .map((d) => withContractTerms({
+          ...applicationFromDraft(
+            d,
+            applicantList.find((x) => x.id === d.applicantId)?.name ?? `Applicant #${d.applicantId}`,
+            d.loanOfficerId ? (userNames.get(d.loanOfficerId) ?? `User #${d.loanOfficerId}`) : '—',
+          ),
+          contract: contractByApp.get(d.id) ?? null,
+        })),
+    [listQuery.data, applicantList, userNames, contractByApp],
+  )
   const items = useMemo(() => all.filter((a) => stageOf(a) !== null), [all])
 
   const counts = Object.fromEntries(
@@ -438,9 +518,10 @@ export function ContractsPage() {
     () =>
       visible.map((a) => {
         const stage = stageOf(a)!
-        return { ...a, stage, since: timelineDate(a, stage) }
+        const approvedAt = approvedAtByApp.get(a.id)
+        return { ...a, stage, since: timelineDate(a, stage, approvedAt ? approvedAt.slice(0, 10) : null) }
       }),
-    [visible],
+    [visible, approvedAtByApp],
   )
 
   // /loan-contracts?contract=9 opens the drawer for application 9
@@ -449,15 +530,6 @@ export function ContractsPage() {
   const open = (a: LoanApplication) => setParams({ contract: String(a.id) }, { replace: true })
   const close = () => setParams({}, { replace: true })
 
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
-
-  const patch = (id: number, p: Partial<LoanApplication>) =>
-    setOverrides((o) => ({ ...o, [id]: { ...o[id], ...p } }))
 
   // keep the new stage in view when a stage filter is on
   const follow = (stage: Stage) => setFilter((f) => (f === 'ALL' ? f : stage))
@@ -481,12 +553,16 @@ export function ContractsPage() {
   const c = contractFor(a)
   if (!c) return
   if (uploads[a.id]) {
-    setNotice({ text: `${uploads[a.id].name} is an uploaded file. Open the file itself to print it.` })
+    notifyContract({
+      color: 'blue',
+      title: 'Uploaded file',
+      message: `${uploads[a.id].name} is an uploaded file. Open the file itself to print it.`,
+    })
     return
   }
   printContract(
     edits[a.id] ?? defaultContent(a),
-    valuesFor(a),
+    valuesFor(a, companyName),
     c.contractNo,
     dayjs(c.generated).format('MMMM D, YYYY'),
   )
@@ -494,41 +570,126 @@ export function ContractsPage() {
 
   const dialogApp = dialog ? all.find((a) => a.id === dialog.id) : undefined
 
-  const complete = () => {
-    if (!dialog || !dialogApp) return
+  // true while a contract request is running, so the confirm button spins and can't be clicked twice
+  const [busy, setBusy] = useState(false)
+
+  // resolves to true when the step went through (the review window uses it to know if the email was sent)
+  // file: the signed copy, only for the upload step
+  const complete = async (file?: File): Promise<boolean> => {
+    if (!dialog || !dialogApp || busy) return false
     const { kind, id } = dialog
     const name = dialogApp.applicantName
 
     if (kind === 'generate') {
-      // TODO: POST /api/loan-origination/applications/{applicationId}/generate-contract
-      patch(id, { status: 'CONTRACT_GENERATED', contractSentAt: null, contractSignedAt: null })
-      setNotice({
-        text: `Contract generated for ${name}. Review it before sending.`,
-        next: { label: 'Review and send', kind: 'review', id },
-      })
+      // POST /api/loan-origination/applications/{id}/generate-contract, then both lists are re-read
+      setBusy(true)
+      try {
+        await generateContract(id)
+      } catch (err) {
+        notifyContract({
+          color: 'red',
+          title: 'Contract not generated',
+          message: err instanceof Error ? err.message : 'Could not generate the contract. Please try again.',
+        })
+        return false
+      } finally {
+        setBusy(false)
+      }
+      notifyContract({ color: 'green', title: 'Contract generated', message: `Contract generated for ${name}.` })
       follow('GENERATED')
       // open the review window straight away
       setDialog({ kind: 'review', id })
-      return
+      return true
     }
 
     if (kind === 'review') {
-      // TODO: POST /api/loan-origination/contracts/{contractId}/send
-      patch(id, { contractSentAt: today() })
-      setNotice({ text: `Contract sent to ${name}. It now shows as awaiting signature.` })
+      // POST /api/loan-origination/contracts/{contractId}/send: the backend emails the borrower a link to the contract
+      const contractId = contractFor(dialogApp)?.id
+      if (!contractId) {
+        notifyContract({ color: 'red', title: 'Contract not sent', message: 'This contract is not saved yet. Refresh the page and try again.' })
+        return false
+      }
+      setBusy(true)
+      try {
+        await sendContract(contractId)
+      } catch (err) {
+        notifyContract({
+          color: 'red',
+          title: 'Contract not sent',
+          message: err instanceof Error ? err.message : 'Could not email the contract. Please try again.',
+        })
+        return false
+      } finally {
+        setBusy(false)
+      }
+      notifyContract({ color: 'green', title: 'Contract sent', message: `The contract was emailed to ${name}.` })
       follow('SENT')
     } else if (kind === 'upload') {
-      // TODO: POST /api/loan-origination/contracts/{contractId}/sign (multipart file)
-      patch(id, { status: 'CONTRACT_SIGNED', contractSignedAt: today() })
-      setNotice({ text: `Signed contract uploaded for ${name}.`, next: { label: 'Create loan', kind: 'loan', id } })
-      follow('SIGNED')
+      // POST /api/loan-origination/contracts/{contractId}/sign with the signed copy as the multipart part "file"
+      const contractId = contractFor(dialogApp)?.id
+      if (!contractId || !file) {
+        notifyContract({ color: 'red', title: 'Signed copy not uploaded', message: 'This contract is not saved yet. Refresh the page and try again.' })
+        return false
+      }
+      setBusy(true)
+      try {
+        await signContract(contractId, file)
+      } catch (err) {
+        setBusy(false)
+        notifyContract({
+          color: 'red',
+          title: 'Signed copy not uploaded',
+          message: err instanceof Error ? err.message : 'Could not upload the signed contract. Please try again.',
+        })
+        return false
+      }
+      // then straight on to POST /contracts/{id}/create-loan, so a signed contract goes to disbursement in one step.
+      // If that part fails the contract stays Signed, and its row keeps a "Create loan" button to try again
+      try {
+        await createLoanFromContract(contractId)
+      } catch (err) {
+        notifyContract({
+          color: 'red',
+          title: 'Contract signed, loan not created',
+          message: `${err instanceof Error ? err.message : 'Could not create the loan.'} Use "Create loan" on the row to try again.`,
+        })
+        follow('SIGNED')
+        setDialog(null)
+        return true
+      } finally {
+        setBusy(false)
+      }
+      notifyContract({
+        color: 'green',
+        title: 'Sent to disbursement',
+        message: `Signed contract uploaded and loan created for ${name}. It is now waiting for disbursement.`,
+      })
+      follow('LOAN')
     } else {
-      // TODO: POST /api/loan-origination/contracts/{contractId}/create-loan
-      patch(id, { status: 'LOAN_CREATED' })
-      setNotice({ text: `Loan created for ${name}. It is now waiting for disbursement.` })
+      // POST /api/loan-origination/contracts/{contractId}/create-loan: the loan then waits for disbursement
+      const contractId = contractFor(dialogApp)?.id
+      if (!contractId) {
+        notifyContract({ color: 'red', title: 'Loan not created', message: 'This contract is not saved yet. Refresh the page and try again.' })
+        return false
+      }
+      setBusy(true)
+      try {
+        await createLoanFromContract(contractId)
+      } catch (err) {
+        notifyContract({
+          color: 'red',
+          title: 'Loan not created',
+          message: err instanceof Error ? err.message : 'Could not create the loan. Please try again.',
+        })
+        return false
+      } finally {
+        setBusy(false)
+      }
+      notifyContract({ color: 'green', title: 'Loan created', message: `Loan created for ${name}. It is now waiting for disbursement.` })
       follow('LOAN')
     }
     setDialog(null)
+    return true
   }
 
   const confirm =
@@ -547,60 +708,75 @@ export function ContractsPage() {
         }[dialog.kind]
       : null
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<Row>[] = [
+    {
+      accessor: 'applicationNo',
+      header: 'Contract No.',
+      // the contract number once one exists, the application number before that
+      exportValue: (a) => contractFor(a)?.contractNo ?? a.applicationNo,
+    },
     {
       accessor: 'applicantName',
       header: 'Borrower',
-      render: (a) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{a.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{contractFor(a)?.contractNo ?? a.applicationNo}</div>
-        </div>
-      ),
-      exportValue: (a) => `${a.applicantName} (${contractFor(a)?.contractNo ?? a.applicationNo})`,
+    },
+    // the stage and its progress come early, so they are in view without scrolling sideways
+    {
+      accessor: 'stage', // the stage filter reads this
+      header: 'Stage',
+      render: (a) => <StageBadge stage={a.stage} />,
+      exportValue: (a) => STAGE[a.stage].label,
+    },
+    {
+      // "status" is only the accessor, the column is not sortable
+      accessor: 'status',
+      header: 'Progress',
+      sortable: false,
+      render: (a) => <ProgressBar stage={a.stage} />,
+      exportValue: (a) => `${stepsDone(a.stage)} of ${PROGRESS_STEPS.length}`,
+    },
+    {
+      accessor: 'since', // the date filter reads this
+      header: 'Timeline',
+      render: (a) => {
+        const n = noteFor(a, a.stage)
+        return (
+          <Text size="sm" fw={n.late ? 500 : 400} c={n.late ? 'orange.7' : undefined}>
+            {n.late && <AppIcon name="triangle-alert" className="mr-1" />}
+            {n.text}
+          </Text>
+        )
+      },
+      exportValue: (a) => noteFor(a, a.stage).text,
+    },
+    {
+      // "currentStage" is only the accessor, the column is not sortable
+      accessor: 'currentStage',
+      header: 'Next step',
+      sortable: false,
+      exportValue: (a) => noteFor(a, a.stage).sub,
     },
     {
       accessor: 'requestedAmount',
       header: 'Amount',
-      render: (a) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(a.requestedAmount)}</div>
-          <div className="text-xs text-gray-500">
-            {a.tenure} months · {methodLabel(a.interestMethod)}
-          </div>
-        </div>
-      ),
-      exportValue: (a) => a.requestedAmount,
+      exportValue: (a) => formatTzs(a.requestedAmount),
     },
     {
-      accessor: 'stage', // was 'status', the filter now reads the stage you display
-      header: 'Progress',
-      sortable: false,
-      render: (a) => (
-        <div className="space-y-1.5">
-          <Dots stage={a.stage} />
-          <StageBadge stage={a.stage} />
-        </div>
-      ),
-      exportValue: (a) => STAGE[a.stage].label,
+      accessor: 'tenure',
+      header: 'Tenure',
+      exportValue: (a) => `${a.tenure} months`,
     },
     {
-      accessor: 'since', // was 'contractSentAt', the filter now reads the date shown in the cell
-      header: 'Timeline',
-      sortable: false,
-      render: (a) => {
-        const n = noteFor(a, a.stage)
-        return (
-          <div>
-            <div className={`whitespace-nowrap text-sm ${n.late ? 'font-medium text-amber-600' : 'text-gray-800'}`}>
-              {n.late && <AppIcon name="triangle-alert" className="mr-1" />}
-              {n.text}
-            </div>
-            <div className="whitespace-nowrap text-xs text-gray-500">{n.sub}</div>
-          </div>
-        )
-      },
-      exportValue: (a) => noteFor(a, a.stage).text,
+      accessor: 'interestMethod',
+      header: 'Interest method',
+      // the same badges as on Loan Applications and Approvals
+      render: (a) => (
+        <Badge variant="light" color={a.interestMethod === 'FLAT' ? 'blue' : 'violet'} radius="sm" size="sm">
+          {methodLabel(a.interestMethod)}
+        </Badge>
+      ),
+      exportValue: (a) => methodLabel(a.interestMethod),
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -608,7 +784,6 @@ export function ContractsPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (a) => {
         const stage = stageOf(a)!
         const next = NEXT[stage]
@@ -693,31 +868,6 @@ export function ContractsPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Contracts' }]}
     >
       <div className="space-y-4">
-        {/* success banner with a shortcut to the next step */}
-        {notice && (
-          <Alert
-            color="green"
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="circle-check" />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.next && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    setDialog({ kind: notice.next!.kind, id: notice.next!.id })
-                    setNotice(null)
-                  }}
-                >
-                  {notice.next.label}
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
 
         {/* contracts waiting too long for a signature */}
         {lateSent.length > 0 && (
@@ -750,17 +900,33 @@ export function ContractsPage() {
 
         {/* the table */}
         <div className={`${CARD} p-4`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <Text size="sm" fw={600}>
-              {filter === 'ALL' ? 'All contracts' : STAGE[filter].label}
-              <span className="ml-2 font-normal text-gray-400">{visible.length}</span>
-            </Text>
-            {filter !== 'ALL' && (
+          {/* no title line above the table; when a stage card filters it, this button clears the filter */}
+          {filter !== 'ALL' && (
+            <div className="mb-3 flex justify-end">
               <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setFilter('ALL')}>
                 Show all stages
               </Button>
-            )}
-          </div>
+            </div>
+          )}
+
+          {/* the applications or contracts could not be read */}
+          {loadError && (
+            <Alert color="red" variant="light" mb="sm" icon={<AppIcon name="circle-x" />}>
+              <Text size="sm">
+                {loadError.message || 'Could not load the contracts.'}{' '}
+                <Button
+                  size="compact-xs"
+                  variant="subtle"
+                  onClick={() => {
+                    void listQuery.refetch()
+                    void contractsQuery.refetch()
+                  }}
+                >
+                  Try again
+                </Button>
+              </Text>
+            </Alert>
+          )}
 
           <CustomTable<Row>
             size="md"
@@ -772,6 +938,7 @@ export function ContractsPage() {
             searchKeys={['applicationNo', 'applicantName', 'loanOfficer']}
             defaultSort={null}
             noRecordText="No contracts in this stage"
+            loading={loading}
             onRowClick={(row) => open(row)}
             exportCsv
             exportFileName="contracts"
@@ -802,8 +969,9 @@ export function ContractsPage() {
         title={confirm?.title ?? ''}
         message={confirm?.message ?? ''}
         confirmLabel={confirm?.label ?? ''}
+        loading={busy}
         onClose={() => setDialog(null)}
-        onConfirm={complete}
+        onConfirm={() => void complete()}
       />
 
       {/* the contract review window, sending happens from here */}
@@ -818,7 +986,11 @@ export function ContractsPage() {
           // TODO: needs a new endpoint, e.g. PUT /api/loan-origination/contracts/{contractId}/document (multipart, part: file),
           //       allowed only while the contract is GENERATED. The API today only accepts the signed copy.
           setUploads((u) => ({ ...u, [dialogApp.id]: file }))
-          setNotice({ text: `${file.name} will be sent instead of the generated contract for ${dialogApp.applicantName}.` })
+          notifyContract({
+            color: 'green',
+            title: 'File attached',
+            message: `${file.name} will be sent instead of the generated contract for ${dialogApp.applicantName}.`,
+          })
         }}
         onRemoveUpload={() => {
           if (!dialogApp) return
@@ -829,11 +1001,16 @@ export function ContractsPage() {
           })
         }}
         onClose={() => setDialog(null)}
-        onSend={complete}
+        onSend={() => complete()}
+        sending={busy}
         onSaveEdit={(content) => {
           if (!dialogApp) return
           setEdits((e) => ({ ...e, [dialogApp.id]: content }))
-          setNotice({ text: `The wording of ${dialogApp.applicantName}'s contract was updated.` })
+          notifyContract({
+            color: 'green',
+            title: 'Contract updated',
+            message: `The wording of ${dialogApp.applicantName}'s contract was updated.`,
+          })
         }}
         onResetEdit={() => {
           if (!dialogApp) return
@@ -850,6 +1027,7 @@ export function ContractsPage() {
         contractNo={dialogApp ? (contractFor(dialogApp)?.contractNo ?? '') : ''}
         onClose={() => setDialog(null)}
         onUploaded={complete}
+        uploading={busy}
       />
     </DashboardLayout>
   )

@@ -393,32 +393,26 @@ export function UsersPage() {
 
   /* ---------- columns ---------- */
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<User>[] = [
     {
       accessor: 'name',
       header: 'User',
+      // the avatar is only the initials, so the name stays the one value in this cell
       render: (u) => (
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex items-center gap-3 whitespace-nowrap">
           <Avatar name={u.name} />
-          <div className="min-w-0">
-            <div className="truncate text-sm font-medium text-gray-800">{u.name}</div>
-            <div className="truncate text-xs text-gray-500">{u.email}</div>
-          </div>
+          <Text size="sm">{u.name}</Text>
         </div>
       ),
-      exportValue: (u) => `${u.name} (${u.email})`,
+      exportValue: (u) => u.name,
     },
+    // role and status come early, so they are in view without scrolling sideways
     {
       accessor: 'role',
       header: 'Role',
-      render: (u) => (
-        <div>
-          <RoleBadge role={u.role} />
-          {u.role && u.role in ROLE_STYLE && (
-            <div className="mt-0.5 text-[11px] text-gray-500">{roleStyle(u.role).level}</div>
-          )}
-        </div>
-      ),
+      render: (u) => <RoleBadge role={u.role} />,
       exportValue: (u) => u.role ?? 'No role',
     },
     {
@@ -427,6 +421,17 @@ export function UsersPage() {
       sortable: false,
       render: (u) => <StatusBadge active={u.active} />,
       exportValue: (u) => (u.active ? 'Active' : 'Inactive'),
+    },
+    {
+      accessor: 'email',
+      header: 'Email',
+    },
+    {
+      // "roleId" is only the accessor, the column is not sortable
+      accessor: 'roleId',
+      header: 'Access level',
+      sortable: false,
+      exportValue: (u) => (u.role && u.role in ROLE_STYLE ? roleStyle(u.role).level : '—'),
     },
     {
       accessor: 'twoFactor',
@@ -442,10 +447,7 @@ export function UsersPage() {
     {
       accessor: 'lastLogin',
       header: 'Last sign-in',
-      render: (u) => (
-        <span className={`whitespace-nowrap text-sm ${u.lastLogin ? 'text-gray-800' : 'text-gray-400'}`}>{lastSeen(u)}</span>
-      ),
-      exportValue: (u) => u.lastLogin ?? '',
+      exportValue: (u) => lastSeen(u),
     },
     { accessor: 'created', header: 'Created', type: 'date' },
     {
@@ -454,7 +456,6 @@ export function UsersPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (u) => {
         const blocked = blockReason(u)
         const delBlocked = deleteBlock(u)

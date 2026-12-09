@@ -316,56 +316,40 @@ export function RolesPage() {
 
   /* ---------- columns ---------- */
 
+  // one value per cell: each detail has its own column instead of a second line under another value.
+  // A column with only exportValue shows that text in the table's standard cell style
   const columns: CustomTableColumn<Row>[] = [
     {
       accessor: 'name',
       header: 'Role',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.name}</div>
-          <div className="max-w-[320px] truncate text-xs text-gray-500">{r.description}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.name} (${r.description})`,
+    },
+    // who uses the role and what it can do come early, so they are in view without scrolling sideways
+    {
+      accessor: 'userCount',
+      header: 'Users',
+    },
+    {
+      accessor: 'permissionCount',
+      header: 'Permissions',
+      exportValue: (r) => `${r.permissionCount} ${r.permissionCount === 1 ? 'permission' : 'permissions'}`,
+    },
+    {
+      // "permissions" is only the accessor, the column is not sortable
+      accessor: 'permissions',
+      header: 'Areas',
+      sortable: false,
+      exportValue: (r) => `${areaCount(r.permissions)} of ${MODULES.length} areas`,
     },
     {
       accessor: 'usedBy',
       header: 'Approval levels',
       sortable: false,
-      render: (r) =>
-        r.usedBy.length > 0 ? (
-          <div className="max-w-[260px] space-y-0.5">
-            {r.usedBy.map((u) => (
-              <div key={u} className="truncate text-xs text-gray-700" title={u}>
-                {u}
-              </div>
-            ))}
-          </div>
-        ) : (
-          <span className="text-xs text-gray-400">None</span>
-        ),
-      exportValue: (r) => (r.usedBy.length > 0 ? r.usedBy.join('; ') : 'None'),
+      // the levels are listed on one line
+      exportValue: (r) => (r.usedBy.length > 0 ? r.usedBy.join(', ') : 'None'),
     },
     {
-      accessor: 'permissionCount',
-      header: 'Permissions',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">
-            {r.permissionCount} {r.permissionCount === 1 ? 'permission' : 'permissions'}
-          </div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            {areaCount(r.permissions)} of {MODULES.length} areas
-          </div>
-        </div>
-      ),
-      exportValue: (r) => r.permissionCount,
-    },
-    {
-      accessor: 'userCount',
-      header: 'Users',
-      render: (r) => <span className="text-sm text-gray-800">{r.userCount}</span>,
-      exportValue: (r) => r.userCount,
+      accessor: 'description',
+      header: 'Description',
     },
     { accessor: 'created', header: 'Created', type: 'date' },
     {
@@ -374,7 +358,6 @@ export function RolesPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => {
         const blocked = deleteBlockReason(r)
         return (

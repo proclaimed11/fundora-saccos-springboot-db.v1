@@ -17,16 +17,18 @@ import {
 } from '@mantine/core'
 import { formatTzs } from '../../utils/format'
 import {
-  APPROVERS,
   METHOD_LABEL,
   journalFor,
-  memberAccountsFor,
   type CompanyAccount,
   type DisbursementRecord,
   type JournalLine,
   type LoanApplication,
 } from './loanApplicationsData'
 import { CURRENT_USER } from '../../auth/currentUser'
+import { accountLabel, type BorrowerAccount } from '../../api/disbursements'
+
+// shown under the fields the API does not take yet (BACKEND_ISSUES.md, issue 4)
+const NOT_SAVED = 'Not saved yet'
 
 // the other pages still import it from here
 export { CURRENT_USER }
@@ -76,15 +78,32 @@ type Props = {
   opened: boolean
   application: LoanApplication | null
   accounts: CompanyAccount[]
+  /** the borrower's own accounts, from GET /api/member-accounts */
+  borrowerAccounts: BorrowerAccount[]
   /** references already recorded, a reference can only be used once */
   usedReferences: string[]
+  /** who can approve: the active users other than you (the backend needs a different approver, maker-checker) */
+  approvers: { value: string; label: string }[]
+  /** spinner on the record button while the request runs */
+  busy?: boolean
   onClose: () => void
-  onSubmit: (input: DisbursementInput) => void
+  /** resolves to false when it failed, so the dialog stays open with what was typed; approverId is a user id */
+  onSubmit: (input: DisbursementInput, approverId: number) => Promise<boolean>
 }
 
 type Errors = Partial<Record<'source' | 'member' | 'reference' | 'date' | 'approver' | 'confirm', string>>
 
-export function DisbursementDialog({ opened, application: a, accounts, usedReferences, onClose, onSubmit }: Props) {
+export function DisbursementDialog({
+  opened,
+  application: a,
+  accounts,
+  borrowerAccounts,
+  usedReferences,
+  approvers,
+  busy = false,
+  onClose,
+  onSubmit,
+}: Props) {
   const [sourceId, setSourceId] = useState<string | null>(null)
   const [memberId, setMemberId] = useState<string | null>(null)
   const [reference, setReference] = useState('')
@@ -97,9 +116,16 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
 
   if (!a) return <Modal opened={false} onClose={onClose} />
 
-  const memberAccounts = memberAccountsFor(a.applicantId)
+  // open accounts only; the primary one first
+  const memberAccounts = borrowerAccounts
+    .filter((x) => x.applicantId === a.applicantId && x.status !== 'CLOSED')
+    .sort((x, y) => Number(y.status === 'PRIMARY') - Number(x.status === 'PRIMARY') || x.id - y.id)
+  // the primary account is picked for you: the one marked PRIMARY, else the oldest (same rule as the
+  // applicant's Accounts tab); you can still choose another one
+  const primaryId = memberAccounts.length ? String(memberAccounts[0].id) : null
+  const chosenId = memberId ?? primaryId
   const source = accounts.find((x) => String(x.id) === sourceId)
-  const member = memberAccounts.find((x) => String(x.id) === memberId)
+  const member = memberAccounts.find((x) => String(x.id) === chosenId)
   const needsReference = !!source && source.method !== 'CASH'
 
   const clear = (key: keyof Errors) => setErrors((e) => ({ ...e, [key]: undefined }))
@@ -121,12 +147,12 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: Errors = {}
     const ref = reference.trim()
 
+    // the account itself is not saved yet, but it sets the payment method the API needs
     if (!source) found.source = 'Select the account the money was paid from'
-    else if (source.balance < a.requestedAmount) found.source = 'This account does not hold enough to cover the amount'
 
     if (!member) found.member = "Select the borrower's account"
 
@@ -139,26 +165,26 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
     else if (dayjs(date).isAfter(dayjs(), 'day')) found.date = 'The date cannot be in the future'
 
     if (!approver) found.approver = 'Select who approved this payout'
-    else if (approver === CURRENT_USER) found.approver = 'The approver must be someone other than you'
 
     if (!confirmed) found.confirm = 'Confirm that the money has been sent'
 
     setErrors(found)
     if (Object.keys(found).length > 0 || !source || !member || !approver) return
 
-    onSubmit({
+    const ok = await onSubmit({
       amount: a.requestedAmount,
       sourceAccountId: source.id,
       memberAccountId: member.id,
       method: source.method,
       reference: ref,
       date,
+      // you process it, someone else approves it (maker-checker)
       processedBy: CURRENT_USER,
-      approvedBy: approver,
+      approvedBy: approvers.find((x) => x.value === approver)?.label ?? '',
       proofName: proof?.name ?? null,
       notes: notes.trim(),
-    })
-    reset()
+    }, Number(approver))
+    if (ok) reset()
   }
 
   return (
@@ -169,10 +195,11 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
             <Select
               label="Paid from"
-              description="The company account the money left"
+              description={`The company account the money left · ${NOT_SAVED}`}
               placeholder="Select account"
               size="sm"
               allowDeselect={false}
+              nothingFoundMessage="No money accounts yet: add CASH, BANK_… or MPESA in the chart of accounts"
               data={accounts.map((x) => ({ value: String(x.id), label: `${x.name} · ${formatTzs(x.balance)}` }))}
               value={sourceId}
               onChange={(v) => {
@@ -185,11 +212,12 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
             <Select
               label="Paid to"
               description={`${a.applicantName}'s account`}
-              placeholder="Select account"
+              placeholder={memberAccounts.length ? 'Select account' : 'No account on file'}
               size="sm"
               allowDeselect={false}
-              data={memberAccounts.map((x) => ({ value: String(x.id), label: `${x.label} · ${x.detail}` }))}
-              value={memberId}
+              nothingFoundMessage="Add an account on the applicant's profile first"
+              data={memberAccounts.map((x) => ({ value: String(x.id), label: accountLabel(x) }))}
+              value={chosenId}
               onChange={(v) => {
                 setMemberId(v)
                 clear('member')
@@ -227,6 +255,7 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
             />
             <TextInput
               label="Date sent"
+              description={`${NOT_SAVED}, the system records today`}
               type="date"
               size="sm"
               max={dayjs().format('YYYY-MM-DD')}
@@ -242,8 +271,10 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
               description="Must be someone other than you"
               placeholder="Select approver"
               size="sm"
+              searchable
               allowDeselect={false}
-              data={APPROVERS}
+              nothingFoundMessage="No other active user"
+              data={approvers}
               value={approver}
               onChange={(v) => {
                 setApprover(v)
@@ -256,7 +287,7 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
 
           <FileInput
             label="Proof of payment (optional)"
-            description="A bank slip or a screenshot of the mobile money message"
+            description={`A bank slip or a screenshot of the mobile money message · ${NOT_SAVED}`}
             placeholder="Upload PDF or image"
             size="sm"
             accept="application/pdf,image/*"
@@ -268,6 +299,7 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
 
           <Textarea
             label="Notes (optional)"
+            description={NOT_SAVED}
             size="sm"
             autosize
             minRows={2}
@@ -300,9 +332,11 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
             <Text size="sm" fw={600} mb={4}>
               Journal entry
             </Text>
-            <JournalPreview lines={journalFor(a.requestedAmount, source)} />
+            {/* the backend's ledger entry always credits CASH (POST /api/gl-workflow/disbursements/{id}/post) */}
+            <JournalPreview lines={journalFor(a.requestedAmount, accounts.find((x) => x.code === 'CASH'))} />
             <Text size="xs" c="dimmed" mt={6}>
-              The borrower now owes the loan (debit) and the money leaves your account (credit).
+              The borrower now owes the loan (debit) and the money leaves your account (credit). The system posts
+              the credit to Cash for now, whichever account you pick.
             </Text>
           </div>
 
@@ -326,13 +360,14 @@ export function DisbursementDialog({ opened, application: a, accounts, usedRefer
       </div>
 
       <div className="mt-5 flex justify-end gap-2 border-t border-gray-100 pt-4">
-        <Button size="xs" variant="default" onClick={close}>
+        <Button size="xs" variant="default" onClick={close} disabled={busy}>
           Cancel
         </Button>
         <Button
           size="xs"
           leftSection={<AppIcon name="check" />}
-          onClick={submit}
+          loading={busy}
+          onClick={() => void submit()}
         >
           Record disbursement
         </Button>

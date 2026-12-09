@@ -1,6 +1,7 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-// the app font (was Geist: '@fontsource-variable/geist/index.css', still installed to switch back)
+// the app font: Source Sans 3 (was Inter, '@fontsource-variable/inter/index.css', and before that Geist;
+// both still installed to switch back)
 import '@fontsource-variable/source-sans-3/index.css'
 import './index.css'
 import '@mantine/core/styles.layer.css'

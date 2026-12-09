@@ -1,14 +1,30 @@
+/**
+ * ==========================================================================================
+ *  CUSTOM TABLE: the one table every list page uses (search, filters, sorting, selection, export, print)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link CustomTable}: a page passes its rows, columns and which columns can be filtered
+ *   2. {@link FilterButton}: the filter bar beside the search box, one button per filter ("Status: All")
+ *   3. {@link CustomTable}: the rows are searched, filtered, sorted and split into pages
+ *   4. {@link downloadCsv} / {@link printTable}: export or print what is showing (or what is selected)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../appIcon'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   ActionIcon,
-  Badge,
   Button,
+  Checkbox,
   CloseButton,
   Group,
   Menu,
   Modal,
-  MultiSelect,
   Popover,
   Stack,
   Text,
@@ -16,7 +32,7 @@ import {
   Tooltip,
   type ComboboxData,
 } from '@mantine/core'
-import { DateInput } from '@mantine/dates'
+import { DatePicker } from '@mantine/dates'
 import dayjs from 'dayjs'
 import {
   DataTable,
@@ -68,8 +84,10 @@ export type CustomTableProps<T extends object> = {
   searchPlaceholder?: string
   /** fields the search looks at, default all columns */
   searchKeys?: (keyof T & string)[]
-  /** which columns get a header filter, keyed by column accessor */
+  /** which columns get a filter button in the toolbar's filter bar, keyed by column accessor */
   filters?: Partial<Record<keyof T & string, FilterConfig>>
+  /** names for filters on fields that have no column (e.g. { paymentAccount: 'Payment account' }) */
+  filterLabels?: Partial<Record<keyof T & string, string>>
   toolbarLeft?: ReactNode
   toolbarRight?: ReactNode
 
@@ -249,6 +267,16 @@ function printTable<T extends object>(
   setTimeout(() => iframe.remove(), 60000) // cleanup fallback
 }
 
+/** A list filter's options as plain { value, label } pairs (strings and grouped options flattened). */
+function flatOptions(data: ComboboxData): { value: string; label: string }[] {
+  return (data as unknown[]).flatMap((o) => {
+    if (typeof o === 'string') return [{ value: o, label: o }]
+    const item = o as { value?: string; label?: string; items?: ComboboxData }
+    if (item.items) return flatOptions(item.items)
+    return item.value !== undefined ? [{ value: item.value, label: item.label ?? item.value }] : []
+  })
+}
+
 const presets: { label: string; range: () => DateRange }[] = [
   {
     label: 'Last 7 days',
@@ -306,44 +334,67 @@ function FolderOpenIcon() {
   )
 }
 
-// header title with a Lucide filter button that opens a popover
-function FilterTitle({
+// #region Filter bar
+
+/**
+ * One filter in the toolbar's filter bar: a button reading "Status: All" that opens the filter's options.
+ * Once set it turns the theme colour, shows the chosen value ("Status: Approved") and gets an × to clear it.
+ */
+function FilterButton({
   label,
+  value,
   active,
+  onClear,
   children,
 }: {
   label: string
+  /** what is picked, e.g. "All", "Approved", "2 selected", "Nov 1 – Nov 30" */
+  value: string
   active: boolean
+  onClear: () => void
   children: ReactNode
 }) {
   const [opened, setOpened] = useState(false)
 
   return (
-    <Group gap={4} wrap="nowrap">
-      <span className="whitespace-nowrap">{label}</span>
-      <Popover opened={opened} onChange={setOpened} position="bottom-start" shadow="md">
-        <Popover.Target>
-          <ActionIcon
-            size="xs"
-            variant={active ? 'filled' : 'subtle'}
-            // an active filter fills with the theme colour (was black)
-            color={active ? 'brand' : 'gray'}
-            aria-label={`Filter ${label}`}
-            onClick={(e) => {
-              e.stopPropagation() // don't trigger column sorting
-              setOpened((o) => !o)
-            }}
+    <Popover opened={opened} onChange={setOpened} position="bottom-start" shadow="md">
+      <Popover.Target>
+        <div
+          className={`inline-flex h-[30px] items-center rounded-[var(--mantine-radius-sm)] border text-[12.5px] transition-colors ${
+            active
+              ? 'border-[color-mix(in_srgb,var(--app-brand)_45%,white)] bg-[color-mix(in_srgb,var(--app-brand)_8%,white)] text-brand'
+              : 'border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50'
+          }`}
+        >
+          <button
+            type="button"
+            aria-haspopup="dialog"
+            aria-expanded={opened}
+            onClick={() => setOpened((o) => !o)}
+            className="flex h-full items-center gap-1.5 whitespace-nowrap pl-2.5 pr-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand"
           >
-            <AppIcon name="filter" size={10} strokeWidth={1.5} />
-          </ActionIcon>
-        </Popover.Target>
-        <Popover.Dropdown p="sm" onClick={(e) => e.stopPropagation()}>
-          {children}
-        </Popover.Dropdown>
-      </Popover>
-    </Group>
+            <AppIcon name="filter" size={12} strokeWidth={1.75} />
+            <span className={active ? 'font-medium' : 'text-slate-500'}>{label}:</span>
+            <span className={`max-w-40 truncate font-medium ${active ? '' : 'text-slate-700'}`}>{value}</span>
+            {!active && <AppIcon name="chevron-down" size={12} className="text-slate-400" />}
+          </button>
+          {active && (
+            <CloseButton
+              size="xs"
+              mr={4}
+              aria-label={`Clear ${label} filter`}
+              onClick={onClear}
+              className="!text-brand hover:!bg-[color-mix(in_srgb,var(--app-brand)_14%,white)]"
+            />
+          )}
+        </div>
+      </Popover.Target>
+      <Popover.Dropdown p="sm">{children}</Popover.Dropdown>
+    </Popover>
   )
 }
+
+// #endregion
 
 // Sort indicators: two tiny, separate pointed triangles (up over down) instead of the double arrow.
 // Unsorted: both a soft grey. Sorted: the upper one in the theme colour; the table turns the icon 180° for a
@@ -359,14 +410,20 @@ function SortTriangles({ active }: { active: boolean }) {
 const SORT_ICONS = { sorted: <SortTriangles active />, unsorted: <SortTriangles active={false} /> }
 
 // every size-dependent value lives here, and is used in the DataTable below
-// text: the cell text, one notch larger than the size's base (was xs 12 / xs 12 / sm 14 / sm 14 / md 16);
-// head: the header text, also a little larger. The row padding (py / px) is unchanged
+// text: the cell text, the same fixed TABLE_TEXT for every size (see below);
+// head: the header text, also half a pixel smaller (was 12.5 / 13.5 / 14.5 / 15.5 / 16.5). py: the space above and below each row's content, trimmed
+// again for compact rows (first 6 / 10 / 14 / 18 / 22, then 4 / 7 / 10 / 13 / 16); px: the side padding,
+// one step smaller than before (was sm / md / md / lg / xl); md widened again from sm to lg so columns have room,
+// a table wider than the screen scrolls sideways instead
+// the cell text size of every table, whatever its size: the same 14px as the values pages draw with text-sm (src/index.css)
+const TABLE_TEXT = '14px'
+
 const SIZES = {
-  xs: { fz: 'xs', text: '12.5px', py: 6,  px: 'sm', head: 12.5, pagination: 'xs' },
-  sm: { fz: 'sm', text: '13px',   py: 10, px: 'md', head: 13.5, pagination: 'sm' },
-  md: { fz: 'md', text: '15px',   py: 14, px: 'md', head: 14.5, pagination: 'md' },
-  lg: { fz: 'lg', text: '15px',   py: 18, px: 'lg', head: 15.5, pagination: 'md' },
-  xl: { fz: 'xl', text: '16.5px', py: 22, px: 'xl', head: 16.5, pagination: 'md' },
+  xs: { fz: 'xs', text: TABLE_TEXT,   py: 3,  px: 'xs', head: 12, pagination: 'xs' },
+  sm: { fz: 'sm', text: TABLE_TEXT, py: 5,  px: 'sm', head: 13, pagination: 'sm' },
+  md: { fz: 'md', text: TABLE_TEXT, py: 7,  px: 'lg', head: 14, pagination: 'md' },
+  lg: { fz: 'lg', text: TABLE_TEXT, py: 9,  px: 'md', head: 15, pagination: 'md' },
+  xl: { fz: 'xl', text: TABLE_TEXT,   py: 11, px: 'lg', head: 16, pagination: 'md' },
 } as const
 
 /* ====================== the table ====================== */
@@ -380,6 +437,7 @@ export function CustomTable<T extends object>({
   searchPlaceholder = 'Search...',
   searchKeys,
   filters,
+  filterLabels,
   toolbarLeft,
   toolbarRight,
 
@@ -470,14 +528,37 @@ export function CustomTable<T extends object>({
   const isActiveFilter = (f: FilterDef) =>
     f.type === 'date' ? dateActive(f.key) : selectActive(f.key)
 
-  const activeDateFilters = filterList.filter((f) => f.type === 'date' && dateActive(f.key))
   const activeCount = filterList.filter(isActiveFilter).length
   const isFiltered = search.trim() !== '' || activeCount > 0
 
   const setRange = (key: string, range: DateRange) =>
     setDateRanges((prev) => ({ ...prev, [key]: range }))
 
-  const headerOf = (key: string) => columns.find((c) => c.accessor === key)?.header ?? key
+  const headerOf = (key: string) =>
+    (filterLabels as Record<string, string | undefined> | undefined)?.[key] ??
+    columns.find((c) => c.accessor === key)?.header ??
+    key
+
+  /** The value a filter button shows: "All" / "Any date" when unset, else what is picked. */
+  const filterValueText = (f: FilterDef): string => {
+    if (f.type === 'date') {
+      const [from, to] = dateRanges[f.key] ?? [null, null]
+      if (!from && !to) return 'Any date'
+      const fmt = (d: string | null) => (d ? dayjs(d).format('MMM D, YYYY') : '…')
+      return `${fmt(from)} – ${fmt(to)}`
+    }
+    const picked = selectValues[f.key] ?? []
+    if (picked.length === 0) return 'All'
+    if (picked.length > 1) return `${picked.length} selected`
+    // show the option's label when the options are { value, label } pairs
+    return flatOptions(f.options).find((o) => o.value === picked[0])?.label ?? picked[0]
+  }
+
+  /** Clears one filter. */
+  const clearFilter = (f: FilterDef) =>
+    f.type === 'date'
+      ? setRange(f.key, [null, null])
+      : setSelectValues((prev) => ({ ...prev, [f.key]: [] }))
 
   /* ---------- rows ---------- */
 
@@ -578,20 +659,60 @@ export function CustomTable<T extends object>({
 
   /* ---------- columns ---------- */
 
+  /**
+   * What opens under a filter button, ready to use straight away (no extra box to click):
+   * a tick list for a list filter, or quick ranges plus an open calendar for a date filter.
+   */
   const renderFilter = (f: FilterDef, label: string): ReactNode => {
     if (f.type === 'select') {
+      const picked = selectValues[f.key] ?? []
+      const options = flatOptions(f.options)
+      const toggle = (value: string) =>
+        setSelectValues((prev) => {
+          const cur = prev[f.key] ?? []
+          return { ...prev, [f.key]: cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value] }
+        })
       return (
-        <MultiSelect
-          size="xs"
-          label={label}
-          placeholder={`Pick ${label.toLowerCase()}`}
-          data={f.options}
-          value={selectValues[f.key] ?? []}
-          onChange={(value) => setSelectValues((prev) => ({ ...prev, [f.key]: value }))}
-          clearable
-          searchable
-          comboboxProps={{ withinPortal: false }}
-        />
+        <Stack gap={6} miw={200}>
+          <Group justify="space-between" gap="xs">
+            <Text size="xs" fw={600}>
+              {label}
+            </Text>
+            <Button
+              size="compact-xs"
+              variant="subtle"
+              color="gray"
+              disabled={picked.length === 0}
+              onClick={() => setSelectValues((prev) => ({ ...prev, [f.key]: [] }))}
+            >
+              Clear
+            </Button>
+          </Group>
+          {options.length === 0 ? (
+            <Text size="xs" c="dimmed">
+              Nothing to filter by yet
+            </Text>
+          ) : (
+            // each option is one click: tick to show those rows, tick more to add them
+            <div className="-mx-1 max-h-64 overflow-y-auto">
+              {options.map((o) => (
+                <Checkbox
+                  key={o.value}
+                  size="xs"
+                  label={o.label}
+                  checked={picked.includes(o.value)}
+                  onChange={() => toggle(o.value)}
+                  classNames={{
+                    root: 'rounded px-1 py-1.5 hover:bg-slate-50',
+                    body: 'items-center',
+                    labelWrapper: 'w-full',
+                    label: 'cursor-pointer text-[12.5px]',
+                  }}
+                />
+              ))}
+            </div>
+          )}
+        </Stack>
       )
     }
 
@@ -600,10 +721,22 @@ export function CustomTable<T extends object>({
 
     return (
       <Stack gap="xs">
-        <Text size="xs" fw={600}>
-          {label}
-        </Text>
+        <Group justify="space-between" gap="xs">
+          <Text size="xs" fw={600}>
+            {label}
+          </Text>
+          <Button
+            size="compact-xs"
+            variant="subtle"
+            color="gray"
+            disabled={!active}
+            onClick={() => setRange(f.key, [null, null])}
+          >
+            Clear
+          </Button>
+        </Group>
 
+        {/* one click picks a common range */}
         <Group gap={6}>
           {presets.map((p) => (
             <Button
@@ -618,49 +751,18 @@ export function CustomTable<T extends object>({
           ))}
         </Group>
 
-        <Group gap="xs" wrap="nowrap" align="flex-start">
-          <DateInput
-            size="xs"
-            label="From"
-            placeholder="Start date"
-            valueFormat="MMM D, YYYY"
-            value={from}
-            maxDate={to ?? undefined}
-            onChange={(value) => setRange(f.key, [value, to])}
-            clearable
-            w={130}
-            popoverProps={{ withinPortal: false }}
-          />
-          <DateInput
-            size="xs"
-            label="To"
-            placeholder="End date"
-            valueFormat="MMM D, YYYY"
-            value={to}
-            minDate={from ?? undefined}
-            onChange={(value) => setRange(f.key, [from, value])}
-            clearable
-            w={130}
-            popoverProps={{ withinPortal: false }}
-          />
-        </Group>
+        {/* the calendar is already open: click the first day, then the last day */}
+        <DatePicker
+          type="range"
+          size="xs"
+          allowSingleDateInRange
+          value={[from, to]}
+          onChange={(value) => setRange(f.key, [value[0], value[1]])}
+        />
 
-        <Group justify="space-between">
-          <Text size="xs" c="dimmed">
-            {active
-              ? `${from ? dayjs(from).format('MMM D, YYYY') : '…'} – ${to ? dayjs(to).format('MMM D, YYYY') : '…'}`
-              : 'Any date'}
-          </Text>
-          <Button
-            size="compact-xs"
-            variant="subtle"
-            color="gray"
-            disabled={!active}
-            onClick={() => setRange(f.key, [null, null])}
-          >
-            Clear
-          </Button>
-        </Group>
+        <Text size="xs" c="dimmed">
+          {active ? filterValueText(f) : 'Pick a start date, then an end date'}
+        </Text>
       </Stack>
     )
   }
@@ -695,16 +797,10 @@ export function CustomTable<T extends object>({
   const tableColumns: DataTableColumn<T>[] = [
     ...(collapsible ? [expandColumn] : []),
     ...columns.map((col): DataTableColumn<T> => {
-      const f = filterList.find((x) => x.key === col.accessor)
+      // filters live in the toolbar's filter bar, so the header is just the title (and its sort arrows)
       return {
         accessor: col.accessor,
-        title: f ? (
-          <FilterTitle label={col.header} active={isActiveFilter(f)}>
-            {renderFilter(f, col.header)}
-          </FilterTitle>
-        ) : (
-          col.header
-        ),
+        title: col.header,
         sortable: col.sortable ?? true,
         width: col.width,
         textAlign: col.align,
@@ -712,7 +808,9 @@ export function CustomTable<T extends object>({
           col.render ? (
             col.render(row)
           ) : (
-          <Text size={s.text} className={col.nowrap === false ? undefined : 'whitespace-nowrap'}>
+          // a fixed pixel size: Mantine's size prop scales with the root font (15.1px), which drew this
+          // smaller than the 15.5px other cells get from src/index.css
+          <Text style={{ fontSize: s.text }} className={col.nowrap === false ? undefined : 'whitespace-nowrap'}>
             {cellText(row, col, dateFormat)}
           </Text>
           ),
@@ -754,7 +852,7 @@ export function CustomTable<T extends object>({
   ) as PaginationProps
 
   const showToolbar = Boolean(
-    searchInput || exportCsv || print || activeCount > 0 || toolbarLeft || toolbarRight
+    searchInput || exportCsv || print || filterList.length > 0 || toolbarLeft || toolbarRight
   )
 
   /* ---------- render ---------- */
@@ -787,31 +885,18 @@ export function CustomTable<T extends object>({
 
             {toolbarLeft}
 
-            {activeDateFilters.map((f) => {
-              const [from, to] = dateRanges[f.key] ?? [null, null]
-              return (
-                <Badge
-                  key={f.key}
-                  variant="light"
-                  color="gray"
-                  radius="sm"
-                  size="lg"
-                  tt="none"
-                  fw={500}
-                  pr={4}
-                  rightSection={
-                    <CloseButton
-                      size="xs"
-                      aria-label={`Clear ${headerOf(f.key)}`}
-                      onClick={() => setRange(f.key, [null, null])}
-                    />
-                  }
-                >
-                  {headerOf(f.key)}: {from ? dayjs(from).format('MMM D, YYYY') : '…'} –{' '}
-                  {to ? dayjs(to).format('MMM D, YYYY') : '…'}
-                </Badge>
-              )
-            })}
+            {/* the filter bar: one always-visible button per filterable column, next to the search box */}
+            {filterList.map((f) => (
+              <FilterButton
+                key={f.key}
+                label={headerOf(f.key)}
+                value={filterValueText(f)}
+                active={isActiveFilter(f)}
+                onClear={() => clearFilter(f)}
+              >
+                {renderFilter(f, headerOf(f.key))}
+              </FilterButton>
+            ))}
 
             {activeCount > 0 && (
               <Button
@@ -823,7 +908,7 @@ export function CustomTable<T extends object>({
                   setDateRanges({})
                 }}
               >
-                Clear filters ({activeCount})
+                Clear all ({activeCount})
               </Button>
             )}
           </Group>
@@ -835,11 +920,12 @@ export function CustomTable<T extends object>({
               <Menu position="bottom-end" shadow="md" width={240}>
                 <Menu.Target>
                   <Button
-                    size="xs"
+                    // the compact size: shorter, with less padding and smaller icons
+                    size="compact-sm"
                     variant="default"
                     disabled={records.length === 0}
-                    leftSection={<AppIcon name="download" />}
-                    rightSection={<AppIcon name="chevron-down" />}
+                    leftSection={<AppIcon name="download" size={14} />}
+                    rightSection={<AppIcon name="chevron-down" size={12} />}
                   >
                     Export
                   </Button>
@@ -957,14 +1043,22 @@ export function CustomTable<T extends object>({
         maxHeight={maxHeight}
         paginationSize={s.pagination}
         fetching={loading}
+        // when the table is wider than the screen and scrolls sideways, the last column (usually the row
+        // actions) stays in place and the other columns slide under it, with a soft shadow on its edge
+        pinLastColumn
+        // no visible scroll bars: the table still scrolls (trackpad swipe, Shift + mouse wheel, touch)
+        scrollAreaProps={{ type: 'never' }}
         styles={{
           // a very faint greyish white, grey medium-weight labels and a hairline underneath;
           // solid, so rows don't show through when the header sticks
           header: {
             color: '#374151', // dark slate: sharper than grey, same weight
             fontSize: s.head,
+            // labels stay on one line: a wide table scrolls sideways instead of squeezing or shrinking text
+            whiteSpace: 'nowrap',
             fontWeight: 500,
-            backgroundColor: '#fcfcfd',
+            // a light grey, a little deeper than before (#fcfcfd), so the header stands apart from the rows
+            backgroundColor: '#f5f6f8',
             borderBottom: '1px solid #e9ecef',
           },
         }}

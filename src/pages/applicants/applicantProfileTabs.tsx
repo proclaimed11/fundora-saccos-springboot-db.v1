@@ -1,5 +1,6 @@
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
+import { notifications } from '@mantine/notifications'
 import { ActionIcon, Alert, Badge, Button, Stepper, Text } from '@mantine/core'
 import dayjs from 'dayjs'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
@@ -736,6 +737,10 @@ export function FinancialTab({ applicant }: { applicant: Applicant }) {
 
 type AccountDialog = 'add' | { kind: 'edit' | 'remove'; id: number } | null
 
+// toasts for member accounts, all with the same card icon
+const notifyAccount = (o: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="credit-card" size={18} />, ...o })
+
 export function AccountsTab({ applicant }: { applicant: Applicant }) {
   // GET /api/member-accounts
   const accountsQuery = useMemberAccounts(applicant.id)
@@ -745,26 +750,17 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
   const busy = saveAccount.isPending || deleteAccount.isPending
 
   const [dialog, setDialog] = useState<AccountDialog>(null)
-  const [notice, setNotice] = useState<string | null>(null)
-  const [failure, setFailure] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const target = dialog && typeof dialog === 'object' ? accounts.find((a) => a.id === dialog.id) : undefined
   const label = (a: ApplicantAccount) => `${a.provider} ${a.number}`
 
-  // runs one save, shows the outcome and closes the dialog
-  const run = async (work: () => Promise<unknown>, done: string) => {
-    setFailure(null)
+  // runs one save, shows the outcome as a Mantine toast and closes the dialog
+  const run = async (work: () => Promise<unknown>, title: string, done: string) => {
     try {
       await work()
-      setNotice(done)
+      notifyAccount({ color: 'green', title, message: done })
     } catch (err) {
-      setFailure(failText(err))
+      notifyAccount({ color: 'red', title: 'Account not saved', message: failText(err) })
     }
     setDialog(null)
   }
@@ -785,6 +781,7 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
           account: { ...input, primary },
           others,
         }),
+      adding ? 'Account added' : 'Account updated',
       adding ? `${input.provider} was added.` : `${input.provider} was updated.`,
     )
   }
@@ -801,6 +798,7 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
           account: { ...current, primary: true },
           others: accounts.filter((x) => x.id !== a.id),
         }),
+      'Primary account changed',
       `${label(a)} is now the primary account.`,
     )
   }
@@ -811,6 +809,7 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
     const next = accounts.find((a) => a.id !== target.id)
     void run(
       () => deleteAccount.mutateAsync({ target, applicantId: applicant.id, next }),
+      'Account removed',
       `${label(target)} was removed.`,
     )
   }
@@ -821,13 +820,6 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
 
   return (
     <div className="space-y-4">
-      {notice && (
-        <Alert color="green" variant="light" withCloseButton onClose={() => setNotice(null)} icon={<AppIcon name="circle-check" />}>
-          <Text size="sm">{notice}</Text>
-        </Alert>
-      )}
-      <FailAlert text={failure} onClose={() => setFailure(null)} />
-
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div>
           <SectionTitle>{`Member accounts (${accounts.length})`}</SectionTitle>

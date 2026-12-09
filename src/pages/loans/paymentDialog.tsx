@@ -28,8 +28,16 @@ type Props = {
   /** references already recorded, a reference can only be used once */
   usedReferences: string[]
   onClose: () => void
-  onSubmit: (input: PaymentInput) => void
+  /** saves the payment; answers true when it went through, so the form can clear (false keeps what was typed) */
+  onSubmit: (input: PaymentInput) => void | Promise<boolean>
+  /** the signed-in user, shown as "Received by" (the sample Payments page leaves it out) */
+  receiverName?: string
+  /** a save is running: the button spins and cannot be pressed twice */
+  busy?: boolean
 }
+
+// the payment API has no field for these yet, so they are shown but not stored
+const NOT_SAVED = 'Not saved yet'
 
 type Errors = Partial<Record<'amount' | 'reference' | 'account', string>>
 
@@ -49,7 +57,7 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubmit }: Props) {
+export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubmit, receiverName = CURRENT_USER, busy = false }: Props) {
   const [amount, setAmount] = useState<number | ''>('')
   const [method, setMethod] = useState<PaymentMethod>('MOBILE_MONEY')
   const [accountId, setAccountId] = useState<string | null>(null)
@@ -102,7 +110,8 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
+    if (busy) return
     const found: Errors = {}
     const ref = reference.trim()
 
@@ -122,17 +131,16 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     setErrors(found)
     if (Object.keys(found).length > 0 || amount === '') return
 
-    // TODO: the "received into" account is not in the payment API yet, the ledger entry for the
-    //       payment would be posted from the response (see the GL posting endpoints)
-    onSubmit({
+    // the "received into" account and the receipt are not in the payment API yet (shown as "Not saved yet")
+    const ok = await onSubmit({
       amount,
       method,
       reference: ref,
-      receivedBy: CURRENT_USER,
+      receivedBy: receiverName,
       receiptName: receipt?.name ?? null,
       receiptFile: receipt,
     })
-    reset()
+    if (ok !== false) reset()
   }
 
   return (
@@ -190,7 +198,7 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
             />
             <Select
               label="Received into"
-              description="The company account the money came into"
+              description={`The company account the money came into · ${NOT_SAVED}`}
               placeholder="Select account"
               size="sm"
               allowDeselect={false}
@@ -220,12 +228,12 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
               readOnly
               value={dayjs().format('MMM D, YYYY')}
             />
-            <TextInput label="Received by" description="You, from your session" size="sm" readOnly value={CURRENT_USER} />
+            <TextInput label="Received by" description="You, from your session" size="sm" readOnly value={receiverName} />
           </SimpleGrid>
 
           <FileInput
               label="Receipt or proof of payment (optional)"
-              description="A bank slip, or a screenshot of the mobile money message"
+              description={`A bank slip, or a screenshot of the mobile money message · ${NOT_SAVED}`}
               placeholder="Upload PDF or image"
               size="sm"
               accept="application/pdf,image/*"
@@ -347,7 +355,8 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
         <Button
           size="xs"
           leftSection={<AppIcon name="check" />}
-          onClick={submit}
+          loading={busy}
+          onClick={() => void submit()}
         >
           Record payment
         </Button>

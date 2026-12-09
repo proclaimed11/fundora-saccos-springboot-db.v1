@@ -80,6 +80,8 @@ type DashStat = {
   miniLabel?: string
   change?: number
   changeLabel?: string
+  /** 'up-bad' for numbers where a rise is bad news (PAR): the arrow then turns red when it goes up */
+  trend?: 'up-good' | 'up-bad'
 }
 
 // SAMPLE ONLY: replaced by GET /api/dashboard in a later step
@@ -89,7 +91,7 @@ const stats: DashStat[] = [
   { widget: 'cash', label: 'Cash Available', value: formatTzs(cashAvailable), miniLabel: 'TZS', icon: 'landmark', color: '#45bdfc', change: 0.77, changeLabel: 'vs Sep 1 - Sep 30' },
   { widget: 'collections', label: 'Due This Week', value: formatTzs(dueThisWeek), miniLabel: 'TZS', icon: 'calendar-days', color: '#e08a1e', change: -0.89, changeLabel: 'vs Sep 1 - Sep 30' },
   { widget: 'collections', label: 'Collected Today', value: formatTzs(collectedToday), miniLabel: 'TZS', icon: 'banknote', color: 'var(--app-brand)', change: 3.22, changeLabel: 'vs Sep 1 - Sep 30' },
-  { widget: 'loan-book', label: 'Portfolio At Risk', value: `${parPercent.toFixed(1)}%`, icon: 'triangle-alert', color: '#ef4444', change: 0.35, changeLabel: 'vs Sep 1 - Sep 30' },
+  { widget: 'loan-book', label: 'Portfolio At Risk', value: `${parPercent.toFixed(1)}%`, icon: 'triangle-alert', color: '#ef4444', change: 0.35, changeLabel: 'vs Sep 1 - Sep 30', trend: 'up-bad' },
 ]
 
 // SAMPLE ONLY: no endpoint in the API doc returns this yet
@@ -306,6 +308,7 @@ export function Dashboard() {
               miniLabel={s.miniLabel}
               change={s.change}
               changeLabel={s.changeLabel}
+              trend={s.trend}
             />
           ))}
         </div>

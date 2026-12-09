@@ -5,15 +5,20 @@ import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
 import { ContractEditor } from './contractEditor'
 import {
+  contractOf,
   defaultContent,
   fillPlaceholders,
   printContract,
   sameContent,
   validateContent,
   valuesFor,
+  withContractTerms,
   type ContractContent,
 } from './contractTemplate'
-import { contractFor, estimateInstallment, type LoanApplication } from './loanApplicationsData'
+import { estimateInstallment, type LoanApplication } from './loanApplicationsData'
+import { useCompanyName } from '../../api/companyProfile'
+import { downloadContractPdf } from './contractPdf'
+import { notifications } from '@mantine/notifications'
 
 type Props = {
   opened: boolean
@@ -27,7 +32,10 @@ type Props = {
   onUpload: (file: File) => void
   onRemoveUpload: () => void
   onClose: () => void
-  onSend: () => void
+  /** resolves to false when sending failed, so the window stays as it was */
+  onSend: () => Promise<boolean>
+  /** spinner on the send button while the email goes out */
+  sending?: boolean
   onSaveEdit: (content: ContractContent) => void
   onResetEdit: () => void
 }
@@ -123,6 +131,7 @@ export function ContractReviewDialog({
   onRemoveUpload,
   onClose,
   onSend,
+  sending = false,
   onSaveEdit,
   onResetEdit,
 }: Props) {
@@ -130,18 +139,42 @@ export function ContractReviewDialog({
   const [editing, setEditing] = useState(false)
   const [draft, setDraft] = useState<ContractContent | null>(null)
   const [problems, setProblems] = useState<string[]>([])
+  // true while the PDF is being built
+  const [makingPdf, setMakingPdf] = useState(false)
+  // the company name on the contract, from GET /api/company-profiles/current
+  const companyName = useCompanyName()
 
   if (!a) return <Modal opened={false} onClose={onClose} />
 
-  const contract = contractFor(a)
-  const installment = Math.round(estimateInstallment(a))
+  // the real contract and its final terms (sample screens fall back to the sample contract)
+  const contract = contractOf(a)
+  // the terms written on the contract (fall back to the application's when the contract has none)
+  const terms = withContractTerms(a)
+  const installment = Math.round(estimateInstallment(terms))
   const defaults = defaultContent(a)
   const current = edited ?? defaults
-  const values = valuesFor(a)
+  const values = valuesFor(a, companyName)
   const contractNo = contract?.contractNo ?? ''
   const dateText = contract ? dayjs(contract.generated).format('MMMM D, YYYY') : ''
 
   const print = () => printContract(current, values, contractNo, dateText)
+
+  // our contract as a real PDF file (the same one Send will attach once the backend accepts it)
+  const downloadPdf = async () => {
+    setMakingPdf(true)
+    try {
+      await downloadContractPdf({ content: current, values, contractNo, dateText, contractId: contract?.id ?? null })
+    } catch (err) {
+      notifications.show({
+        icon: <AppIcon name="clipboard-pen-line" size={18} />,
+        color: 'red',
+        title: 'PDF not created',
+        message: err instanceof Error ? err.message : 'Could not create the PDF. Please try again.',
+      })
+    } finally {
+      setMakingPdf(false)
+    }
+  }
 
   const reset = () => {
     setReviewed(false)
@@ -155,9 +188,9 @@ export function ContractReviewDialog({
     onClose()
   }
 
-  const send = () => {
-    reset()
-    onSend()
+  const send = async () => {
+    // only clear the ticks once the email is really sent
+    if (await onSend()) reset()
   }
 
   const startEdit = () => {
@@ -195,8 +228,8 @@ export function ContractReviewDialog({
         Check these first
       </Text>
       <Row label="Borrower" value={a.applicantName} />
-      <Row label="Amount" value={formatTzs(a.requestedAmount)} />
-      <Row label="Rate and tenure" value={`${a.interestRate}% · ${a.tenure} months`} />
+      <Row label="Amount" value={formatTzs(terms.requestedAmount)} />
+      <Row label="Rate and tenure" value={`${terms.interestRate}% · ${terms.tenure} months`} />
       <Row label="Monthly installment" value={formatTzs(installment)} />
     </div>
   )
@@ -395,6 +428,16 @@ export function ContractReviewDialog({
           >
             Print
           </Button>
+          <Button
+            size="xs"
+            variant="default"
+            disabled={!!uploadedName}
+            loading={makingPdf}
+            leftSection={<AppIcon name="download" />}
+            onClick={() => void downloadPdf()}
+          >
+            Download PDF
+          </Button>
           {canSend && (
             <Button
               size="xs"
@@ -408,11 +451,17 @@ export function ContractReviewDialog({
           )}
         </div>
         <div className="flex gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" onClick={close} disabled={sending}>
             {canSend ? 'Review later' : 'Close'}
           </Button>
           {canSend && (
-            <Button size="xs" disabled={!reviewed} leftSection={<AppIcon name="send" />} onClick={send}>
+            <Button
+              size="xs"
+              disabled={!reviewed}
+              loading={sending}
+              leftSection={<AppIcon name="send" />}
+              onClick={() => void send()}
+            >
               Send to borrower
             </Button>
           )}

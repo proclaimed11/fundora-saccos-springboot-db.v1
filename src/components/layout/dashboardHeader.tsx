@@ -202,7 +202,7 @@ export function DashboardHeader({
       <header ref={headerRef} className="relative z-30 flex h-12 shrink-0 items-center text-slate-700">
         <div
           className={`relative flex shrink-0 items-center px-3 transition-[width] duration-200 lg:justify-start lg:px-4 ${
-            collapsed ? 'lg:w-14 lg:justify-center lg:px-0' : 'lg:w-[13.25rem]'
+            collapsed ? 'lg:w-14 lg:justify-center lg:px-0' : 'lg:w-[13.5rem]'
           }`}
         >
           <img
@@ -431,7 +431,8 @@ export function DashboardHeader({
       <div className="flex min-h-0 flex-1">
         {sidebar}
         <div className="flex min-w-0 flex-1 flex-col overflow-auto">
-          <div className="relative z-10 flex shrink-0 items-start justify-between gap-4 px-4 pb-11 pt-0">
+          {/* pt-5 / pb-[34px]: the page title (left) and its buttons (right) sit lower, closer to the content (as in financeERP) */}
+          <div className="relative z-10 flex shrink-0 items-start justify-between gap-4 px-4 pb-[34px] pt-5">
             <div className="flex min-w-0 items-start gap-3">
               {/* back to the previous page; hidden on Home, and Home is the fallback when the page was opened directly */}
               {location.pathname !== '/' && (
@@ -447,12 +448,15 @@ export function DashboardHeader({
                   <AppIcon name="chevron-left" size={18} strokeWidth={1.25} />
                 </ActionIcon>
               )}
-              <div className="min-w-0">
-              <Text size="md" c="dark.7" className="leading-none">
+              {/* min-h: always as tall as a title plus a subtitle line (20 + 4 + 22 px), so the content starts
+                  at the same height on every page, with or without a subtitle */}
+              <div className="min-h-[46px] min-w-0">
+              {/* 20px title, drawn 5px higher so it keeps the same gap to the subtitle */}
+              <Text size="20px" c="dark.7" className="relative -top-[5px] leading-none">
                 {parts.map((part, i) => (
                   <span key={`${part}-${i}`}>
                     {i > 0 && <span className="mx-1.5 text-slate-400">/</span>}
-                    <span className={i === parts.length - 1 ? 'font-semibold text-slate-800' : 'text-slate-600'}>
+                    <span className={i === parts.length - 1 ? 'font-medium text-slate-800' : 'text-slate-600'}>
                       {part}
                     </span>
                   </span>
@@ -460,8 +464,8 @@ export function DashboardHeader({
               </Text>
 
               {subtitle && (
-                // the page subtitle: 13px (was xs, 12px)
-                <Text size="13px" c="dimmed" mt={6} className="truncate">
+                // the page subtitle: 14.5px on a fixed 22px line, 4px under the title, drawn 5px higher like the title
+                <Text size="14.5px" c="dimmed" mt={4} className="relative -top-[5px] truncate leading-[22px]">
                   {subtitle}
                 </Text>
               )}

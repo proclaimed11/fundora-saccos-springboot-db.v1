@@ -158,8 +158,10 @@ function IconSquare({ icon, color }: { icon: string; color: SwatchName }) {
   return (
     <span
       aria-hidden="true"
-      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] shadow-[0_1px_2px_rgba(15,23,42,0.18)] transition-transform group-hover:-translate-y-px"
-      style={{ backgroundColor: sw.bg, color: sw.ink }}
+      className="flex h-7 w-7 shrink-0 items-center justify-center rounded-[7px] shadow-[0_2px_6px_rgba(15,23,42,0.15)] transition-transform group-hover:-translate-y-px"
+      // a diagonal gradient like financeERP: lighter at the top left (70% of the colour mixed with white),
+      // the full colour at the bottom right
+      style={{ background: `linear-gradient(135deg, color-mix(in srgb, ${sw.bg} 70%, white) 0%, ${sw.bg} 100%)`, color: sw.ink }}
     >
       <AppIcon name={icon} size={15} strokeWidth={1.75} />
     </span>

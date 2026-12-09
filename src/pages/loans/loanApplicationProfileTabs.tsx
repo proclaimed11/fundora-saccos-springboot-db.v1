@@ -8,6 +8,7 @@ import { CustomTable, type CustomTableColumn } from '../../components/customTabl
 import { formatTzs } from '../../utils/format'
 import { fileUrl } from '../../api/applicants'
 import type { WfContract, WfCredit, WfLoan } from '../../api/loanApplications'
+import { useCompanyName } from '../../api/companyProfile'
 import {
   RANK,
   STATUS,
@@ -523,6 +524,10 @@ export function ApprovalsTab({ view }: { view: ApplicationView }) {
 export function ContractTab({ view }: { view: ApplicationView }) {
   const a = view.application
   const contract = view.contract
+  // the signed copy opened in the document viewer (kept above the early returns: hooks run on every render)
+  const [viewing, setViewing] = useState<ViewableDocument | null>(null)
+  // the company name printed on the contract, from GET /api/company-profiles/current
+  const companyName = useCompanyName()
 
   if (view.workflowError) return <WorkflowMissing error={view.workflowError} />
   if (!contract) {
@@ -535,10 +540,26 @@ export function ContractTab({ view }: { view: ApplicationView }) {
     )
   }
 
+  // the application with its real contract (number, date, final terms), so the printed text matches the database
+  const withContract = {
+    ...a,
+    contract: {
+      id: contract.id,
+      contractNo: contract.contractNo,
+      status: contract.status === 'SIGNED' ? 'SIGNED' : contract.status === 'SENT' ? 'SENT' : 'GENERATED',
+      generated: contract.generatedAt.slice(0, 10),
+      sent: contract.sentAt ? contract.sentAt.slice(0, 10) : null,
+      signed: contract.signedAt ? contract.signedAt.slice(0, 10) : null,
+      finalAmount: contract.finalAmount,
+      finalInterestRate: contract.finalInterestRate,
+      finalTenure: contract.finalTenure,
+    } as const,
+  }
+
   const print = () =>
     printContract(
-      defaultContent(a),
-      valuesFor(a),
+      defaultContent(withContract),
+      valuesFor(withContract, companyName),
       contract.contractNo,
       dayjs(contract.generatedAt || undefined).format('MMMM D, YYYY'),
     )
@@ -553,8 +574,9 @@ export function ContractTab({ view }: { view: ApplicationView }) {
         ? 'Waiting for the borrower to print, sign and return it. Then upload the signed copy.'
         : contract.status === 'SIGNED'
           ? a.status === 'LOAN_CREATED'
-            ? 'The loan has been created.'
-            : 'The signed copy is on file. Next step: create the loan.'
+            ? 'The loan has been created and is waiting for disbursement.'
+            : // the loan is created right after the signed upload, so this only shows when that part failed
+              'The signed copy is on file, but the loan was not created. Use "Create loan" on the Contracts page.'
           : ''
 
   return (
@@ -580,6 +602,9 @@ export function ContractTab({ view }: { view: ApplicationView }) {
           </div>
           <Field label="Contract number" value={contract.contractNo} />
           <Field label="Principal" value={formatTzs(contract.finalAmount ?? a.requestedAmount)} />
+          <Field label="Interest rate" value={`${contract.finalInterestRate ?? a.interestRate}% a year`} />
+          <Field label="Tenure" value={`${contract.finalTenure ?? a.tenure} months`} />
+          {view.loan && <Field label="Loan number" value={view.loan.loanNo} />}
           <Field label="Generated" value={dateText(contract.generatedAt)} />
           <Field label="Sent to borrower" value={contract.sentAt ? dateText(contract.sentAt) : 'Not yet'} />
           <Field label="Signed" value={contract.signedAt ? dateText(contract.signedAt) : 'Not yet'} />
@@ -604,13 +629,39 @@ export function ContractTab({ view }: { view: ApplicationView }) {
               }`}
             >
               <AppIcon name="file-image" className={`text-xl ${contract.signedAt ? 'text-gray-400' : 'text-gray-300'}`} size={20} />
-              <div className="min-w-0 flex-1 text-xs text-gray-500">
-                {contract.signedAt ? `Signed copy on file since ${dateText(contract.signedAt)}` : 'Signed copy not uploaded yet'}
-              </div>
+              {contract.signedAt ? (
+                <>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-medium text-gray-800">Signed copy</div>
+                    <div className="truncate text-xs text-gray-500">On file since {dateText(contract.signedAt)}</div>
+                  </div>
+                  <Button
+                    size="xs"
+                    variant="subtle"
+                    color="brand"
+                    leftSection={<AppIcon name="eye" />}
+                    onClick={() =>
+                      setViewing({
+                        title: 'Signed copy',
+                        fileName: `${contract.contractNo}-signed`,
+                        subtitle: `Signed on ${dateText(contract.signedAt)}`,
+                        // the real file from the database: GET /api/loan-origination/contracts/{id}/document
+                        stored: { kind: 'contract', id: contract.id },
+                      })
+                    }
+                  >
+                    View
+                  </Button>
+                </>
+              ) : (
+                <div className="min-w-0 flex-1 text-xs text-gray-500">Signed copy not uploaded yet</div>
+              )}
             </li>
           </ul>
         </div>
       </div>
+
+      <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
     </div>
   )
 }
