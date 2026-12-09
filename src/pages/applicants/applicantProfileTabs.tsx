@@ -964,6 +964,7 @@ function useApplicantLoanRows(applicantId: number) {
 }
 
 const loanColumns: CustomTableColumn<LoanRow>[] = [
+  // one value per cell (see tables.md); the status comes early
   { accessor: 'ref', header: 'Reference' },
   {
     accessor: 'kind',
@@ -974,13 +975,6 @@ const loanColumns: CustomTableColumn<LoanRow>[] = [
       </Badge>
     ),
   },
-  { accessor: 'amount', header: 'Amount', render: (r) => <Text size="sm">{formatTzs(r.amount)}</Text>, exportValue: (r) => r.amount },
-  {
-    accessor: 'outstanding',
-    header: 'Still owed',
-    render: (r) => <Text size="sm">{r.outstanding === null ? '-' : formatTzs(r.outstanding)}</Text>,
-    exportValue: (r) => r.outstanding ?? '',
-  },
   {
     accessor: 'statusLabel',
     header: 'Status',
@@ -989,6 +983,12 @@ const loanColumns: CustomTableColumn<LoanRow>[] = [
         {r.statusLabel}
       </Badge>
     ),
+  },
+  { accessor: 'amount', header: 'Amount', exportValue: (r) => formatTzs(r.amount) },
+  {
+    accessor: 'outstanding',
+    header: 'Still owed',
+    exportValue: (r) => (r.outstanding === null ? '—' : formatTzs(r.outstanding)),
   },
   { accessor: 'date', header: 'Date', type: 'date' },
 ]

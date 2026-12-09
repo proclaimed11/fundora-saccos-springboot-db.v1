@@ -378,38 +378,12 @@ export function PenaltiesPage() {
   /* ---------- columns ---------- */
 
   const chargedColumns: CustomTableColumn<ChargedRow>[] = [
-    {
-      accessor: 'applicantName',
-      header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
-    },
-    {
-      accessor: 'installmentNo',
-      header: 'Installment',
-      render: (r) => <Text size="sm">#{r.installmentNo}</Text>,
-      exportValue: (r) => r.installmentNo,
-    },
-    { accessor: 'rate', header: 'Rate', render: (r) => <Text size="sm">{r.rate}%</Text>, exportValue: (r) => r.rate },
-    {
-      accessor: 'amount',
-      header: 'Penalty',
-      render: (r) => (
-        <Text size="sm" fw={500}>
-          {formatTzs(r.amount)}
-        </Text>
-      ),
-      exportValue: (r) => r.amount,
-    },
+    // one value per cell (see tables.md); status and amount come early
+    { accessor: 'loanNo', header: 'Loan No.' },
+    { accessor: 'applicantName', header: 'Borrower' },
     {
       accessor: 'paidStatus',
       header: 'Status',
-      sortable: false,
       render: (r) => (
         <Badge
           variant="light"
@@ -421,71 +395,52 @@ export function PenaltiesPage() {
         </Badge>
       ),
     },
+    { accessor: 'amount', header: 'Penalty', exportValue: (r) => formatTzs(r.amount) },
+    { accessor: 'installmentNo', header: 'Installment', exportValue: (r) => `#${r.installmentNo}` },
+    { accessor: 'rate', header: 'Rate', exportValue: (r) => `${r.rate}%` },
     { accessor: 'date', header: 'Charged on', type: 'date' },
   ]
 
   const dueColumns: CustomTableColumn<DueRow>[] = [
-    {
-      accessor: 'applicantName',
-      header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
-    },
-    {
-      accessor: 'count',
-      header: 'Late installments',
-      render: (r) => (
-        <div>
-          <div className="text-sm text-gray-800">
-            {r.count} {r.count === 1 ? 'installment' : 'installments'}
-          </div>
-          <div className="text-xs text-gray-500">{r.installments}</div>
-        </div>
-      ),
-      exportValue: (r) => r.installments,
-    },
+    // one value per cell (see tables.md); the penalty and days late come early
+    { accessor: 'loanNo', header: 'Loan No.' },
+    { accessor: 'applicantName', header: 'Borrower' },
+    { accessor: 'amount', header: 'Penalty to charge', exportValue: (r) => formatTzs(r.amount) },
     {
       accessor: 'overdueDays',
       header: 'Days late',
       render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-red-600">{r.overdueDays} days</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            {r.grace > 0 ? `After ${r.grace} days of grace` : 'No grace period'}
-          </div>
-        </div>
+        <Text size="sm" fw={500} c="red.6">
+          {r.overdueDays} days
+        </Text>
       ),
-      exportValue: (r) => r.overdueDays,
+      exportValue: (r) => `${r.overdueDays} days`,
     },
     {
-      accessor: 'basis',
-      header: 'Owing on them',
-      render: (r) => <Text size="sm">{formatTzs(r.basis)}</Text>,
-      exportValue: (r) => r.basis,
+      accessor: 'grace',
+      header: 'Grace',
+      exportValue: (r) => (r.grace > 0 ? `${r.grace} days` : 'No grace period'),
     },
     {
-      accessor: 'amount',
-      header: 'Penalty to charge',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.amount)}</div>
-          <div className="text-xs text-gray-500">{r.rate}% of what is owing</div>
-        </div>
-      ),
-      exportValue: (r) => r.amount,
+      accessor: 'count',
+      header: 'Late installments',
+      exportValue: (r) => `${r.count} ${r.count === 1 ? 'installment' : 'installments'}`,
     },
+    {
+      // "items" is only the accessor, the column is not sortable
+      accessor: 'items',
+      header: 'Installments',
+      sortable: false,
+      exportValue: (r) => r.installments,
+    },
+    { accessor: 'basis', header: 'Owing on them', exportValue: (r) => formatTzs(r.basis) },
+    { accessor: 'rate', header: 'Rate', exportValue: (r) => `${r.rate}%` },
     {
       // the action for this row; "id" is only used as the accessor
       accessor: 'id',
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 120,
       render: (r) => (
         // stop the click so the row doesn't also open the loan
         canCreate ? (
@@ -500,53 +455,9 @@ export function PenaltiesPage() {
   ]
 
   const graceColumns: CustomTableColumn<GraceRow>[] = [
-    {
-      accessor: 'applicantName',
-      header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
-    },
-    {
-      accessor: 'graceDays',
-      header: 'Grace',
-      render: (r) => (
-        <Text size="sm" fw={500}>
-          {r.graceDays} days
-        </Text>
-      ),
-      exportValue: (r) => r.graceDays,
-    },
-    {
-      accessor: 'reason',
-      header: 'Reason',
-      render: (r) => (
-        <div className="max-w-[280px]">
-          <div className="truncate text-sm text-gray-800">{r.reason}</div>
-          <div className="text-xs text-gray-500">Granted by {r.grantedBy}</div>
-        </div>
-      ),
-      exportValue: (r) => r.reason,
-    },
-    {
-      accessor: 'overdueDays',
-      header: 'Effect now',
-      sortable: false,
-      render: (r) => {
-        const e = effectOf(r)
-        return (
-          <div>
-            <div className="whitespace-nowrap text-sm text-gray-800">{e.text}</div>
-            <div className="whitespace-nowrap text-xs text-gray-500">{e.sub}</div>
-          </div>
-        )
-      },
-      exportValue: (r) => effectOf(r).text,
-    },
+    // one value per cell (see tables.md); status and days come early
+    { accessor: 'loanNo', header: 'Loan No.' },
+    { accessor: 'applicantName', header: 'Borrower' },
     {
       accessor: 'active',
       header: 'Status',
@@ -558,6 +469,22 @@ export function PenaltiesPage() {
       ),
       exportValue: (r) => (r.active ? 'Active' : 'Ended'),
     },
+    { accessor: 'graceDays', header: 'Grace', exportValue: (r) => `${r.graceDays} days` },
+    {
+      accessor: 'overdueDays',
+      header: 'Effect now',
+      sortable: false,
+      exportValue: (r) => effectOf(r).text,
+    },
+    {
+      // "loanId" is only the accessor, the column is not sortable
+      accessor: 'loanId',
+      header: 'Effect details',
+      sortable: false,
+      exportValue: (r) => effectOf(r).sub,
+    },
+    { accessor: 'reason', header: 'Reason' },
+    { accessor: 'grantedBy', header: 'Granted by' },
     { accessor: 'date', header: 'Granted', type: 'date' },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -565,7 +492,6 @@ export function PenaltiesPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the loan
         <div onClick={(e) => e.stopPropagation()}>

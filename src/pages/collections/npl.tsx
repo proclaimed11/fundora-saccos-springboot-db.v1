@@ -53,15 +53,6 @@ const CLASS_RULES: { cls: NplClass; range: string; short: string }[] = [
   { cls: 'LOSS', range: 'More than 180 days overdue', short: '180+ days' },
 ]
 
-// a colored edge on the borrower cell so the worst loans stand out in a long list
-const ROW_EDGE: Record<NplClass, string> = {
-  CURRENT: 'border-transparent',
-  WATCH: 'border-transparent',
-  SUBSTANDARD: 'border-orange-300',
-  DOUBTFUL: 'border-red-400',
-  LOSS: 'border-gray-800',
-}
-
 const FOLLOW_UP: Record<FollowUp, { label: string; color: string }> = {
   RECOVERY: { label: 'In recovery', color: 'orange' },
   COLLECTION: { label: 'In collection', color: 'blue' },
@@ -367,56 +358,24 @@ export function NplPage() {
   /* ---------- columns ---------- */
 
   const loanColumns: CustomTableColumn<NplRow>[] = [
+    // one value per cell (see tables.md); class, follow-up and arrears come early
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       accessor: 'applicantName',
       header: 'Borrower',
-      render: (r) => (
-        <div className={`min-w-0 border-l-4 pl-2 ${ROW_EDGE[r.classification]}`}>
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
-    },
-    {
-      accessor: 'overdueDays',
-      header: 'Overdue',
-      render: (r) =>
-        r.overdueDays > 0 ? (
-          <div>
-            <div className="whitespace-nowrap text-sm font-medium text-red-600">{r.overdueDays} days</div>
-            <div className="whitespace-nowrap text-xs text-gray-500">{formatTzs(r.overdueAmount)} past due</div>
-          </div>
-        ) : (
-          <span className="text-xs text-gray-400">Not overdue</span>
-        ),
-      exportValue: (r) => r.overdueDays,
     },
     {
       accessor: 'classification',
       header: 'Class',
-      sortable: false,
       render: (r) => <ClassBadge cls={r.classification} npl={r.isNpl} />,
       exportValue: (r) => NPL_STYLE[r.classification].label,
     },
     {
-      accessor: 'outstanding',
-      header: 'Outstanding',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.outstanding)}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            P {r.outstandingPrincipal.toLocaleString('en-US')} · I {r.outstandingInterest.toLocaleString('en-US')} · Pen{' '}
-            {r.outstandingPenalty.toLocaleString('en-US')}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => r.outstanding,
-    },
-    {
       accessor: 'followUp',
       header: 'Follow-up',
-      sortable: false,
       render: (r) => (
         <Badge variant="light" color={FOLLOW_UP[r.followUp].color} radius="sm" size="sm">
           {FOLLOW_UP[r.followUp].label}
@@ -425,12 +384,51 @@ export function NplPage() {
       exportValue: (r) => FOLLOW_UP[r.followUp].label,
     },
     {
+      accessor: 'overdueDays',
+      header: 'Overdue',
+      render: (r) =>
+        r.overdueDays > 0 ? (
+          <Text size="sm" fw={500} c="red.6">
+            {r.overdueDays} days
+          </Text>
+        ) : (
+          <Text size="sm" c="dimmed">
+            Not overdue
+          </Text>
+        ),
+      exportValue: (r) => (r.overdueDays > 0 ? `${r.overdueDays} days` : 'Not overdue'),
+    },
+    {
+      accessor: 'overdueAmount',
+      header: 'Past due',
+      exportValue: (r) => (r.overdueAmount > 0 ? formatTzs(r.overdueAmount) : '—'),
+    },
+    {
+      accessor: 'outstanding',
+      header: 'Outstanding',
+      exportValue: (r) => formatTzs(r.outstanding),
+    },
+    {
+      accessor: 'outstandingPrincipal',
+      header: 'Principal',
+      exportValue: (r) => r.outstandingPrincipal.toLocaleString('en-US'),
+    },
+    {
+      accessor: 'outstandingInterest',
+      header: 'Interest',
+      exportValue: (r) => r.outstandingInterest.toLocaleString('en-US'),
+    },
+    {
+      accessor: 'outstandingPenalty',
+      header: 'Penalty',
+      exportValue: (r) => r.outstandingPenalty.toLocaleString('en-US'),
+    },
+    {
       // the ⋮ menu holds every action; "id" is only used as the accessor
       accessor: 'id',
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the loan
         <div onClick={(e) => e.stopPropagation()}>
@@ -487,56 +485,55 @@ export function NplPage() {
   ]
 
   const writtenColumns: CustomTableColumn<WriteOffEntry>[] = [
+    // one value per cell (see tables.md)
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       accessor: 'borrower',
       header: 'Borrower',
-      render: (w) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{w.borrower}</div>
-          <div className="truncate text-xs text-gray-500">{w.loanNo}</div>
-        </div>
-      ),
-      exportValue: (w) => `${w.loanNo} (${w.borrower})`,
     },
     {
       accessor: 'amount',
       header: 'Written off',
-      render: (w) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(w.amount)}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            P {w.principal.toLocaleString('en-US')} · I {w.interest.toLocaleString('en-US')} · Pen{' '}
-            {w.penalty.toLocaleString('en-US')}
-          </div>
-        </div>
-      ),
-      exportValue: (w) => w.amount,
+      exportValue: (w) => formatTzs(w.amount),
+    },
+    {
+      accessor: 'classification',
+      header: 'Class at write-off',
+      render: (w) => <ClassBadge cls={w.classification} />,
+      exportValue: (w) => NPL_STYLE[w.classification].label,
     },
     {
       accessor: 'overdueDays',
-      header: 'At write-off',
-      render: (w) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">{w.overdueDays} days overdue</div>
-          <div className="mt-1">
-            <ClassBadge cls={w.classification} />
-          </div>
-        </div>
-      ),
-      exportValue: (w) => `${w.overdueDays} days (${NPL_STYLE[w.classification].label})`,
+      header: 'Days overdue',
+      exportValue: (w) => `${w.overdueDays} days`,
     },
     {
       accessor: 'reason',
       header: 'Reason',
-      render: (w) => (
-        <div className="max-w-[280px]">
-          <div className="truncate text-sm text-gray-800">{w.reason}</div>
-          <div className="text-xs text-gray-500">Approved by {w.approvedBy}</div>
-        </div>
-      ),
-      exportValue: (w) => w.reason,
+    },
+    {
+      accessor: 'approvedBy',
+      header: 'Approved by',
     },
     { accessor: 'date', header: 'Date', type: 'date' },
+    {
+      accessor: 'principal',
+      header: 'Principal',
+      exportValue: (w) => w.principal.toLocaleString('en-US'),
+    },
+    {
+      accessor: 'interest',
+      header: 'Interest',
+      exportValue: (w) => w.interest.toLocaleString('en-US'),
+    },
+    {
+      accessor: 'penalty',
+      header: 'Penalty',
+      exportValue: (w) => w.penalty.toLocaleString('en-US'),
+    },
   ]
 
   return (

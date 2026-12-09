@@ -94,8 +94,37 @@ const money = (value: number) => <Text size="sm">{value > 0 ? formatTzs(value) :
 /* ---------- tables ---------- */
 
 const scheduleColumns: CustomTableColumn<InstallmentState>[] = [
-  { accessor: 'installmentNo', header: 'No.', width: 70 },
+  // one value per cell (see tables.md); status and days late come early
+  { accessor: 'installmentNo', header: 'No.' },
   { accessor: 'dueDate', header: 'Due date', type: 'date' },
+  {
+    accessor: 'status',
+    header: 'Status',
+    render: (r) => (
+      <Badge variant="light" color={INSTALLMENT_STATUS[r.status].color} radius="sm" size="sm">
+        {INSTALLMENT_STATUS[r.status].label}
+      </Badge>
+    ),
+    exportValue: (r) => INSTALLMENT_STATUS[r.status].label,
+  },
+  {
+    accessor: 'daysOverdue',
+    header: 'Days late',
+    render: (r) =>
+      r.daysOverdue > 0 ? (
+        <Text size="sm" fw={500} c="red.6">
+          {r.daysOverdue} days
+        </Text>
+      ) : (
+        '—'
+      ),
+    exportValue: (r) => (r.daysOverdue > 0 ? `${r.daysOverdue} days` : ''),
+  },
+  {
+    accessor: 'outstanding',
+    header: 'Outstanding',
+    exportValue: (r) => (r.outstanding > 0 ? formatTzs(r.outstanding) : '—'),
+  },
   { accessor: 'principalDue', header: 'Principal', render: (r) => money(r.principalDue), exportValue: (r) => r.principalDue },
   { accessor: 'interestDue', header: 'Interest', render: (r) => money(r.interestDue), exportValue: (r) => r.interestDue },
   {
@@ -109,47 +138,14 @@ const scheduleColumns: CustomTableColumn<InstallmentState>[] = [
     exportValue: (r) => r.penaltyDue,
   },
   { accessor: 'paid', header: 'Paid', render: (r) => money(r.paid), exportValue: (r) => r.paid },
-  {
-    accessor: 'outstanding',
-    header: 'Outstanding',
-    render: (r) => (
-      <Text size="sm" fw={500}>
-        {r.outstanding > 0 ? formatTzs(r.outstanding) : '—'}
-      </Text>
-    ),
-    exportValue: (r) => r.outstanding,
-  },
-  {
-    accessor: 'status',
-    header: 'Status',
-    render: (r) => (
-      <div>
-        <Badge variant="light" color={INSTALLMENT_STATUS[r.status].color} radius="sm" size="sm">
-          {INSTALLMENT_STATUS[r.status].label}
-        </Badge>
-        {r.daysOverdue > 0 && <div className="mt-0.5 text-[11px] text-red-500">{r.daysOverdue} days late</div>}
-      </div>
-    ),
-    exportValue: (r) => INSTALLMENT_STATUS[r.status].label,
-  },
 ]
 
 const paymentColumns: CustomTableColumn<PaymentRow>[] = [
+  // one value per cell (see tables.md)
   { accessor: 'date', header: 'Date', type: 'date' },
-  {
-    accessor: 'amount',
-    header: 'Amount',
-    render: (r) => (
-      <div>
-        <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.amount)}</div>
-        <div className="whitespace-nowrap text-xs text-gray-500">
-          {METHOD_LABEL[r.method]}
-          {r.reference ? ` · ${r.reference}` : ''}
-        </div>
-      </div>
-    ),
-    exportValue: (r) => r.amount,
-  },
+  { accessor: 'amount', header: 'Amount', exportValue: (r) => formatTzs(r.amount) },
+  { accessor: 'method', header: 'Method', exportValue: (r) => METHOD_LABEL[r.method] },
+  { accessor: 'reference', header: 'Reference', exportValue: (r) => r.reference || '—' },
   { accessor: 'penalty', header: 'Penalty', render: (r) => money(r.penalty), exportValue: (r) => r.penalty },
   { accessor: 'interest', header: 'Interest', render: (r) => money(r.interest), exportValue: (r) => r.interest },
   { accessor: 'principal', header: 'Principal', render: (r) => money(r.principal), exportValue: (r) => r.principal },
@@ -158,19 +154,8 @@ const paymentColumns: CustomTableColumn<PaymentRow>[] = [
 ]
 
 const penaltyColumns: CustomTableColumn<PenaltyRow>[] = [
-  { accessor: 'installmentNo', header: 'Installment', render: (r) => <Text size="sm">#{r.installmentNo}</Text> },
-  { accessor: 'date', header: 'Charged on', type: 'date' },
-  { accessor: 'rate', header: 'Rate', render: (r) => <Text size="sm">{r.rate}%</Text>, exportValue: (r) => r.rate },
-  {
-    accessor: 'amount',
-    header: 'Amount',
-    render: (r) => (
-      <Text size="sm" fw={500}>
-        {formatTzs(r.amount)}
-      </Text>
-    ),
-    exportValue: (r) => r.amount,
-  },
+  // one value per cell (see tables.md); the status comes early
+  { accessor: 'installmentNo', header: 'Installment', exportValue: (r) => `#${r.installmentNo}` },
   {
     accessor: 'paidStatus',
     header: 'Status',
@@ -185,6 +170,9 @@ const penaltyColumns: CustomTableColumn<PenaltyRow>[] = [
       </Badge>
     ),
   },
+  { accessor: 'amount', header: 'Amount', exportValue: (r) => formatTzs(r.amount) },
+  { accessor: 'rate', header: 'Rate', exportValue: (r) => `${r.rate}%` },
+  { accessor: 'date', header: 'Charged on', type: 'date' },
 ]
 
 /* ---------- tabs ---------- */

@@ -667,7 +667,7 @@ export function ContractTab({ view }: { view: ApplicationView }) {
 }
 
 const scheduleColumns: CustomTableColumn<InstallmentRow>[] = [
-  { accessor: 'installmentNo', header: 'No.', width: 70 },
+  { accessor: 'installmentNo', header: 'No.' },
   { accessor: 'dueDate', header: 'Due date', type: 'date' },
   { accessor: 'principal', header: 'Principal', render: (r) => <Text size="sm">{formatTzs(r.principal)}</Text>, exportValue: (r) => r.principal },
   { accessor: 'interest', header: 'Interest', render: (r) => <Text size="sm">{formatTzs(r.interest)}</Text>, exportValue: (r) => r.interest },

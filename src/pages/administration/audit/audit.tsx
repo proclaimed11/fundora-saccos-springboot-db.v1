@@ -231,16 +231,18 @@ export function AuditPage() {
   const recordPath = (r: Row) => (r.entityId !== null ? (ENTITY[r.entityType]?.path(r.entityId) ?? null) : null)
 
   const columns: CustomTableColumn<Row>[] = [
+    // one value per cell (see tables.md)
     {
       accessor: 'createdAt',
-      header: 'When',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">{dayjs(r.createdAt).format('MMM D, YYYY')}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">{dayjs(r.createdAt).format('h:mm A')}</div>
-        </div>
-      ),
-      exportValue: (r) => r.createdAt,
+      header: 'Date',
+      exportValue: (r) => dayjs(r.createdAt).format('MMM D, YYYY'),
+    },
+    {
+      // "oldValues" is only the accessor, the column is not sortable
+      accessor: 'oldValues',
+      header: 'Time',
+      sortable: false,
+      exportValue: (r) => dayjs(r.createdAt).format('h:mm A'),
     },
     {
       accessor: 'action',
@@ -253,24 +255,21 @@ export function AuditPage() {
       // the accessor is "entityType" so the Record filter can read it
       accessor: 'entityType',
       header: 'Record',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{entityLabel(r.entityType)}</div>
-          <div className="text-xs text-gray-500">{r.entityId !== null ? `#${r.entityId}` : 'No record'}</div>
-        </div>
-      ),
-      exportValue: (r) => `${entityLabel(r.entityType)} ${r.entityId ?? ''}`.trim(),
+      exportValue: (r) => entityLabel(r.entityType),
+    },
+    {
+      accessor: 'entityId',
+      header: 'Record ID',
+      exportValue: (r) => (r.entityId !== null ? `#${r.entityId}` : '—'),
     },
     {
       accessor: 'userName',
       header: 'Performed by',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">{r.userName}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">{r.ipAddress || '—'}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.userName} (${r.ipAddress || '—'})`,
+    },
+    {
+      accessor: 'ipAddress',
+      header: 'IP address',
+      exportValue: (r) => r.ipAddress || '—',
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -278,7 +277,6 @@ export function AuditPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => {
         const path = recordPath(r)
         return (

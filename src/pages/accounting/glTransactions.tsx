@@ -344,77 +344,17 @@ export function GlTransactionsPage() {
   /* ---------- columns ---------- */
 
   const columns: CustomTableColumn<GlTransaction>[] = [
+    // one value per cell (see tables.md); type, status and amount come early
     {
       accessor: 'transactionNo',
-      header: 'Transaction',
-      render: (t) => (
-        <div className="min-w-0">
-          <div className="truncate font-mono text-xs font-semibold text-gray-800">{t.transactionNo}</div>
-          <div className="truncate text-xs text-gray-500">
-            {t.transactionType === 'OTHER' ? 'Not linked to a loan' : `${t.loanNo} · ${t.borrower}`}
-          </div>
-        </div>
-      ),
-      exportValue: (t) =>
-        t.transactionType === 'OTHER' ? t.transactionNo : `${t.transactionNo} (${t.loanNo}, ${t.borrower})`,
+      header: 'Transaction No.',
     },
     {
       accessor: 'transactionType',
       header: 'Type',
-      sortable: false,
-      width: 140,
-      render: (t) => (
-        <span className="whitespace-nowrap">
-          <TypeBadge type={t.transactionType} />
-        </span>
-      ),
+      render: (t) => <TypeBadge type={t.transactionType} />,
       exportValue: (t) => GL_TYPE[t.transactionType].label,
     },
-    {
-      // only an Other entry has a description, every other type shows a dash
-      accessor: 'description',
-      header: 'Description',
-      render: (t) =>
-        t.transactionType === 'OTHER' && t.description ? (
-          <div className="max-w-[260px] truncate text-sm text-gray-800" title={t.description}>
-            {t.description}
-          </div>
-        ) : (
-          <span className="text-sm text-gray-400">-</span>
-        ),
-      exportValue: (t) => t.description || '-',
-    },
-    {
-      accessor: 'entries',
-      header: 'Journal',
-      sortable: false,
-      render: (t) => {
-        const s = summaryOf(t)
-        return (
-          <div className="min-w-0">
-            <div className="truncate text-xs text-gray-800">
-              <span className="mr-1 font-semibold text-blue-600">Dr</span>
-              {s.debit}
-            </div>
-            <div className="truncate text-xs text-gray-500">
-              <span className="mr-1 font-semibold text-orange-600">Cr</span>
-              {s.credit}
-            </div>
-          </div>
-        )
-      },
-      exportValue: (t) => {
-        const s = summaryOf(t)
-        return `Dr ${s.debit} / Cr ${s.credit}`
-      },
-    },
-    {
-      accessor: 'totalAmount',
-      header: 'Amount',
-      render: (t) => <span className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(t.totalAmount)}</span>,
-      exportValue: (t) => t.totalAmount,
-    },
-    { accessor: 'date', header: 'Date', type: 'date' },
     {
       accessor: 'status',
       header: 'Status',
@@ -427,12 +367,47 @@ export function GlTransactionsPage() {
       exportValue: () => 'Posted',
     },
     {
+      accessor: 'totalAmount',
+      header: 'Amount',
+      exportValue: (t) => formatTzs(t.totalAmount),
+    },
+    { accessor: 'date', header: 'Date', type: 'date' },
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+      exportValue: (t) => t.loanNo || '—',
+    },
+    {
+      accessor: 'borrower',
+      header: 'Borrower',
+      exportValue: (t) => (t.transactionType === 'OTHER' ? 'Not linked to a loan' : t.borrower || '—'),
+    },
+    {
+      // "entries" is only the accessor, the column is not sortable
+      accessor: 'entries',
+      header: 'Debit',
+      sortable: false,
+      exportValue: (t) => summaryOf(t).debit,
+    },
+    {
+      // "paymentId" is only the accessor, the column is not sortable
+      accessor: 'paymentId',
+      header: 'Credit',
+      sortable: false,
+      exportValue: (t) => summaryOf(t).credit,
+    },
+    {
+      // only an Other entry has a description, every other type shows a dash
+      accessor: 'description',
+      header: 'Description',
+      exportValue: (t) => (t.transactionType === 'OTHER' && t.description ? t.description : '—'),
+    },
+    {
       // the ⋮ menu holds every action; "id" is only used as the accessor
       accessor: 'id',
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (t) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>
@@ -465,21 +440,18 @@ export function GlTransactionsPage() {
   ]
 
   const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
+    // one value per cell (see tables.md)
     {
       accessor: 'accountCode',
-      header: 'Account',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate font-mono text-xs font-semibold text-gray-800">{r.accountCode}</div>
-          <div className="truncate text-xs text-gray-500">{r.accountName}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.accountCode} (${r.accountName})`,
+      header: 'Account code',
+    },
+    {
+      accessor: 'accountName',
+      header: 'Account name',
     },
     {
       accessor: 'accountType',
       header: 'Type',
-      sortable: false,
       render: (r) => (
         <Badge variant="light" color={ACCOUNT_TYPE[r.accountType].color} radius="sm" size="sm">
           {ACCOUNT_TYPE[r.accountType].label}
@@ -488,27 +460,26 @@ export function GlTransactionsPage() {
       exportValue: (r) => ACCOUNT_TYPE[r.accountType].label,
     },
     {
+      accessor: 'netBalance',
+      header: 'Net balance',
+      exportValue: (r) => formatTzs(Math.abs(r.netBalance)),
+    },
+    {
+      // "id" is only the accessor, the column is not sortable
+      accessor: 'id',
+      header: 'Side',
+      sortable: false,
+      exportValue: (r) => (r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'),
+    },
+    {
       accessor: 'totalDebit',
       header: 'Total debit',
-      render: (r) => <span className="whitespace-nowrap text-sm text-gray-800">{r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'}</span>,
-      exportValue: (r) => r.totalDebit,
+      exportValue: (r) => (r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'),
     },
     {
       accessor: 'totalCredit',
       header: 'Total credit',
-      render: (r) => <span className="whitespace-nowrap text-sm text-gray-800">{r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'}</span>,
-      exportValue: (r) => r.totalCredit,
-    },
-    {
-      accessor: 'netBalance',
-      header: 'Net balance',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(Math.abs(r.netBalance))}</div>
-          <div className="text-xs text-gray-500">{r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'}</div>
-        </div>
-      ),
-      exportValue: (r) => r.netBalance,
+      exportValue: (r) => (r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'),
     },
   ]
 

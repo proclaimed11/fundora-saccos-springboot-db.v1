@@ -62,6 +62,8 @@ type NeedRow = {
   pastDue: number
   /** the date an earlier case on this loan was closed, empty when there was none */
   previous: string
+  /** the loan's whole outstanding balance */
+  outstanding: number
 }
 
 type Notice = { text: string; color: 'green' | 'blue'; viewId?: number; recovery?: boolean } | null
@@ -104,23 +106,29 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-function OverdueCell({ loan }: { loan: LoanView }) {
-  if (loan.state === 'CLOSED') return <span className="text-xs text-gray-400">Loan fully repaid</span>
-  if (loan.overdueDays === 0) return <span className="text-xs text-gray-400">Not overdue now</span>
+// one value per cell (see tables.md): the overdue days and the arrears class are two columns
+const overdueText = (loan: LoanView) =>
+  loan.state === 'CLOSED' ? 'Loan fully repaid' : loan.overdueDays === 0 ? 'Not overdue now' : `${loan.overdueDays} days`
 
+function OverdueDays({ loan }: { loan: LoanView }) {
+  const late = loan.state !== 'CLOSED' && loan.overdueDays > 0
   return (
-    <div>
-      <div className="whitespace-nowrap text-sm font-medium text-red-600">{loan.overdueDays} days overdue</div>
-      <div className="whitespace-nowrap text-xs text-gray-500">{formatTzs(loan.overdueAmount)} past due</div>
-      <div className="mt-1">
-        <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
-          {loan.isNpl ? 'NPL · ' : ''}
-          {NPL_STYLE[loan.classification].label}
-        </Badge>
-      </div>
-    </div>
+    <Text size="sm" fw={late ? 500 : 400} c={late ? 'red.6' : 'dimmed'}>
+      {overdueText(loan)}
+    </Text>
   )
 }
+
+function ClassBadge({ loan }: { loan: LoanView }) {
+  return (
+    <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
+      {loan.isNpl ? 'NPL · ' : ''}
+      {NPL_STYLE[loan.classification].label}
+    </Badge>
+  )
+}
+
+const classText = (loan: LoanView) => `${loan.isNpl ? 'NPL ' : ''}${NPL_STYLE[loan.classification].label}`
 
 function Timeline({ list }: { list: CollectionActivity[] }) {
   if (list.length === 0) {
@@ -367,6 +375,7 @@ export function CollectionCasesPage() {
     overdueDays: l.overdueDays,
     pastDue: l.overdueAmount,
     previous: cases.filter((c) => c.loanId === l.id && c.closed).sort((a, b) => b.closed!.localeCompare(a.closed!))[0]?.closed ?? '',
+    outstanding: l.outstanding,
   }))
 
   const promised = openRows.filter((r) => r.last?.outcome === 'PROMISED_TO_PAY')
@@ -473,71 +482,78 @@ export function CollectionCasesPage() {
   /* ---------- columns ---------- */
 
   const columns: CustomTableColumn<CaseRow>[] = [
+    // one value per cell (see tables.md); status, arrears and last contact come early
+    {
+      accessor: 'caseNo',
+      header: 'Case No.',
+    },
     {
       accessor: 'borrower',
       header: 'Borrower',
+    },
+    {
+      accessor: 'status',
+      header: 'Status',
       render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.borrower}</div>
-          <div className="truncate text-xs text-gray-500">
-            {r.caseNo} · {r.loanNo}
-          </div>
-        </div>
+        <Badge variant="light" color={CASE_STATUS[r.status].color} radius="sm" size="sm">
+          {CASE_STATUS[r.status].label}
+        </Badge>
       ),
-      exportValue: (r) => `${r.caseNo} (${r.borrower}, ${r.loanNo})`,
+      exportValue: (r) => CASE_STATUS[r.status].label,
     },
     {
       accessor: 'overdueDays',
       header: 'Overdue',
-      render: (r) => <OverdueCell loan={r.loan} />,
-      exportValue: (r) => r.overdueDays,
+      render: (r) => <OverdueDays loan={r.loan} />,
+      exportValue: (r) => overdueText(r.loan),
+    },
+    {
+      accessor: 'pastDue',
+      header: 'Past due',
+      exportValue: (r) => (r.pastDue > 0 ? formatTzs(r.pastDue) : '—'),
+    },
+    {
+      // "loan" is only the accessor, the column is not sortable
+      accessor: 'loan',
+      header: 'Classification',
+      sortable: false,
+      render: (r) => <ClassBadge loan={r.loan} />,
+      exportValue: (r) => classText(r.loan),
     },
     {
       accessor: 'idleDays',
       header: 'Last contact',
       render: (r) => {
-        if (!r.last) {
-          return (
-            <div>
-              <div className={`whitespace-nowrap text-sm ${r.status === 'OPEN' ? 'font-medium text-amber-600' : 'text-gray-400'}`}>
-                No contact yet
-              </div>
-              <div className="whitespace-nowrap text-xs text-gray-500">Opened {ago(r.idleDays)}</div>
-            </div>
-          )
-        }
+        const late = r.last ? r.stale : r.status === 'OPEN'
         return (
-          <div>
-            <div className={`whitespace-nowrap text-sm ${r.stale ? 'font-medium text-amber-600' : 'text-gray-800'}`}>
-              {r.stale && <AppIcon name="triangle-alert" className="mr-1" />}
-              {ACTIVITY_LABEL[r.last.type]} · {ago(r.idleDays)}
-            </div>
-            <div className="whitespace-nowrap text-xs text-gray-500">{OUTCOME[r.last.outcome].label}</div>
-          </div>
+          <Text size="sm" fw={late ? 500 : 400} c={late ? 'orange.7' : undefined}>
+            {r.last ? `${ACTIVITY_LABEL[r.last.type]} · ${ago(r.idleDays)}` : `No contact yet · opened ${ago(r.idleDays)}`}
+          </Text>
         )
       },
-      exportValue: (r) => (r.last ? `${ACTIVITY_LABEL[r.last.type]} ${r.last.date} (${OUTCOME[r.last.outcome].label})` : 'No contact'),
+      exportValue: (r) => (r.last ? `${ACTIVITY_LABEL[r.last.type]} ${r.last.date}` : 'No contact'),
+    },
+    {
+      // "last" is only the accessor, the column is not sortable
+      accessor: 'last',
+      header: 'Outcome',
+      sortable: false,
+      exportValue: (r) => (r.last ? OUTCOME[r.last.outcome].label : '—'),
+    },
+    {
+      // "activities" is only the accessor, the column is not sortable
+      accessor: 'activities',
+      header: 'Activities',
+      sortable: false,
+      exportValue: (r) => r.activities.length,
     },
     {
       accessor: 'assignedTo',
       header: 'Assigned to',
-      render: (r) => <span className="text-sm text-gray-800">{r.assignedTo}</span>,
     },
     {
-      accessor: 'status',
-      header: 'Status',
-      sortable: false,
-      render: (r) => (
-        <div>
-          <Badge variant="light" color={CASE_STATUS[r.status].color} radius="sm" size="sm">
-            {CASE_STATUS[r.status].label}
-          </Badge>
-          <div className="mt-0.5 text-[11px] text-gray-500">
-            {r.activities.length} {r.activities.length === 1 ? 'activity' : 'activities'}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => CASE_STATUS[r.status].label,
+      accessor: 'loanNo',
+      header: 'Loan No.',
     },
     { accessor: 'opened', header: 'Opened', type: 'date' },
     {
@@ -546,7 +562,6 @@ export function CollectionCasesPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>
@@ -597,41 +612,43 @@ export function CollectionCasesPage() {
   ]
 
   const needColumns: CustomTableColumn<NeedRow>[] = [
+    // one value per cell (see tables.md)
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       accessor: 'borrower',
       header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.borrower}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.borrower})`,
     },
     {
       accessor: 'overdueDays',
       header: 'Overdue',
-      render: (r) => <OverdueCell loan={r.loan} />,
-      exportValue: (r) => r.overdueDays,
+      render: (r) => <OverdueDays loan={r.loan} />,
+      exportValue: (r) => overdueText(r.loan),
+    },
+    {
+      // "loan" is only the accessor, the column is not sortable
+      accessor: 'loan',
+      header: 'Classification',
+      sortable: false,
+      render: (r) => <ClassBadge loan={r.loan} />,
+      exportValue: (r) => classText(r.loan),
     },
     {
       accessor: 'pastDue',
       header: 'Past due',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.pastDue)}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">of {formatTzs(r.loan.outstanding)} outstanding</div>
-        </div>
-      ),
-      exportValue: (r) => r.pastDue,
+      exportValue: (r) => formatTzs(r.pastDue),
+    },
+    {
+      accessor: 'outstanding',
+      header: 'Outstanding',
+      exportValue: (r) => formatTzs(r.outstanding),
     },
     {
       accessor: 'previous',
       header: 'Earlier case',
-      render: (r) => (
-        <span className="text-sm text-gray-600">{r.previous ? `Closed ${dayjs(r.previous).format('MMM D, YYYY')}` : '—'}</span>
-      ),
-      exportValue: (r) => r.previous,
+      exportValue: (r) => (r.previous ? `Closed ${dayjs(r.previous).format('MMM D, YYYY')}` : '—'),
     },
     {
       // the action for this row; "id" is only used as the accessor
@@ -639,7 +656,6 @@ export function CollectionCasesPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 130,
       render: (r) => (
         // stop the click so the row doesn't also open the loan
         canCreate ? (

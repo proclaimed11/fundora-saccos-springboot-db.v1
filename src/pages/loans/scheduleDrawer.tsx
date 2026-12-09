@@ -55,41 +55,45 @@ export function ScheduleDrawer({ opened, loans, loanId, highlight = [], onClose,
   ]
 
   const columns: CustomTableColumn<InstallmentState>[] = [
+    // one value per cell (see tables.md); status and days late come early
     {
       accessor: 'installmentNo',
       header: 'No.',
-      width: 100,
-      render: (r) => {
-        const isMarked = marked.includes(r.installmentNo)
-        return (
-          <div>
-            <Text size="sm" fw={isMarked ? 600 : 400}>
-              #{r.installmentNo}
-            </Text>
-            {isMarked && (
-              <Badge variant="light" color="brand" radius="sm" size="xs">
-                This payment
-              </Badge>
-            )}
-          </div>
-        )
-      },
-      exportValue: (r) => r.installmentNo,
+      exportValue: (r) => `#${r.installmentNo}`,
     },
     { accessor: 'dueDate', header: 'Due date', type: 'date' },
     {
-      accessor: 'principalDue',
-      header: 'Due',
+      accessor: 'status',
+      header: 'Status',
       render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm text-gray-800">{formatTzs(r.principalDue + r.interestDue)}</div>
-          <div className="whitespace-nowrap text-[11px] text-gray-500">
-            P {n(r.principalDue)} · I {n(r.interestDue)}
-          </div>
-        </div>
+        <Badge variant="light" color={INSTALLMENT_STATUS[r.status].color} radius="sm" size="sm">
+          {INSTALLMENT_STATUS[r.status].label}
+        </Badge>
       ),
-      exportValue: (r) => r.principalDue + r.interestDue,
+      exportValue: (r) => INSTALLMENT_STATUS[r.status].label,
     },
+    {
+      accessor: 'daysOverdue',
+      header: 'Days late',
+      render: (r) =>
+        r.daysOverdue > 0 ? (
+          <Text size="sm" fw={500} c="red.6">
+            {r.daysOverdue} days
+          </Text>
+        ) : (
+          '—'
+        ),
+      exportValue: (r) => (r.daysOverdue > 0 ? `${r.daysOverdue} days` : ''),
+    },
+    {
+      // "principalPaid" is only the accessor, the column is not sortable
+      accessor: 'principalPaid',
+      header: 'Due',
+      sortable: false,
+      exportValue: (r) => formatTzs(r.principalDue + r.interestDue),
+    },
+    { accessor: 'principalDue', header: 'Principal', exportValue: (r) => n(r.principalDue) },
+    { accessor: 'interestDue', header: 'Interest', exportValue: (r) => n(r.interestDue) },
     {
       accessor: 'penaltyDue',
       header: 'Penalty',
@@ -100,34 +104,26 @@ export function ScheduleDrawer({ opened, loans, loanId, highlight = [], onClose,
       ),
       exportValue: (r) => r.penaltyDue,
     },
-    {
-      accessor: 'paid',
-      header: 'Paid',
-      render: (r) => <Text size="sm">{r.paid > 0 ? formatTzs(r.paid) : '—'}</Text>,
-      exportValue: (r) => r.paid,
-    },
+    { accessor: 'paid', header: 'Paid', exportValue: (r) => (r.paid > 0 ? formatTzs(r.paid) : '—') },
     {
       accessor: 'outstanding',
       header: 'Outstanding',
-      render: (r) => (
-        <Text size="sm" fw={500}>
-          {r.outstanding > 0 ? formatTzs(r.outstanding) : '—'}
-        </Text>
-      ),
-      exportValue: (r) => r.outstanding,
+      exportValue: (r) => (r.outstanding > 0 ? formatTzs(r.outstanding) : '—'),
     },
     {
-      accessor: 'status',
-      header: 'Status',
-      render: (r) => (
-        <div>
-          <Badge variant="light" color={INSTALLMENT_STATUS[r.status].color} radius="sm" size="sm">
-            {INSTALLMENT_STATUS[r.status].label}
+      // "id" is only the accessor, the column is not sortable
+      accessor: 'id',
+      header: 'This payment',
+      sortable: false,
+      render: (r) =>
+        marked.includes(r.installmentNo) ? (
+          <Badge variant="light" color="brand" radius="sm" size="sm">
+            This payment
           </Badge>
-          {r.daysOverdue > 0 && <div className="mt-0.5 text-[11px] text-red-500">{r.daysOverdue} days late</div>}
-        </div>
-      ),
-      exportValue: (r) => INSTALLMENT_STATUS[r.status].label,
+        ) : (
+          '—'
+        ),
+      exportValue: (r) => (marked.includes(r.installmentNo) ? 'Yes' : ''),
     },
   ]
 

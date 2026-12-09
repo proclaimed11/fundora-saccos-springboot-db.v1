@@ -516,59 +516,28 @@ export function SecuritiesPage() {
   /* ---------- columns ---------- */
 
   const assetColumns: CustomTableColumn<AssetView>[] = [
-    {
-      accessor: 'type',
-      header: 'Asset',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.type}</div>
-          <div className="max-w-[260px] truncate text-xs text-gray-500">{r.description}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.type} (${r.description})`,
-    },
-    {
-      accessor: 'applicantName',
-      header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.applicationNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.applicationNo} (${r.applicantName})`,
-    },
-    {
-      accessor: 'value',
-      header: 'Value',
-      render: (r) => <span className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.value)}</span>,
-      exportValue: (r) => r.value,
-    },
-    {
-      accessor: 'loanNo',
-      header: 'Loan',
-      render: (r) =>
-        r.loanNo ? (
-          <div>
-            <div className="text-sm text-gray-800">{r.loanNo}</div>
-            <div className="text-xs text-gray-500">{r.loanState === 'CLOSED' ? 'Fully repaid' : 'Running'}</div>
-          </div>
-        ) : (
-          <span className="text-xs text-gray-400">No loan yet</span>
-        ),
-      exportValue: (r) => r.loanNo,
-    },
+    // one value per cell (see tables.md); status and value come early
+    { accessor: 'type', header: 'Asset' },
     {
       accessor: 'status',
       header: 'Status',
-      sortable: false,
-      render: (r) => (
-        <div>
-          <StatusBadge status={r.status} />
-          <div className="mt-0.5 text-[11px] text-gray-500">{r.documentName ? 'Document on file' : 'No document'}</div>
-        </div>
-      ),
+      render: (r) => <StatusBadge status={r.status} />,
       exportValue: (r) => ASSET_STATUS[r.status].label,
+    },
+    { accessor: 'value', header: 'Value', exportValue: (r) => formatTzs(r.value) },
+    { accessor: 'description', header: 'Description' },
+    {
+      accessor: 'documentName',
+      header: 'Document',
+      exportValue: (r) => (r.documentName ? 'On file' : 'No document'),
+    },
+    { accessor: 'applicantName', header: 'Borrower' },
+    { accessor: 'applicationNo', header: 'Application No.' },
+    { accessor: 'loanNo', header: 'Loan No.', exportValue: (r) => r.loanNo || 'No loan yet' },
+    {
+      accessor: 'loanState',
+      header: 'Loan status',
+      exportValue: (r) => (!r.loanNo ? '—' : r.loanState === 'CLOSED' ? 'Fully repaid' : 'Running'),
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -576,7 +545,6 @@ export function SecuritiesPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>
@@ -646,46 +614,18 @@ export function SecuritiesPage() {
   ]
 
   const guarantorColumns: CustomTableColumn<GuarantorView>[] = [
+    // one value per cell (see tables.md); limit status, verification and exposure come early
+    { accessor: 'name', header: 'Guarantor' },
     {
-      accessor: 'name',
-      header: 'Guarantor',
+      accessor: 'overLimit',
+      header: 'Status',
+      sortable: false,
       render: (g) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{g.name}</div>
-          <div className="truncate text-xs text-gray-500">{g.phone}</div>
-        </div>
+        <Badge variant="light" color={g.overLimit ? 'red' : 'green'} radius="sm" size="sm">
+          {g.overLimit ? 'Over limit' : 'Within limit'}
+        </Badge>
       ),
-      exportValue: (g) => `${g.name} (${g.phone})`,
-    },
-    {
-      accessor: 'liveCount',
-      header: 'Guarantees',
-      render: (g) => (
-        <div>
-          <div className="text-sm text-gray-800">
-            {g.liveCount} live of {g.guaranteed.length}
-          </div>
-          <div className="max-w-[260px] truncate text-xs text-gray-500">
-            {g.releasable > 0
-              ? `${g.releasable} to release`
-              : g.guaranteed.map((x) => x.borrower).join(', ')}
-          </div>
-        </div>
-      ),
-      exportValue: (g) => g.liveCount,
-    },
-    {
-      accessor: 'exposure',
-      header: 'Live exposure',
-      render: (g) => (
-        <div>
-          <div className={`whitespace-nowrap text-sm font-medium ${g.overLimit ? 'text-red-600' : 'text-gray-800'}`}>
-            {formatTzs(g.exposure)}
-          </div>
-          <div className="whitespace-nowrap text-xs text-gray-500">Limit {formatTzs(MAX_GUARANTOR_EXPOSURE)}</div>
-        </div>
-      ),
-      exportValue: (g) => g.exposure,
+      exportValue: (g) => (g.overLimit ? 'Over limit' : 'Within limit'),
     },
     {
       accessor: 'unverified',
@@ -699,22 +639,39 @@ export function SecuritiesPage() {
       exportValue: (g) => (g.unverified > 0 ? `${g.unverified} not verified` : 'All verified'),
     },
     {
-      accessor: 'overLimit',
-      header: 'Status',
-      sortable: false,
+      accessor: 'exposure',
+      // the limit is the same for every guarantor, so it sits in the header
+      header: `Live exposure (limit ${formatTzs(MAX_GUARANTOR_EXPOSURE)})`,
       render: (g) => (
-        <Badge variant="light" color={g.overLimit ? 'red' : 'green'} radius="sm" size="sm">
-          {g.overLimit ? 'Over limit' : 'Within limit'}
-        </Badge>
+        <Text size="sm" fw={g.overLimit ? 500 : 400} c={g.overLimit ? 'red.6' : undefined}>
+          {formatTzs(g.exposure)}
+        </Text>
       ),
-      exportValue: (g) => (g.overLimit ? 'Over limit' : 'Within limit'),
+      exportValue: (g) => formatTzs(g.exposure),
     },
+    {
+      accessor: 'liveCount',
+      header: 'Guarantees',
+      exportValue: (g) => `${g.liveCount} live of ${g.guaranteed.length}`,
+    },
+    {
+      accessor: 'releasable',
+      header: 'To release',
+      exportValue: (g) => (g.releasable > 0 ? g.releasable : '—'),
+    },
+    {
+      // "guaranteed" is only the accessor, the column is not sortable
+      accessor: 'guaranteed',
+      header: 'Borrowers',
+      sortable: false,
+      exportValue: (g) => g.guaranteed.map((x) => x.borrower).join(', '),
+    },
+    { accessor: 'phone', header: 'Phone' },
     {
       accessor: 'id',
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (g) => (
         <div onClick={(e) => e.stopPropagation()}>
           <Menu position="bottom-end" shadow="md" width={200}>

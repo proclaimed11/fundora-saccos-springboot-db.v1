@@ -94,22 +94,22 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-function OverdueCell({ r }: { r: RecoveryRow }) {
-  if (r.writeOff) return <span className="text-xs text-gray-400">Loan written off</span>
-  if (r.loan.state === 'CLOSED') return <span className="text-xs text-gray-400">Loan fully repaid</span>
-  if (r.loan.overdueDays === 0) return <span className="text-xs text-gray-400">Not overdue now</span>
+// one value per cell (see tables.md): overdue days, past due and the arrears class are separate columns
+const overdueText = (r: RecoveryRow) =>
+  r.writeOff
+    ? 'Loan written off'
+    : r.loan.state === 'CLOSED'
+      ? 'Loan fully repaid'
+      : r.loan.overdueDays === 0
+        ? 'Not overdue now'
+        : `${r.loan.overdueDays} days`
 
+function OverdueDays({ r }: { r: RecoveryRow }) {
+  const late = !r.writeOff && r.loan.state !== 'CLOSED' && r.loan.overdueDays > 0
   return (
-    <div>
-      <div className="whitespace-nowrap text-sm font-medium text-red-600">{r.loan.overdueDays} days overdue</div>
-      <div className="whitespace-nowrap text-xs text-gray-500">{formatTzs(r.loan.overdueAmount)} past due</div>
-      <div className="mt-1">
-        <Badge variant="outline" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
-          {r.loan.isNpl ? 'NPL · ' : ''}
-          {NPL_STYLE[r.loan.classification].label}
-        </Badge>
-      </div>
-    </div>
+    <Text size="sm" fw={late ? 500 : 400} c={late ? 'red.6' : 'dimmed'}>
+      {overdueText(r)}
+    </Text>
   )
 }
 
@@ -534,93 +534,112 @@ const viewDocument = (a: RecoveryAction) => {
   /* ---------- columns ---------- */
 
   const columns: CustomTableColumn<RecoveryRow>[] = [
+    // one value per cell (see tables.md); status, arrears and last action come early
+    {
+      accessor: 'caseNo',
+      header: 'Case No.',
+    },
     {
       accessor: 'borrower',
       header: 'Borrower',
+    },
+    {
+      accessor: 'status',
+      header: 'Status',
       render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.borrower}</div>
-          <div className="truncate text-xs text-gray-500">
-            {r.caseNo} · {r.loanNo}
-          </div>
-        </div>
+        <Badge variant="light" color={RECOVERY_STATUS[r.status].color} radius="sm" size="sm">
+          {RECOVERY_STATUS[r.status].label}
+        </Badge>
       ),
-      exportValue: (r) => `${r.caseNo} (${r.borrower}, ${r.loanNo})`,
+      exportValue: (r) => RECOVERY_STATUS[r.status].label,
     },
     {
       accessor: 'overdueDays',
       header: 'Overdue',
-      render: (r) => <OverdueCell r={r} />,
-      exportValue: (r) => r.overdueDays,
+      render: (r) => <OverdueDays r={r} />,
+      exportValue: (r) => overdueText(r),
+    },
+    {
+      // "closeRemarks" is only the accessor, the column is not sortable
+      accessor: 'closeRemarks',
+      header: 'Past due',
+      sortable: false,
+      exportValue: (r) => (!r.writeOff && r.loan.overdueAmount > 0 ? formatTzs(r.loan.overdueAmount) : '—'),
+    },
+    {
+      // "loan" is only the accessor, the column is not sortable
+      accessor: 'loan',
+      header: 'Classification',
+      sortable: false,
+      render: (r) => (
+        <Badge variant="outline" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
+          {r.loan.isNpl ? 'NPL · ' : ''}
+          {NPL_STYLE[r.loan.classification].label}
+        </Badge>
+      ),
+      exportValue: (r) => NPL_STYLE[r.loan.classification].label,
     },
     {
       accessor: 'outstanding',
       header: 'Outstanding',
-      render: (r) => (
-        <div>
-          <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.outstanding)}</div>
-          <div className="whitespace-nowrap text-xs text-gray-500">
-            {r.writeOff ? `${formatTzs(r.writeOff.amount)} written off` : `of ${formatTzs(r.loan.principal)} loan`}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => r.outstanding,
+      exportValue: (r) => formatTzs(r.outstanding),
+    },
+    {
+      // "writeOff" is only the accessor, the column is not sortable
+      accessor: 'writeOff',
+      header: 'Written off',
+      sortable: false,
+      render: (r) =>
+        r.writeOff ? (
+          <Badge variant="filled" color="dark" radius="sm" size="sm">
+            {formatTzs(r.writeOff.amount)}
+          </Badge>
+        ) : (
+          '—'
+        ),
+      exportValue: (r) => (r.writeOff ? formatTzs(r.writeOff.amount) : ''),
     },
     {
       accessor: 'idleDays',
       header: 'Last action',
       render: (r) => {
-        if (!r.last) {
-          return (
-            <div>
-              <div
-                className={`whitespace-nowrap text-sm ${r.status === 'OPEN' ? 'font-medium text-amber-600' : 'text-gray-400'}`}
-              >
-                No action yet
-              </div>
-              <div className="whitespace-nowrap text-xs text-gray-500">Opened {ago(r.idleDays)}</div>
-            </div>
-          )
-        }
+        const late = r.last ? r.stale : r.status === 'OPEN'
         return (
-          <div>
-            <div className={`whitespace-nowrap text-sm ${r.stale ? 'font-medium text-amber-600' : 'text-gray-800'}`}>
-              {r.stale && <AppIcon name="triangle-alert" className="mr-1" />}
-              {RECOVERY_ACTION_LABEL[r.last.type]} · {ago(r.idleDays)}
-            </div>
-            <div className="max-w-[220px] truncate text-xs text-gray-500">{r.last.description}</div>
-          </div>
+          <Text size="sm" fw={late ? 500 : 400} c={late ? 'orange.7' : undefined}>
+            {r.last ? `${RECOVERY_ACTION_LABEL[r.last.type]} · ${ago(r.idleDays)}` : `No action yet · opened ${ago(r.idleDays)}`}
+          </Text>
         )
       },
       exportValue: (r) => (r.last ? `${RECOVERY_ACTION_LABEL[r.last.type]} ${r.last.date}` : 'No action'),
     },
     {
-      accessor: 'assignedTo',
-      header: 'Assigned to',
-      render: (r) => <span className="text-sm text-gray-800">{r.assignedTo}</span>,
+      // "last" is only the accessor, the column is not sortable
+      accessor: 'last',
+      header: 'Action details',
+      sortable: false,
+      exportValue: (r) => r.last?.description || '—',
     },
     {
-      accessor: 'status',
-      header: 'Status',
+      // "actions" is only the accessor, the column is not sortable
+      accessor: 'actions',
+      header: 'Actions taken',
       sortable: false,
-      render: (r) => (
-        <div className="space-y-1">
-          <Badge variant="light" color={RECOVERY_STATUS[r.status].color} radius="sm" size="sm">
-            {RECOVERY_STATUS[r.status].label}
-          </Badge>
-          {r.writeOff && (
-            <div>
-              <Badge variant="filled" color="dark" radius="sm" size="sm">
-                Written off
-              </Badge>
-            </div>
-          )}
-          <div className="text-[11px] text-gray-500">
-            {r.actions.length} {r.actions.length === 1 ? 'action' : 'actions'}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => RECOVERY_STATUS[r.status].label,
+      exportValue: (r) => r.actions.length,
+    },
+    {
+      accessor: 'assignedTo',
+      header: 'Assigned to',
+    },
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
+    {
+      // "loanId" is only the accessor, the column is not sortable
+      accessor: 'loanId',
+      header: 'Loan amount',
+      sortable: false,
+      exportValue: (r) => formatTzs(r.loan.principal),
     },
     { accessor: 'opened', header: 'Opened', type: 'date' },
     {
@@ -629,7 +648,6 @@ const viewDocument = (a: RecoveryAction) => {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>

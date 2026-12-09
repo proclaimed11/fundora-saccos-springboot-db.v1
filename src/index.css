@@ -613,6 +613,22 @@ html {
   flex-shrink: 0;
 }
 
+/* nothing inside a table cell is cut short: older cells still carry "truncate" or a max width
+   (e.g. max-w-[220px]), so those are cancelled here and the column grows instead */
+.custom-table tbody td .truncate,
+.custom-table tbody td [class*='max-w-'] {
+  max-width: none;
+  overflow: visible;
+  text-overflow: clip;
+}
+
+/* header titles are never cut to "…" either: a column with a fixed width (e.g. width: 80) grows to fit
+   its title, so "Actions" no longer shows as "Acti…" */
+.custom-table thead .mantine-datatable-ellipsis {
+  overflow: visible;
+  text-overflow: clip;
+}
+
 .custom-table tbody td .text-xs,
 .custom-table tbody td .mantine-Text-root[data-size='xs'] {
   font-size: 13.5px;

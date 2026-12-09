@@ -28,6 +28,7 @@ Order the columns so the key facts are in view without scrolling sideways:
 - Every column takes the width its content needs. A table wider than its card scrolls sideways.
   - This comes from `.custom-table table { width: max-content; min-width: 100% }` in [src/index.css](src/index.css).
 - Cells and headers stay on one line. Badges are never cut to "…".
+- Nothing inside a cell is cut short: `truncate` and `max-w-*` inside table cells are cancelled in `src/index.css`, so the column grows instead.
 - Do not give columns a fixed narrow `width`. A fixed width cut the **Actions** header to "Acti…". Leave `width` out.
 - Never shrink text or padding to make a table fit.
 

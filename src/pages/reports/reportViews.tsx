@@ -351,53 +351,36 @@ export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go)
 /* ---------- 5. GL trial balance ---------- */
 
 const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
-  {
-    accessor: 'accountCode',
-    header: 'Account',
-    render: (r) => (
-      <div className="min-w-0">
-        <div className="truncate font-mono text-xs font-semibold text-gray-800">{r.accountCode}</div>
-        <div className="truncate text-xs text-gray-500">{r.accountName}</div>
-      </div>
-    ),
-    exportValue: (r) => `${r.accountCode} (${r.accountName})`,
-  },
+  // one value per cell (see tables.md), same layout as the GL trial balance
+  { accessor: 'accountCode', header: 'Account code' },
+  { accessor: 'accountName', header: 'Account name' },
   {
     accessor: 'accountType',
     header: 'Type',
-    sortable: false,
-    width: 120,
     render: (r) => (
-      <span className="whitespace-nowrap">
-        <Badge variant="light" color={ACCOUNT_TYPE[r.accountType].color} radius="sm" size="sm">
-          {ACCOUNT_TYPE[r.accountType].label}
-        </Badge>
-      </span>
+      <Badge variant="light" color={ACCOUNT_TYPE[r.accountType].color} radius="sm" size="sm">
+        {ACCOUNT_TYPE[r.accountType].label}
+      </Badge>
     ),
     exportValue: (r) => ACCOUNT_TYPE[r.accountType].label,
+  },
+  { accessor: 'netBalance', header: 'Net balance', exportValue: (r) => formatTzs(Math.abs(r.netBalance)) },
+  {
+    // "id" is only the accessor, the column is not sortable
+    accessor: 'id',
+    header: 'Side',
+    sortable: false,
+    exportValue: (r) => (r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'),
   },
   {
     accessor: 'totalDebit',
     header: 'Total debit',
-    render: (r) => <span className="whitespace-nowrap text-sm text-gray-800">{r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'}</span>,
-    exportValue: (r) => r.totalDebit,
+    exportValue: (r) => (r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'),
   },
   {
     accessor: 'totalCredit',
     header: 'Total credit',
-    render: (r) => <span className="whitespace-nowrap text-sm text-gray-800">{r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'}</span>,
-    exportValue: (r) => r.totalCredit,
-  },
-  {
-    accessor: 'netBalance',
-    header: 'Net balance',
-    render: (r) => (
-      <div>
-        <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(Math.abs(r.netBalance))}</div>
-        <div className="text-xs text-gray-500">{r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'}</div>
-      </div>
-    ),
-    exportValue: (r) => r.netBalance,
+    exportValue: (r) => (r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'),
   },
 ]
 

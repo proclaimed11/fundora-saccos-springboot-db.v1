@@ -523,58 +523,70 @@ export function PaymentsPage() {
   }
 
   const columns: CustomTableColumn<Row>[] = [
+    // one value per cell (see tables.md); amount, method and date come early
     {
-      // the accessor is "method" so the Method filter can read it
-      accessor: 'method',
-      header: 'Payment',
-      sortable: false,
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.reference || 'Cash payment'}</div>
-          <div className="truncate text-xs text-gray-500">
-            {METHOD_LABEL[r.method]} · {r.receivedBy}
-          </div>
-        </div>
-      ),
-      exportValue: (r) => `${METHOD_LABEL[r.method]} ${r.reference}`.trim(),
+      accessor: 'reference',
+      header: 'Reference',
+      exportValue: (r) => r.reference || 'Cash payment',
     },
     {
       accessor: 'applicantName',
       header: 'Borrower',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm font-medium text-gray-800">{r.applicantName}</div>
-          <div className="truncate text-xs text-gray-500">{r.loanNo}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.loanNo} (${r.applicantName})`,
     },
     {
       accessor: 'amount',
       header: 'Amount',
-      render: (r) => <div className="whitespace-nowrap text-sm font-medium text-gray-800">{formatTzs(r.amount)}</div>,
-      exportValue: (r) => r.amount,
+      exportValue: (r) => formatTzs(r.amount),
     },
     {
+      // the accessor is "method" so the Method filter can read it
+      accessor: 'method',
+      header: 'Method',
+      exportValue: (r) => METHOD_LABEL[r.method],
+    },
+    { accessor: 'date', header: 'Date', type: 'date' },
+    {
+      // an exception to one value per cell, like the level bar on Approvals: the split bar with a small caption
       accessor: 'applied',
       header: 'Applied to',
       sortable: false,
       render: (r) => (
-        <div className="space-y-1.5">
-          <div className="text-sm text-gray-800">Installment {r.applied}</div>
+        <div className="whitespace-nowrap">
           <SplitBar r={r} />
+          <div className="mt-1 text-[11px] text-gray-500">Installment {r.applied}</div>
         </div>
       ),
-      exportValue: (r) => `${r.applied} (penalty ${r.penalty}, interest ${r.interest}, principal ${r.principal})`,
+      exportValue: (r) => r.applied,
     },
-    { accessor: 'date', header: 'Date', type: 'date' },
+    {
+      accessor: 'principal',
+      header: 'Principal',
+      exportValue: (r) => formatTzs(r.principal),
+    },
+    {
+      accessor: 'interest',
+      header: 'Interest',
+      exportValue: (r) => formatTzs(r.interest),
+    },
+    {
+      accessor: 'penalty',
+      header: 'Penalty',
+      exportValue: (r) => formatTzs(r.penalty),
+    },
+    {
+      accessor: 'receivedBy',
+      header: 'Received by',
+    },
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+    },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
       accessor: 'id',
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => {
         const loan = views.find((v) => v.id === r.loanId)!
         return (

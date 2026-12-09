@@ -216,52 +216,23 @@ export function NotificationsPage() {
   /* ---------- columns ---------- */
 
   const columns: CustomTableColumn<Row>[] = [
+    // one value per cell (see tables.md); the dot and icon only mark the notification, the label is the value
     {
       accessor: 'eventType',
       header: 'Notification',
       render: (r) => (
-        <div className="flex min-w-0 items-start gap-3">
+        <div className="flex items-center gap-2 whitespace-nowrap">
           <span
-            className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${r.status === 'SENT' ? 'bg-brand' : 'bg-transparent'}`}
+            className={`h-2 w-2 shrink-0 rounded-full ${r.status === 'SENT' ? 'bg-brand' : 'bg-transparent'}`}
             aria-hidden="true"
           />
-          <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
-            <AppIcon name={EVENT[r.eventType].icon} />
-          </div>
-          <div className="min-w-0">
-            <div className={`truncate text-sm text-gray-800 ${r.status === 'SENT' ? 'font-semibold' : 'font-medium'}`}>
-              {EVENT[r.eventType].label}
-            </div>
-            <div className="max-w-[320px] truncate text-xs text-gray-500">{r.message}</div>
-          </div>
+          <AppIcon name={EVENT[r.eventType].icon} className="text-gray-500" />
+          <Text size="sm" fw={r.status === 'SENT' ? 600 : 400}>
+            {EVENT[r.eventType].label}
+          </Text>
         </div>
       ),
-      exportValue: (r) => `${EVENT[r.eventType].label}: ${r.message}`,
-    },
-    {
-      accessor: 'channel',
-      header: 'Recipient',
-      render: (r) => (
-        <div className="min-w-0">
-          <div className="truncate text-sm text-gray-800">{r.recipient}</div>
-          <div className="text-xs text-gray-500">{CHANNEL[r.channel].label}</div>
-        </div>
-      ),
-      exportValue: (r) => `${r.recipient} (${CHANNEL[r.channel].label})`,
-    },
-    {
-      accessor: 'applicantName',
-      header: 'Related to',
-      render: (r) =>
-        r.applicantName ? (
-          <div>
-            <div className="whitespace-nowrap text-sm text-gray-800">{r.applicantName}</div>
-            <div className="text-xs text-gray-500">{r.loanNo || 'No loan'}</div>
-          </div>
-        ) : (
-          <span className="text-xs text-gray-400">Staff user</span>
-        ),
-      exportValue: (r) => (r.applicantName ? `${r.applicantName} ${r.loanNo}`.trim() : 'Staff user'),
+      exportValue: (r) => EVENT[r.eventType].label,
     },
     {
       accessor: 'status',
@@ -271,10 +242,32 @@ export function NotificationsPage() {
       exportValue: (r) => STATUS[r.status].label,
     },
     {
+      accessor: 'message',
+      header: 'Message',
+    },
+    {
+      accessor: 'recipient',
+      header: 'Recipient',
+    },
+    {
+      accessor: 'channel',
+      header: 'Channel',
+      exportValue: (r) => CHANNEL[r.channel].label,
+    },
+    {
+      accessor: 'applicantName',
+      header: 'Applicant',
+      exportValue: (r) => r.applicantName || 'Staff user',
+    },
+    {
+      accessor: 'loanNo',
+      header: 'Loan No.',
+      exportValue: (r) => (r.applicantName ? r.loanNo || 'No loan' : '—'),
+    },
+    {
       accessor: 'sentAt',
       header: 'Sent',
-      render: (r) => <span className="whitespace-nowrap text-sm text-gray-800">{dayjs(r.sentAt).format(WHEN)}</span>,
-      exportValue: (r) => r.sentAt,
+      exportValue: (r) => dayjs(r.sentAt).format(WHEN),
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -282,7 +275,6 @@ export function NotificationsPage() {
       header: 'Actions',
       sortable: false,
       align: 'right',
-      width: 80,
       render: (r) => (
         // stop the click so the row doesn't also open the drawer
         <div onClick={(e) => e.stopPropagation()}>
