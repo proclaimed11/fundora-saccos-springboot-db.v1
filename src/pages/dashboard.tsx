@@ -283,14 +283,17 @@ export function Dashboard() {
   */
   return (
     <DashboardLayout
-      title="Dashboard"
-      breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Dashboard' }]}
-      subtitle={
-        <>
-          Welcome Back{'  '}
-          <span className="text-sm font-medium text-[color-mix(in_srgb,var(--app-brand)_78%,black)]">{user?.name}</span>!
-        </>
+      title={
+        user?.name ? (
+          <>
+            Welcome back, <span className="text-brand">{user.name}</span>
+          </>
+        ) : (
+          'Welcome back'
+        )
       }
+      breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Dashboard' }]}
+      subtitle="Here is how your loan portfolio is doing today"
     >
       {/* a role with no dashboard widgets */}
       {nothing && <HomeFallback />}
