@@ -286,10 +286,11 @@ export function Dashboard() {
       title={
         user?.name ? (
           <>
-            Welcome back, <span className="text-brand">{user.name}</span>
+            {/* the full name in the theme colour, semi-bold (as in Finance ERP) */}
+            Hi, <span className="font-semibold text-brand">{user.name}</span>
           </>
         ) : (
-          'Welcome back'
+          'Hi'
         )
       }
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Dashboard' }]}

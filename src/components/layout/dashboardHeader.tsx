@@ -453,8 +453,8 @@ export function DashboardHeader({
               {/* min-h: always as tall as a title plus a subtitle line (20 + 4 + 22 px), so the content starts
                   at the same height on every page, with or without a subtitle */}
               <div className="min-h-[46px] min-w-0">
-              {/* 19px title (every page), drawn 5px higher so it keeps the same gap to the subtitle */}
-              <Text size="19px" c="dark.7" className="relative -top-[5px] leading-none">
+              {/* 20px title (every page, as in Finance ERP), drawn 5px higher so it keeps the same gap to the subtitle */}
+              <Text size="20px" c="dark.7" className="relative -top-[5px] leading-none">
                 {custom && <span className="font-medium text-slate-800">{title}</span>}
                 {parts.map((part, i) => (
                   <span key={`${part}-${i}`}>
