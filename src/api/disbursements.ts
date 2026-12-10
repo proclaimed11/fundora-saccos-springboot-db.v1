@@ -163,6 +163,9 @@ const refreshAll = () =>
     queryClient.invalidateQueries({ queryKey: ['loans'] }),
     queryClient.invalidateQueries({ queryKey: ['disbursement-view'] }),
     queryClient.invalidateQueries({ queryKey: ['loan-applications'] }),
+    // a posting adds to the GL Transactions page and moves the account balances (ledger.ts, chartOfAccounts.ts)
+    queryClient.invalidateQueries({ queryKey: ['gl-ledger'] }),
+    queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] }),
   ])
 
 /* ---------- actions ---------- */

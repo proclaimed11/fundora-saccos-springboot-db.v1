@@ -4,6 +4,7 @@ import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
+import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
 import { ContractConfirmDialog } from '../loans/contractDialogs'
 import { AccountDialog, type AccountInput } from './accountDialogs'
@@ -13,7 +14,6 @@ import {
   SYSTEM_USAGE,
   deleteBlockReason,
   isSystemAccount,
-  rangeLabel,
   type Account,
   type AccountType,
 } from './accountingData'
@@ -60,40 +60,6 @@ function TypeBadge({ type }: { type: AccountType }) {
     <Badge variant="light" color={ACCOUNT_TYPE[type].color} radius="sm" size="sm">
       {ACCOUNT_TYPE[type].label}
     </Badge>
-  )
-}
-
-// one compact card per account type: it is the summary and the filter at the same time
-type TypeCardProps = {
-  type: AccountType
-  count: number
-  total: number
-  selected: boolean
-  onClick: () => void
-}
-
-function TypeCard({ type, count, total, selected, onClick }: TypeCardProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      className={`rounded-md border bg-white px-3 py-2.5 text-left transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
-        selected ? 'border-brand ring-2 ring-brand' : 'border-gray-200'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: ACCOUNT_TYPE[type].hex }} aria-hidden="true" />
-          <span className="text-xs font-semibold text-gray-700">{ACCOUNT_TYPE[type].label}</span>
-        </div>
-        <span className="text-lg font-semibold leading-none text-gray-800">{count}</span>
-      </div>
-      <div className="mt-1.5 truncate text-xs text-gray-500">{formatTzs(total)}</div>
-      <div className="text-[11px] text-gray-400">
-        {rangeLabel(type)} · {ACCOUNT_TYPE[type].normal}
-     </div>
-    </button>
   )
 }
 
@@ -224,7 +190,7 @@ export function ChartOfAccountsPage() {
 
   const typeTotals = ACCOUNT_TYPES.map((t) => {
     const list = accounts.filter((a) => a.accountTypeName === t)
-    return { type: t, count: list.length, total: list.reduce((s, a) => s + a.currentBalance, 0) }
+    return { type: t, count: list.length }
   })
 
     const visible = accounts
@@ -238,8 +204,6 @@ export function ChartOfAccountsPage() {
 
   const dialogAccount = dialog && dialog.kind !== 'create' ? accounts.find((a) => a.id === dialog.id) : undefined
 
-  // clicking the chosen type again shows every account
-  const pickType = (t: AccountType) => setTypeFilter((current) => (current === t ? 'ALL' : t))
 
   const filterLabel = typeFilter === 'ALL' ? 'All accounts' : `${ACCOUNT_TYPE[typeFilter].label} accounts`
 
@@ -442,40 +406,23 @@ export function ChartOfAccountsPage() {
       }
     >
       <div className="space-y-4">
-        {/* row 1: the account types, they summarise the books and filter the table */}
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
-          {typeTotals.map((t) => (
-            <TypeCard
-              key={t.type}
-              type={t.type}
-              count={t.count}
-              total={t.total}
-              selected={typeFilter === t.type}
-              onClick={() => pickType(t.type)}
-            />
-          ))}
-        </div>
-
         {/* row 2: table in a plain card */}
         <div className={`${CARD} p-4`}>
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <Text size="xs" c="dimmed">
-              {filterLabel} · showing {visible.length} of {accounts.length} accounts · 5 system accounts are needed
-              for automatic posting and cannot be deleted
-            </Text>
-            <div className="flex items-center gap-1">
-              {typeFilter !== 'ALL' && (
-                <Button
-                  size="compact-xs"
-                  variant="subtle"
-                  color="gray"
-                  onClick={() => setTypeFilter('ALL')}
-                >
-                  Clear filter
-                </Button>
-              )}
-            </div>
-          </div>
+          {/* one tab per account type, like the other tables */}
+          <CustomTabs
+            ariaLabel="Account types"
+            className="mb-2 w-fit p-0"
+            value={typeFilter}
+            onChange={(value) => setTypeFilter(value as TypeFilter)}
+            tabs={[
+              { value: 'ALL', label: `All (${accounts.length})` },
+              ...typeTotals.map((t) => ({ value: t.type, label: `${ACCOUNT_TYPE[t.type].label} (${t.count})` })),
+            ]}
+          />
+          <Text size="xs" c="dimmed" mb="xs">
+            {filterLabel} · showing {visible.length} of {accounts.length} accounts · 5 system accounts are needed for
+            automatic posting and cannot be deleted
+          </Text>
 
           <CustomTable<AccountRow>
             size="md"

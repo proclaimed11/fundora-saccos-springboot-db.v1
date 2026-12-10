@@ -1,22 +1,23 @@
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { notifications, type NotificationData } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
-import { CURRENT_USER, JournalPreview } from '../loans/disbursementDialog'
-import { SAMPLE_DISBURSEMENTS, type JournalLine } from '../loans/loanApplicationsData'
+import { JournalPreview } from '../loans/disbursementDialog'
+import { type JournalLine } from '../loans/loanApplicationsData'
+import { PageState } from '../../components/pageState'
+import { useLedger } from '../../api/ledger'
 import { JournalEntryDialog, type JournalEntryInput } from './journalEntryDialog'
 import {
   ACCOUNT_TYPE,
   GL_TYPE,
   GL_TYPES,
-  SAMPLE_ACCOUNTS,
-  SAMPLE_GL_TRANSACTIONS,
   trialBalanceFor,
   type GlEntry,
   type GlTransaction,
@@ -28,8 +29,9 @@ import { usePageAccess } from '../auth/usePageAccess'
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 type TabKey = 'transactions' | 'trial'
-type TypeFilter = GlTransactionType | 'ALL'
-type Notice = { text: string; viewId?: number } | null
+// every accounting toast carries the Accounting menu icon (calculator)
+const notifyAccounting = (options: NotificationData) =>
+  notifications.show({ icon: <AppIcon name="calculator" size={18} />, ...options })
 
 /* ---------- small pieces ---------- */
 
@@ -63,37 +65,6 @@ function summaryOf(t: GlTransaction) {
   const codes = (side: 'DEBIT' | 'CREDIT') =>
     [...new Set(t.entries.filter((e) => e.entryType === side).map((e) => e.accountCode))].join(', ')
   return { debit: codes('DEBIT'), credit: codes('CREDIT') }
-}
-
-// one compact card per transaction type: it is the summary and the filter at the same time
-type TypeCardProps = {
-  type: GlTransactionType
-  count: number
-  total: number
-  selected: boolean
-  onClick: () => void
-}
-
-function TypeCard({ type, count, total, selected, onClick }: TypeCardProps) {
-  return (
-    <button
-      type="button"
-      onClick={onClick}
-      aria-pressed={selected}
-      className={`rounded-md border bg-white px-3 py-2.5 text-left transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
-        selected ? 'border-brand ring-2 ring-brand' : 'border-gray-200'
-      }`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <div className="flex items-center gap-2">
-          <span className="h-2.5 w-2.5 rounded-full" style={{ backgroundColor: GL_TYPE[type].hex }} aria-hidden="true" />
-          <span className="text-xs font-semibold text-gray-700">{GL_TYPE[type].label}</span>
-        </div>
-        <span className="text-lg font-semibold leading-none text-gray-800">{count}</span>
-      </div>
-      <div className="mt-1.5 truncate text-xs text-gray-500">{formatTzs(total)}</div>
-    </button>
-  )
 }
 
 /* ---------- transaction drawer ---------- */
@@ -221,20 +192,11 @@ export function GlTransactionsPage() {
   const [params, setParams] = useSearchParams()
 
   const [tab, setTab] = useState<TabKey>('transactions')
-  const [typeFilter, setTypeFilter] = useState<TypeFilter>('ALL')
   const [entryOpen, setEntryOpen] = useState(false)
-  const [notice, setNotice] = useState<Notice>(null)
 
-  // UI only: the sample ledger plus the entries made in this session, nothing is saved yet
-  const [transactions, setTransactions] = useState<GlTransaction[]>(SAMPLE_GL_TRANSACTIONS)
-  const all = transactions
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
+  // the real ledger: GET /api/gl-transactions + /api/gl-entries, names joined in (src/api/ledger.ts)
+  const ledger = useLedger()
+  const all = ledger.transactions
 
   // /gl-transactions?account=CASH shows only the transactions that touch that account
   // /gl-transactions?view=3 opens the drawer for transaction 3
@@ -251,8 +213,7 @@ export function GlTransactionsPage() {
 
   const visible = all.filter(
     (t) =>
-      (typeFilter === 'ALL' || t.transactionType === typeFilter) &&
-      (!accountFilter || t.entries.some((e) => e.accountCode === accountFilter)),
+      !accountFilter || t.entries.some((e) => e.accountCode === accountFilter),
   )
 
   const allEntries = all.flatMap((t) => t.entries)
@@ -261,16 +222,11 @@ export function GlTransactionsPage() {
   const balanced = totalDebit === totalCredit
   const thisMonth = all.filter((t) => dayjs(t.date).isSame(dayjs(), 'month'))
 
-  const typeTotals = GL_TYPES.map((type) => {
-    const list = all.filter((t) => t.transactionType === type)
-    return { type, count: list.length, total: list.reduce((s, t) => s + t.totalAmount, 0) }
-  })
-
   // the trial balance covers the same ledger
   const trialRows: TrialBalanceRow[] = trialBalanceFor(all).sort((a, b) => a.accountCode.localeCompare(b.accountCode))
 
   // disbursements that were recorded but not posted to the ledger yet
-  const pending = Object.values(SAMPLE_DISBURSEMENTS).filter((d) => d.glStatus === 'PENDING')
+  const pending = ledger.pending
 
   // here `color` is the icon color
   const stats = [
@@ -280,64 +236,25 @@ export function GlTransactionsPage() {
     { label: 'Trial Balance', value: balanced ? 'Balanced' : 'Not balanced', icon: 'scale', color: balanced ? 'var(--app-brand)' : '#ef4444' },
   ]
 
-  const pickType = (t: GlTransactionType) => setTypeFilter((current) => (current === t ? 'ALL' : t))
-
-  const clearFilters = () => {
-    setTypeFilter('ALL')
-    update({ account: null })
-  }
+  const clearFilters = () => update({ account: null })
 
   // a trial balance row shows that account's transactions
   const showAccount = (code: string) => {
     update({ account: code, view: null })
-    setTypeFilter('ALL')
     setTab('transactions')
   }
 
-  const filterLabel = [
-    typeFilter === 'ALL' ? 'All transactions' : `${GL_TYPE[typeFilter].label} transactions`,
-    accountFilter ? `on ${accountFilter}` : null,
-  ]
-    .filter(Boolean)
-    .join(' ')
+  const filterLabel = accountFilter ? `Transactions on ${accountFilter}` : 'All transactions'
 
   /* ---------- actions ---------- */
 
   const createEntry = (input: JournalEntryInput) => {
-    // TODO: needs a new endpoint, see the note in the dialog. The API only posts loan events today.
-    const id = Math.max(0, ...transactions.map((t) => t.id)) + 1
-    let entryId = Math.max(0, ...transactions.flatMap((t) => t.entries.map((e) => e.id))) + 1
-
-    const entries: GlEntry[] = input.lines.map((l) => ({
-      id: entryId++,
-      glTransactionId: id,
-      accountCode: l.accountCode,
-      accountName: SAMPLE_ACCOUNTS.find((a) => a.accountCode === l.accountCode)?.accountName ?? l.accountCode,
-      entryType: l.entryType,
-      amount: l.amount,
-      description: input.description,
-    }))
-
-    const created: GlTransaction = {
-      id,
-      transactionNo: `GLT-${String(id).padStart(5, '0')}`,
-      transactionType: 'OTHER',
-      loanId: null,
-      loanNo: '',
-      borrower: '',
-      paymentId: null,
-      totalAmount: entries.filter((e) => e.entryType === 'DEBIT').reduce((s, e) => s + e.amount, 0),
-      status: 'POSTED',
-      date: input.date,
-      postedBy: CURRENT_USER,
-      description: input.description,
-      entries,
-    }
-
-    setTransactions((list) => [created, ...list])
-    setNotice({ text: `${created.transactionNo} was posted: ${formatTzs(created.totalAmount)}. ${input.description}`, viewId: id })
-    setTab('transactions')
-    setTypeFilter('ALL')
+    // TODO: the backend has no endpoint for manual entries yet (see the note in the dialog), so nothing is saved
+    notifyAccounting({
+      color: 'orange',
+      title: 'Not saved yet',
+      message: `"${input.description}" was not saved. Manual journal entries need a new backend endpoint first.`,
+    })
     setEntryOpen(false)
   }
 
@@ -502,25 +419,6 @@ export function GlTransactionsPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert color="green" variant="light" withCloseButton onClose={() => setNotice(null)} icon={<AppIcon name="circle-check" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.viewId && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    update({ view: String(notice.viewId) })
-                    setNotice(null)
-                  }}
-                >
-                  View entries
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
         {pending.length > 0 && (
           <Alert color="orange" variant="light" icon={<AppIcon name="triangle-alert" />}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -528,7 +426,7 @@ export function GlTransactionsPage() {
                 {pending.length} {pending.length === 1 ? 'disbursement was' : 'disbursements were'} recorded but{' '}
                 {pending.length === 1 ? 'is' : 'are'} not posted to the ledger yet.
               </Text>
-              <Button size="compact-xs" variant="default" onClick={() => navigate(`/loan-disbursements?view=${pending[0].applicationId}`)}>
+              <Button size="compact-xs" variant="default" onClick={() => navigate(pending[0].applicationId ? `/loan-disbursements?view=${pending[0].applicationId}` : '/loan-disbursements')}>
                 Open disbursement
               </Button>
             </div>
@@ -542,23 +440,7 @@ export function GlTransactionsPage() {
           ))}
         </div>
 
-        {/* row 2: the transaction types, they summarise the ledger and filter the table */}
-        {tab === 'transactions' && (
-          <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-            {typeTotals.map((t) => (
-              <TypeCard
-                key={t.type}
-                type={t.type}
-                count={t.count}
-                total={t.total}
-                selected={typeFilter === t.type}
-                onClick={() => pickType(t.type)}
-              />
-            ))}
-          </div>
-        )}
-
-        {/* row 3: table in a plain card */}
+        {/* row 2: table in a plain card */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <CustomTabs
@@ -572,13 +454,24 @@ export function GlTransactionsPage() {
               ]}
             />
 
-            {tab === 'transactions' && (typeFilter !== 'ALL' || accountFilter) && (
+            {tab === 'transactions' && accountFilter && (
               <Button size="compact-xs" variant="subtle" color="gray" onClick={clearFilters}>
                 Clear filter
               </Button>
             )}
           </div>
 
+          <PageState
+            loading={ledger.isLoading}
+            error={ledger.error ? (ledger.error instanceof Error ? ledger.error.message : 'The ledger could not be loaded') : null}
+            onRetry={() => void ledger.refetch()}
+          >
+          {!ledger.entriesFound && (
+            <Text size="xs" c="orange.7" fw={500} mb="xs">
+              The debit and credit lines could not be loaded (the server has no GL entries list yet), so the totals
+              and the trial balance are incomplete.
+            </Text>
+          )}
           {tab === 'transactions' ? (
             <>
               <Text size="xs" c="dimmed" mb="xs">
@@ -592,7 +485,8 @@ export function GlTransactionsPage() {
                 searchInput
                 searchPlaceholder="Search transaction, loan, borrower or description"
                 searchKeys={['transactionNo', 'loanNo', 'borrower', 'description']}
-                filters={{ date: 'date' }}
+                // the transaction type is a table filter (it was a row of cards above the table)
+                filters={{ date: 'date', transactionType: GL_TYPES.map((t) => ({ value: t, label: GL_TYPE[t].label })) }}
                 // the newest postings first
                 defaultSort={{ accessor: 'date', direction: 'desc' }}
                 noRecordText="No transactions match this filter"
@@ -638,6 +532,7 @@ export function GlTransactionsPage() {
               />
             </>
           )}
+          </PageState>
         </div>
       </div>
 
@@ -655,7 +550,7 @@ export function GlTransactionsPage() {
 
       <JournalEntryDialog
         opened={entryOpen}
-        accounts={SAMPLE_ACCOUNTS}
+        accounts={ledger.accounts}
         onClose={() => setEntryOpen(false)}
         onSubmit={createEntry}
       />
