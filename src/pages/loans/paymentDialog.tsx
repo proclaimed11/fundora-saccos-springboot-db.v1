@@ -84,7 +84,8 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     .map((a) => ({ id: a.id, code: a.accountCode, name: a.accountName, method: a.paymentMethod!, balance: a.currentBalance }))
   const accountOptions = moneyAccounts.filter((a) => a.method === method).map((a) => ({
     value: String(a.id),
-    label: a.name,
+    // the account code first, like the journal entry form
+    label: `${a.code} · ${a.name}`,
   }))
   const account =
     moneyAccounts.find((a) => String(a.id) === accountId) ??

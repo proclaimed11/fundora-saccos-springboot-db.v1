@@ -5,19 +5,21 @@ import { tokenStore } from './token'
 // Stored files (API: "Uploading files (multipart)" and "Viewing stored files").
 // The path saved on a record (e.g. /uploads/1796…-scan.png) is only a storage reference, never a link:
 //   upload:  POST /api/applicant-documents/{id}/file, /api/applicant-identifications/{id}/file  or
-//            /api/disbursements/{id}/file (proof of payment)  (field "file")
+//            /api/disbursements/{id}/file (proof of payment)  or  /api/payments/{id}/file (receipt)  (field "file")
 //   view:    GET  the same address, with the login token, then show the bytes through an object URL
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
 /** which record a file belongs to: an applicant document (ID scan, photo...), a NIDA/TIN identification,
- *  a loan contract (its signed copy; id is the contract id, view only) or a disbursement (its proof of payment) */
-export type StoredFile = { kind: 'document' | 'identification' | 'contract' | 'disbursement'; id: number }
+ *  a loan contract (its signed copy; id is the contract id, view only), a disbursement (its proof of payment)
+ *  or a repayment (its receipt) */
+export type StoredFile = { kind: 'document' | 'identification' | 'contract' | 'disbursement' | 'payment'; id: number }
 
 const FILE_PATHS: Record<Exclude<StoredFile['kind'], 'contract'>, string> = {
   document: 'applicant-documents',
   identification: 'applicant-identifications',
   disbursement: 'disbursements',
+  payment: 'payments',
 }
 
 const fileAddress = ({ kind, id }: StoredFile) =>

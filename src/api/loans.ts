@@ -146,6 +146,8 @@ function buildViews(
           receivedBy: nameOf(num(p.receivedBy) ?? idOf(p, 'receivedBy')),
           allocations: allocationsByPayment.get(id) ?? [],
           unallocated: 0,
+          // hasFileData: a receipt is stored on the server (view it with GET /api/payments/{id}/file)
+          receiptName: p.hasFileData === true ? `Receipt for payment #${id}` : null,
         }
       })
       .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
@@ -411,5 +413,20 @@ export async function accruePenalties(loanId: number): Promise<{ count: number; 
     return { count: charged.length, total: sumOf(charged, (p) => money(p.amount)) }
   } finally {
     await refreshLoans()
+  }
+}
+
+export type ReminderResult = { upcoming: number; overdue: number; emailsSent: number; notificationsLogged: number }
+
+// POST /api/repayment-reminders/send?upcomingWindowDays=N: emails borrowers with installments due within N days
+// or already overdue (only those with an email address), and logs a notification for each one
+export async function sendReminders(upcomingWindowDays: number): Promise<ReminderResult> {
+  const res = rec(await api<unknown>(`/api/repayment-reminders/send?upcomingWindowDays=${upcomingWindowDays}`, { method: 'POST' }))
+  const data = rec(res.data ?? res)
+  return {
+    upcoming: num(data.upcoming) ?? 0,
+    overdue: num(data.overdue) ?? 0,
+    emailsSent: num(data.emailsSent) ?? 0,
+    notificationsLogged: num(data.notificationsLogged) ?? 0,
   }
 }

@@ -25,16 +25,11 @@ import {
   type JournalLine
 } from './loanApplicationsData'
 import { JournalPreview } from './disbursementDialog'
-import { accruePenalties, payLoan, postPaymentToLedger, uploadPaymentReceipt, useLoanViews } from '../../api/loans'
+import { accruePenalties, useLoanViews } from '../../api/loans'
 import { PageState } from '../../components/pageState'
 import { useAuth } from '../../auth/authContext'
-import { notifications } from '@mantine/notifications'
-
-// toasts for payments and penalties, all with the cash icon
-const notifyPayment = (o: Parameters<typeof notifications.show>[0]) =>
-  notifications.show({ icon: <AppIcon name="banknote" size={18} />, ...o })
-
-const errorText = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong')
+// the payment steps and the cash-icon toasts are shared with the Payments page
+import { errorText, notifyPayment, useRecordPayment } from './recordPayment'
 import { writeOffFor } from '../collections/writeOffStore'
 import type { WriteOffEntry } from '../collections/collectionsData'
 
@@ -294,7 +289,8 @@ export function LoanProfile() {
   // /loans/1?pay=1 opens the payment dialog straight away
   const [payOpen, setPayOpen] = useState(() => params.get('pay') === '1')
   // a payment or a penalty run is being saved
-  const [paying, setPaying] = useState(false)
+  // POST pay, then the receipt upload and the ledger post (recordPayment.tsx)
+  const { record: recordPayment, paying } = useRecordPayment()
   const [accruing, setAccruing] = useState(false)
   const { user } = useAuth()
 
@@ -352,97 +348,13 @@ export function LoanProfile() {
     if (params.get('pay')) setParams({}, { replace: true })
   }
 
-  // POST /api/gl-workflow/payments/{id}/post; if it fails the payment is still saved, and the toast offers a retry
-  const postToLedger = async (paymentId: number) => {
-    const toastId = `payment-ledger-${paymentId}`
-    try {
-      await postPaymentToLedger(paymentId)
-    } catch (err) {
-      notifyPayment({
-        id: toastId,
-        color: 'orange',
-        title: 'Payment saved, ledger not updated',
-        autoClose: false,
-        message: (
-          <div className="space-y-2">
-            <Text size="sm">{errorText(err)}</Text>
-            <Button
-              size="compact-xs"
-              variant="light"
-              color="orange"
-              onClick={() => {
-                notifications.hide(toastId)
-                void postToLedger(paymentId)
-              }}
-            >
-              Retry posting
-            </Button>
-          </div>
-        ),
-      })
-    }
-  }
-
-  // POST /api/payments-workflow/loans/{id}/pay, then the ledger post straight after
   const record = async (input: PaymentInput): Promise<boolean> => {
-    if (!user) {
-      notifyPayment({ color: 'red', title: 'Payment not recorded', message: 'Your session has ended. Sign in again.' })
-      return false
-    }
-    setPaying(true)
-    try {
-      const r = await payLoan(view.id, {
-        amount: input.amount,
-        paymentMethod: input.method,
-        referenceNumber: input.reference,
-        receivedBy: user.id,
-        // the ledger debits this account instead of always CASH
-        receivedIntoAccountCode: input.receivedIntoAccountCode,
-      })
-      // POST /api/payments/{id}/file: the receipt. The payment is saved already, so a failed upload only warns
-      if (r.paymentId && input.receiptFile) {
-        try {
-          await uploadPaymentReceipt(r.paymentId, input.receiptFile)
-        } catch (err) {
-          notifyPayment({
-            color: 'orange',
-            title: 'Payment saved, receipt not uploaded',
-            message: `${err instanceof Error ? err.message : 'The receipt could not be uploaded.'} The payment itself is saved.`,
-          })
-        }
-      }
-      notifyPayment({
-        color: 'green',
-        title: 'Payment recorded',
-        message: `${formatTzs(input.amount)} recorded: penalty ${formatTzs(r.penalty)}, interest ${formatTzs(r.interest)}, principal ${formatTzs(r.principal)}.${
-          r.closed ? ' The loan is fully repaid and now closed.' : ''
-        }`,
-      })
-      if (r.unallocated > 0) {
-        notifyPayment({
-          color: 'orange',
-          title: 'Overpayment not stored',
-          autoClose: false,
-          message: `${formatTzs(r.unallocated)} was more than the balance. The system keeps no record of it, so refund or credit it by hand.`,
-        })
-      }
-      if (r.paymentId) void postToLedger(r.paymentId)
-      else {
-        notifyPayment({
-          color: 'orange',
-          title: 'Ledger not updated',
-          message: 'The payment was saved, but its id did not come back, so it could not be posted to the ledger.',
-        })
-      }
+    const r = await recordPayment(view, input)
+    if (r.ok) {
       setTab('payments')
       closePay()
-      return true
-    } catch (err) {
-      notifyPayment({ color: 'red', title: 'Payment not recorded', message: errorText(err) })
-      return false
-    } finally {
-      setPaying(false)
     }
+    return r.ok
   }
 
   // POST /api/payments-workflow/loans/{id}/accrue-penalties (safe to repeat, it never charges twice)

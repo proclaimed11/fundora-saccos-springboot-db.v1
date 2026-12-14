@@ -205,7 +205,7 @@ export function DisbursementDialog({
               nothingFoundMessage={
                 <NoAccountsPrompt text="No money accounts yet" onAdd={() => setAddingAccount(true)} />
               }
-              data={accounts.map((x) => ({ value: String(x.id), label: `${x.name} · ${formatTzs(x.balance)}` }))}
+              data={accounts.map((x) => ({ value: String(x.id), label: `${x.code} · ${x.name} · ${formatTzs(x.balance)}` }))}
               value={source ? String(source.id) : null}
               onChange={(v) => {
                 setSourceId(v)

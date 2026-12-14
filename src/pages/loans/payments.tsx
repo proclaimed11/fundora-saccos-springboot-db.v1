@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import {
@@ -19,15 +19,14 @@ import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
-import { applicants } from '../applicants/applicantsData'
+import { useApplicants } from '../../api/applicants'
+import { sendReminders, useLoanViews } from '../../api/loans'
+import { PageState } from '../../components/pageState'
+import { useAuth } from '../../auth/authContext'
+import { errorText, notifyPayment, useRecordPayment } from './recordPayment'
 import { PaymentDialog, type PaymentInput } from './paymentDialog'
 import {
-  LOANS,
   METHOD_LABEL,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  allocatePayment,
-  viewOf,
   type LoanPayment,
   type LoanView,
   type PaymentMethod,
@@ -51,7 +50,6 @@ type Row = LoanPayment & {
 }
 
 type TabKey = 'all' | 'today' | 'month'
-type Notice = { text: string; viewId?: number } | null
 
 const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No payments have been recorded yet',
@@ -231,6 +229,8 @@ function ReceiptBody({ row: r, loan, onPay, onOpenLoan, onSchedule }: BodyProps)
                   fileName: r.receiptName!,
                   subtitle: `${r.applicantName} · ${dayjs(r.date).format('MMM D, YYYY')}`,
                   file: r.receiptFile,
+                  // GET /api/payments/{id}/file
+                  stored: r.receiptFile ? null : { kind: 'payment', id: r.id },
                 })
               }
             >
@@ -290,7 +290,7 @@ function ReceiptBody({ row: r, loan, onPay, onOpenLoan, onSchedule }: BodyProps)
 /* ---------- repayment reminders ---------- */
 
 // the same rule as POST /api/repayment-reminders/send: installments due within the window, or already overdue
-function reminderPlan(views: LoanView[], windowDays: number) {
+function reminderPlan(views: LoanView[], windowDays: number, hasEmail: (applicantId: number) => boolean) {
   const today = dayjs().startOf('day')
   const open = views.flatMap((v) => v.installments.filter((s) => s.outstanding > 0).map((s) => ({ v, s })))
   const overdue = open.filter(({ s }) => s.daysOverdue > 0)
@@ -298,7 +298,7 @@ function reminderPlan(views: LoanView[], windowDays: number) {
     ({ s }) => s.daysOverdue === 0 && dayjs(s.dueDate).startOf('day').diff(today, 'day') <= windowDays,
   )
   // an email is only sent when the borrower has an email address, a notification is always logged
-  const withEmail = [...overdue, ...upcoming].filter(({ v }) => !!applicants.find((a) => a.id === v.applicantId)?.email)
+  const withEmail = [...overdue, ...upcoming].filter(({ v }) => hasEmail(v.applicantId))
 
   return {
     upcoming: upcoming.length,
@@ -308,23 +308,36 @@ function reminderPlan(views: LoanView[], windowDays: number) {
   }
 }
 
-type Plan = ReturnType<typeof reminderPlan>
-
 type ReminderProps = {
   opened: boolean
   views: LoanView[]
   onClose: () => void
-  onSent: (plan: Plan) => void
 }
 
-function ReminderDialog({ opened, views, onClose, onSent }: ReminderProps) {
+function ReminderDialog({ opened, views, onClose }: ReminderProps) {
   const [days, setDays] = useState<number | ''>(3)
-  const plan = reminderPlan(views, days === '' ? 3 : days)
+  const [sending, setSending] = useState(false)
+  const { data: applicants = [] } = useApplicants()
+  // a preview only: the backend decides who is reminded when it sends
+  const plan = reminderPlan(views, days === '' ? 3 : days, (id) => !!applicants.find((a) => a.id === id)?.email)
   const nothing = plan.upcoming + plan.overdue === 0
 
-  const send = () => {
-    // TODO: POST /api/repayment-reminders/send?upcomingWindowDays={days}
-    onSent(plan)
+  // POST /api/repayment-reminders/send?upcomingWindowDays={days}
+  const send = async () => {
+    setSending(true)
+    try {
+      const res = await sendReminders(days === '' ? 3 : days)
+      notifyPayment({
+        color: 'green',
+        title: 'Reminders sent',
+        message: `${res.upcoming} due soon and ${res.overdue} overdue. ${res.emailsSent} emails sent and ${res.notificationsLogged} notifications logged.`,
+      })
+      onClose()
+    } catch (err) {
+      notifyPayment({ color: 'red', title: 'Reminders not sent', message: errorText(err) })
+    } finally {
+      setSending(false)
+    }
   }
 
   return (
@@ -371,7 +384,7 @@ function ReminderDialog({ opened, views, onClose, onSent }: ReminderProps) {
           <Button size="xs" variant="default" onClick={onClose}>
             Cancel
           </Button>
-          <Button size="xs" disabled={nothing} leftSection={<AppIcon name="send" />} onClick={send}>
+          <Button size="xs" disabled={nothing} loading={sending} leftSection={<AppIcon name="send" />} onClick={() => void send()}>
             {nothing ? 'Nobody to remind' : 'Send reminders'}
           </Button>
         </div>
@@ -387,10 +400,13 @@ export function PaymentsPage() {
   const { canCreate } = usePageAccess('repayments', 'payments')
   const [params, setParams] = useSearchParams()
 
-  // UI only: payments recorded in this session, nothing is saved yet
-  const [added, setAdded] = useState<LoanPayment[]>([])
+  const { user } = useAuth()
+  // every disbursed loan with its real payments (GET /api/loans, /api/payments, /api/payment-allocations...)
+  const loans = useLoanViews()
+  const views = loans.views
+  // POST pay, then the receipt upload and the ledger post (recordPayment.tsx)
+  const { record: recordPayment, paying } = useRecordPayment()
   const [tab, setTab] = useState<TabKey>('all')
-  const [notice, setNotice] = useState<Notice>(null)
   const [pickOpen, setPickOpen] = useState(false)
   const [pickId, setPickId] = useState<string | null>(null)
   const [pickError, setPickError] = useState<string>()
@@ -401,8 +417,7 @@ export function PaymentsPage() {
   const openSchedule = (r: Row) =>
     setSchedule({ loanId: r.loanId, highlight: r.allocations.map((a) => a.installmentNo) })
 
-  const payments = useMemo(() => [...SAMPLE_PAYMENTS, ...added], [added])
-  const views = useMemo(() => LOANS.map((l) => viewOf(l, payments, SAMPLE_PENALTIES)), [payments])
+  const payments = useMemo(() => views.flatMap((v) => v.payments), [views])
 
   // every loan of that borrower, so the drawer can switch between them
   const scheduleLoan = schedule ? views.find((v) => v.id === schedule.loanId) : undefined
@@ -433,11 +448,6 @@ export function PaymentsPage() {
 
   const sum = (list: Row[]) => list.reduce((s, r) => s + r.amount, 0)
 
-  // collection efficiency: what was collected on installments that have fallen due, against what was due
-  const fallenDue = views.flatMap((v) => v.installments.filter((s) => !dayjs(s.dueDate).isAfter(dayjs(), 'day')))
-  const expected = fallenDue.reduce((t, s) => t + s.principalDue + s.interestDue + s.penaltyDue, 0)
-  const collected = fallenDue.reduce((t, s) => t + s.paid, 0)
-  const efficiency = expected > 0 ? Math.round((collected / expected) * 100) : 0
   const pastDue = views.reduce((t, v) => t + v.overdueAmount, 0)
 
   // here `color` is the icon color
@@ -446,7 +456,6 @@ export function PaymentsPage() {
     { label: 'Collected This Month', value: formatTzs(sum(monthRows)), icon: 'calendar-check', color: 'var(--app-brand)' },
     { label: 'Payments This Month', value: monthRows.length, icon: 'credit-card', color: '#8e44ad' },
     { label: 'Past Due To Collect', value: formatTzs(pastDue), icon: 'clock', color: '#e08a1e' },
-    { label: 'Collection Efficiency', value: `${efficiency}%`, icon: 'hand-coins', color: '#0077b5' },
   ]
 
   // /payments?view=101 opens the receipt for payment 101
@@ -465,13 +474,6 @@ export function PaymentsPage() {
       value: String(v.id),
       label: `${v.applicantName} · ${v.loanNo} · ${formatTzs(v.outstanding)} outstanding`,
     }))
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const closePick = () => {
     setPickOpen(false)
@@ -495,31 +497,14 @@ export function PaymentsPage() {
 
   const usedReferences = payments.map((p) => p.reference).filter(Boolean)
 
-  const record = (input: PaymentInput) => {
-    if (!payLoan) return
-    // TODO: POST /api/payments-workflow/loans/{loanId}/pay { amount, paymentMethod, referenceNumber, receivedBy }
-    const { allocations, unallocated } = allocatePayment(input.amount, payLoan.installments)
-    const payment: LoanPayment = {
-      id: Date.now(),
-      loanId: payLoan.id,
-      ...input,
-      date: today,
-      allocations,
-      unallocated,
+  const record = async (input: PaymentInput): Promise<boolean> => {
+    if (!payLoan) return false
+    const r = await recordPayment(payLoan, input)
+    if (r.ok) {
+      setTab('all')
+      setPayId(null)
     }
-    const after = viewOf(payLoan, [...payLoan.payments, payment], payLoan.penalties)
-
-    setAdded((list) => [...list, payment])
-    setNotice({
-      text: `${formatTzs(input.amount)} recorded for ${payLoan.applicantName}. ${
-        after.state === 'CLOSED'
-          ? 'The loan is fully repaid and now closed.'
-          : `${formatTzs(after.outstanding)} is still outstanding on ${payLoan.loanNo}.`
-      }`,
-      viewId: payment.id,
-    })
-    setTab('all')
-    setPayId(null)
+    return r.ok
   }
 
   const columns: CustomTableColumn<Row>[] = [
@@ -649,33 +634,8 @@ export function PaymentsPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color="green"
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="circle-check" />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.viewId && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    openView(notice.viewId!)
-                    setNotice(null)
-                  }}
-                >
-                  View receipt
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
         {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {stats.map((s) => (
             <StatWidget key={s.label} {...s} />
           ))}
@@ -700,6 +660,11 @@ export function PaymentsPage() {
             </Text>
           </div>
 
+          <PageState
+            loading={loans.isLoading}
+            error={loans.error ? (loans.error instanceof Error ? loans.error.message : 'The payments could not be loaded') : null}
+            onRetry={() => void loans.refetch()}
+          >
           <CustomTable<Row>
             size="md"
             data={tabData[tab]}
@@ -717,6 +682,7 @@ export function PaymentsPage() {
             print
             printTitle="Payments"
           />
+          </PageState>
         </div>
       </div>
 
@@ -799,18 +765,14 @@ export function PaymentsPage() {
         usedReferences={usedReferences}
         onClose={() => setPayId(null)}
         onSubmit={record}
+        receiverName={user?.name ?? 'You'}
+        busy={paying}
       />
 
       <ReminderDialog
         opened={remindOpen}
         views={views}
         onClose={() => setRemindOpen(false)}
-        onSent={(plan) => {
-          setRemindOpen(false)
-          setNotice({
-            text: `Reminders sent: ${plan.upcoming} due soon and ${plan.overdue} overdue. ${plan.emailsSent} emails sent and ${plan.notificationsLogged} notifications logged.`,
-          })
-        }}
       />
 
       <ScheduleDrawer
