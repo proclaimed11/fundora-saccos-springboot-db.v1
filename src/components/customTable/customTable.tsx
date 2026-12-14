@@ -9,6 +9,8 @@
  *   2. {@link FilterButton}: the filter bar beside the search box, one button per filter ("Status: All")
  *   3. {@link CustomTable}: the rows are searched, filtered, sorted and split into pages
  *   4. {@link downloadCsv} / {@link printTable}: export or print what is showing (or what is selected)
+ *   5. {@link useRefreshing}: while any save / create / delete runs, and until the lists it changed have loaded
+ *      again, the rows turn into grey placeholder bars (skeleton); also while the page passes loading
  */
 
 // ==========================================================================================
@@ -17,6 +19,7 @@
 
 import { AppIcon } from '../appIcon'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
+import { useIsFetching, useIsMutating } from '@tanstack/react-query'
 import {
   ActionIcon,
   Button,
@@ -26,6 +29,7 @@ import {
   Menu,
   Modal,
   Popover,
+  Skeleton,
   Stack,
   Text,
   TextInput,
@@ -127,7 +131,10 @@ export type CustomTableProps<T extends object> = {
   /** initial sort, pass null for no initial sorting (keeps your data order) */
   defaultSort?: { accessor: keyof T & string; direction: 'asc' | 'desc' } | null
   onRowClick?: (row: T) => void
+  /** shows placeholder rows (e.g. while the page loads the list) */
   loading?: boolean
+  /** placeholder rows while a change is saved and the data reloads; default on, false turns it off */
+  refreshSkeleton?: boolean
 
   /* empty state */
   noRecordText?: string
@@ -336,6 +343,24 @@ function FolderOpenIcon() {
 
 // #region Filter bar
 
+/** True while a save / create / delete runs anywhere, and until the data it changed has loaded again. */
+function useRefreshing(enabled: boolean) {
+  const mutating = useIsMutating() > 0
+  const fetching = useIsFetching() > 0
+  const [wasMutating, setWasMutating] = useState(false)
+  // a change just finished: keep the placeholders until the reload it started is done
+  const [afterChange, setAfterChange] = useState(false)
+  if (mutating !== wasMutating) {
+    setWasMutating(mutating)
+    if (!mutating) setAfterChange(true)
+  }
+  if (afterChange && !mutating && !fetching) setAfterChange(false)
+  return enabled && (mutating || (afterChange && fetching))
+}
+
+/** How many placeholder rows to show. */
+const SKELETON_ROWS = 5
+
 /**
  * One filter in the toolbar's filter bar: a button reading "Status: All" that opens the filter's options.
  * Once set it turns the theme colour, shows the chosen value ("Status: Approved") and gets an × to clear it.
@@ -472,6 +497,7 @@ export function CustomTable<T extends object>({
   defaultSort,
   onRowClick,
   loading = false,
+  refreshSkeleton = true,
 
   noRecordText = 'No records available',
   noRecordTextFiltered = 'No matching records',
@@ -498,6 +524,9 @@ export function CustomTable<T extends object>({
   const getId = (row: T): unknown => field(row, idAccessor)
 
   const s = SIZES[size]
+  // placeholder rows: while the page loads, or while a change is saved and the list reloads
+  const refreshing = useRefreshing(refreshSkeleton)
+  const showSkeleton = loading || refreshing
 
   /* ---------- filters ---------- */
 
@@ -831,7 +860,17 @@ export function CustomTable<T extends object>({
     </div>
   )
 
-  const selectionProps = selectCheckbox
+  // the placeholder rows and columns: same columns and widths, each cell a grey bar
+  const skeletonRecords = Array.from(
+    { length: Math.min(Math.max(pageRecords.length, 3), SKELETON_ROWS) },
+    (_, n) => ({ [idAccessor]: `__skeleton-${n}` }) as T,
+  )
+  const skeletonColumns: DataTableColumn<T>[] = tableColumns.map((c) => ({
+    ...c,
+    render: () => <Skeleton h={12} radius="sm" w={c.accessor === columns[columns.length - 1]?.accessor ? 24 : '70%'} />,
+  }))
+
+  const selectionProps = selectCheckbox && !showSkeleton
     ? { selectedRecords, onSelectedRecordsChange: setSelectedRecords }
     : {}
 
@@ -916,64 +955,64 @@ export function CustomTable<T extends object>({
           <Group gap="xs">
             {toolbarRight}
 
-            {exportCsv && (
-              <Menu position="bottom-end" shadow="md" width={240}>
-                <Menu.Target>
-                  <Button
-                    // the compact size: shorter, with less padding and smaller icons
-                    size="compact-sm"
-                    variant="default"
-                    disabled={records.length === 0}
-                    leftSection={<AppIcon name="download" size={14} />}
-                    rightSection={<AppIcon name="chevron-down" size={12} />}
-                  >
-                    Export
-                  </Button>
-                </Menu.Target>
-                <Menu.Dropdown>
-                  <Menu.Label>Export as CSV</Menu.Label>
-                  {selectCheckbox && selectedRecords.length > 0 && (
-                    <Menu.Item
-                      leftSection={<AppIcon name="square-check" />}
-                      onClick={() =>
-                        downloadCsv(selectedRecords, columns, `${exportFileName}-selected-${stamp}.csv`)
-                      }
-                    >
-                      Selected rows ({selectedRecords.length})
-                    </Menu.Item>
-                  )}
-                  <Menu.Item
-                    leftSection={<AppIcon name="table" />}
-                    onClick={() => downloadCsv(records, columns, `${exportFileName}-${stamp}.csv`)}
-                  >
-                    All matching rows ({records.length})
-                  </Menu.Item>
-                  {pagination && (
-                    <Menu.Item
-                      leftSection={<AppIcon name="file" />}
-                      onClick={() =>
-                        downloadCsv(pageRecords, columns, `${exportFileName}-page-${page}-${stamp}.csv`)
-                      }
-                    >
-                      Current page ({pageRecords.length})
-                    </Menu.Item>
-                  )}
-                </Menu.Dropdown>
-              </Menu>
-            )}
+            {/* export and print: two small icon buttons joined into one control, each with a tooltip */}
+            {(exportCsv || print) && (
+              <ActionIcon.Group>
+                {exportCsv && (
+                  <Menu position="bottom-end" shadow="md" width={240}>
+                    <Menu.Target>
+                      <Tooltip label="Export CSV" withArrow>
+                        <ActionIcon variant="default" size={30} aria-label="Export CSV" disabled={records.length === 0}>
+                          <AppIcon name="file-down" strokeWidth={1.5} />
+                        </ActionIcon>
+                      </Tooltip>
+                    </Menu.Target>
+                    <Menu.Dropdown>
+                      <Menu.Label>Export as CSV</Menu.Label>
+                      {selectCheckbox && selectedRecords.length > 0 && (
+                        <Menu.Item
+                          leftSection={<AppIcon name="square-check" />}
+                          onClick={() =>
+                            downloadCsv(selectedRecords, columns, `${exportFileName}-selected-${stamp}.csv`)
+                          }
+                        >
+                          Selected rows ({selectedRecords.length})
+                        </Menu.Item>
+                      )}
+                      <Menu.Item
+                        leftSection={<AppIcon name="table" />}
+                        onClick={() => downloadCsv(records, columns, `${exportFileName}-${stamp}.csv`)}
+                      >
+                        All matching rows ({records.length})
+                      </Menu.Item>
+                      {pagination && (
+                        <Menu.Item
+                          leftSection={<AppIcon name="file" />}
+                          onClick={() =>
+                            downloadCsv(pageRecords, columns, `${exportFileName}-page-${page}-${stamp}.csv`)
+                          }
+                        >
+                          Current page ({pageRecords.length})
+                        </Menu.Item>
+                      )}
+                    </Menu.Dropdown>
+                  </Menu>
+                )}
 
-            {print && (
-              <Tooltip label={printLabel} withArrow>
-                <ActionIcon
-                  variant="default"
-                  size={30}
-                  aria-label={printLabel}
-                  disabled={printTargets.length === 0}
-                  onClick={() => printTable(printTargets, columns, printTitle, dateFormat)}
-                >
-                  <AppIcon name="printer" />
-                </ActionIcon>
-              </Tooltip>
+                {print && (
+                  <Tooltip label={printLabel} withArrow>
+                    <ActionIcon
+                      variant="default"
+                      size={30}
+                      aria-label={printLabel}
+                      disabled={printTargets.length === 0}
+                      onClick={() => printTable(printTargets, columns, printTitle, dateFormat)}
+                    >
+                      <AppIcon name="printer" strokeWidth={1.5} />
+                    </ActionIcon>
+                  </Tooltip>
+                )}
+              </ActionIcon.Group>
             )}
           </Group>
         </Group>
@@ -1039,10 +1078,9 @@ export function CustomTable<T extends object>({
         rowBorderColor="#e9ecef"
         noRecordsText={isFiltered ? noRecordTextFiltered : noRecordText}
         noRecordsIcon={noRecordIcon ?? <FolderOpenIcon />}
-        minHeight={records.length === 0 ? 200 : undefined}
+        minHeight={records.length === 0 && !showSkeleton ? 200 : undefined}
         maxHeight={maxHeight}
         paginationSize={s.pagination}
-        fetching={loading}
         // when the table is wider than the screen and scrolls sideways, the last column (usually the row
         // actions) stays in place and the other columns slide under it, with a soft shadow on its edge
         pinLastColumn
@@ -1063,8 +1101,8 @@ export function CustomTable<T extends object>({
           },
         }}
         idAccessor={idAccessor}
-        records={pageRecords}
-        columns={tableColumns}
+        records={showSkeleton ? skeletonRecords : pageRecords}
+        columns={showSkeleton ? skeletonColumns : tableColumns}
         sortStatus={sortStatus}
         onSortStatusChange={setSortStatus}
         sortIcons={SORT_ICONS}
@@ -1075,9 +1113,9 @@ export function CustomTable<T extends object>({
             ? 'cursor-pointer transition-colors hover:bg-gray-50 active:bg-gray-100'
             : undefined
         }
-        onRowClick={onRowClick ? ({ record }) => onRowClick(record) : undefined}
+        onRowClick={onRowClick && !showSkeleton ? ({ record }) => onRowClick(record) : undefined}
         rowExpansion={
-          collapsible
+          collapsible && !showSkeleton
             ? {
                 trigger: 'never', // only the chevron button expands a row
                 allowMultiple: expandMultiple,

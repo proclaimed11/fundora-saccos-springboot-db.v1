@@ -1,10 +1,10 @@
 import { AppIcon } from '../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Badge, Text, Tooltip } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import type { Applicant } from './applicantsData'
 import { PageState } from '../../components/pageState'
@@ -64,9 +64,10 @@ export function KycReview() {
     }
   })
 
-  const stats = [
-    { label: 'Awaiting review', value: rows.length, icon: 'contact-round', color: '#e08a1e' },
-    { label: 'Waiting over 7 days', value: rows.filter((r) => r.waiting > 7).length, icon: 'clock', color: '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Awaiting review', value: rows.length, tone: 'pending' },
+    { label: 'Waiting over 7 days', value: rows.filter((r) => r.waiting > 7).length, tone: 'bad' },
   ]
 
   // one value per cell: each detail has its own column instead of a second line under another value
@@ -185,13 +186,11 @@ export function KycReview() {
     >
 
       <PageState loading={isLoading} error={error?.message ?? null} onRetry={() => void refetch()}>
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-        {stats.map((s) => (
-          <StatWidget key={s.label} {...s} />
-        ))}
-      </div>
 
-      <div className="mt-4 rounded-md bg-white p-4 shadow-[0_10px_30px_rgba(76,87,125,0.12)]">
+      <div className="rounded-md bg-white p-4 shadow-[0_10px_30px_rgba(76,87,125,0.12)]">
+        <div className="mb-3">
+          <TableTotals items={totals} />
+        </div>
         <CustomTable<Row>
           size="md"
           data={rows}

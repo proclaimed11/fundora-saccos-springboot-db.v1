@@ -4,7 +4,7 @@ import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
+import { CustomTabs } from '../../components/customTabs'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { formatTzs } from '../../utils/format'
 import { ContractConfirmDialog, SignedContractDialog } from './contractDialogs'
@@ -898,30 +898,18 @@ export function ContractsPage() {
           </Alert>
         )}
 
-        {/* the pipeline: counts and filters in one, click a card to filter the table */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          {STAGES.map((s) => (
-            <div key={s.key} className={`rounded-md transition ${filter === s.key ? 'ring-2 ring-brand' : ''}`}>
-              <StatWidget
-                value={counts[s.key]}
-                label={s.label}
-                icon={s.icon}
-                color={s.color}
-              />
-            </div>
-          ))}
-        </div>
-
-        {/* the table */}
+        {/* the table; the pipeline stages are its tabs (they replace the stage cards), each with its count */}
         <div className={`${CARD} p-4`}>
-          {/* no title line above the table; when a stage card filters it, this button clears the filter */}
-          {filter !== 'ALL' && (
-            <div className="mb-3 flex justify-end">
-              <Button size="compact-xs" variant="subtle" color="gray" onClick={() => setFilter('ALL')}>
-                Show all stages
-              </Button>
-            </div>
-          )}
+          <CustomTabs
+            ariaLabel="Contract stages"
+            className="mb-3 w-fit max-w-full p-0"
+            value={filter}
+            onChange={(value) => setFilter(value as Stage | 'ALL')}
+            tabs={[
+              { value: 'ALL', label: `All (${items.length})` },
+              ...STAGES.map((st) => ({ value: st.key, label: `${st.label} (${counts[st.key]})` })),
+            ]}
+          />
 
           {/* the applications or contracts could not be read */}
           {loadError && (

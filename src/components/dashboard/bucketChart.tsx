@@ -4,6 +4,10 @@ import type { EChartsOption } from 'echarts'
 import { ChartCard } from '../chartCard'
 import { formatTzs } from '../../utils/format'
 
+// the app's own font (Source Sans 3, set on <body> by the theme), so the chart text matches the rest of the page;
+// ECharts draws on a canvas and would otherwise use its own default font
+const appFont = () => (typeof document === 'undefined' ? 'sans-serif' : getComputedStyle(document.body).fontFamily)
+
 export type Bucket = { label: string; count: number; amount: number; color: string }
 
 const compact = (n: number) =>
@@ -30,8 +34,10 @@ type BucketChartProps = {
 }
 
 export function BucketChart({ title, subtitle, buckets, footer }: BucketChartProps) {
+  const font = appFont()
   const option: EChartsOption = {
     animationDuration: 350,
+    textStyle: { fontFamily: font },
     grid: { top: 12, right: 12, bottom: 36, left: 48 },
     tooltip: {
       trigger: 'item',
@@ -48,7 +54,7 @@ export function BucketChart({ title, subtitle, buckets, footer }: BucketChartPro
       borderColor: '#e9ecef',
       borderWidth: 1,
       padding: [8, 12],
-      textStyle: { fontSize: 12 },
+      textStyle: { fontSize: 12, fontFamily: font },
       extraCssText: 'box-shadow: 0 4px 12px rgba(0,0,0,0.12); border-radius: 6px;',
     },
     xAxis: {

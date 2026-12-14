@@ -1,4 +1,5 @@
 import { AppIcon } from '../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
@@ -6,7 +7,6 @@ import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Modal, Skeleton, Text, 
 import { useQuery } from '@tanstack/react-query'
 import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { PageState } from '../../components/pageState'
@@ -623,13 +623,11 @@ export function ApprovalsPage() {
 
   const tabData: Record<TabKey, Row[]> = { awaiting, mine, decided, all: queue }
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Awaiting Approval', value: awaiting.length, icon: 'hourglass', color: '#e08a1e' },
-    { label: 'Needs My Decision', value: mine.length, icon: 'gavel', color: '#8e44ad' },
-    { label: `Waiting Over ${LATE_AFTER_DAYS} Days`, value: awaiting.filter((r) => waitingDays(r) > LATE_AFTER_DAYS).length, icon: 'clock', color: '#0077b5' },
-    { label: 'Approved', value: rows.filter((r) => r.approved).length, icon: 'circle-check', color: 'var(--app-brand)' },
-    { label: 'Rejected', value: rows.filter((r) => r.rejected).length, icon: 'circle-x', color: '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: `Waiting over ${LATE_AFTER_DAYS} days`, value: awaiting.filter((r) => waitingDays(r) > LATE_AFTER_DAYS).length, tone: 'bad' },
+    { label: 'Approved', value: rows.filter((r) => r.approved).length, tone: 'good' },
+    { label: 'Rejected', value: rows.filter((r) => r.rejected).length, tone: 'bad' },
   ]
 
   // /loan-approvals?review=3 opens the review drawer for application 3
@@ -797,27 +795,24 @@ export function ApprovalsPage() {
         }}
       >
         <div className="space-y-4">
-          {/* row 1: key numbers */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-            {stats.map((s) => (
-              <StatWidget key={s.label} {...s} />
-            ))}
-          </div>
 
-          {/* row 2: table in a plain card */}
+          {/* the table in a plain card; the key figures sit beside the tabs */}
           <div className={`${CARD} p-4`}>
-            <CustomTabs
-              ariaLabel="Approval filters"
-              className="mb-3 w-fit p-0"
-              value={tab}
-              onChange={(value) => setTab(value as TabKey)}
-              tabs={[
-                { value: 'awaiting', label: `Awaiting decision (${awaiting.length})` },
-                { value: 'mine', label: `Needs my decision (${mine.length})` },
-                { value: 'decided', label: `Decided (${decided.length})` },
-                { value: 'all', label: `All (${queue.length})` },
-              ]}
-            />
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+              <CustomTabs
+                ariaLabel="Approval filters"
+                className="w-fit p-0"
+                value={tab}
+                onChange={(value) => setTab(value as TabKey)}
+                tabs={[
+                  { value: 'awaiting', label: `Awaiting decision (${awaiting.length})` },
+                  { value: 'mine', label: `Needs my decision (${mine.length})` },
+                  { value: 'decided', label: `Decided (${decided.length})` },
+                  { value: 'all', label: `All (${queue.length})` },
+                ]}
+              />
+              <TableTotals items={totals} />
+            </div>
 
             <CustomTable<Row>
               size="md"

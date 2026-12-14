@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import {
@@ -15,7 +16,6 @@ import {
 } from '@mantine/core'
 import { AppIcon } from '../../components/appIcon'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
@@ -450,12 +450,11 @@ export function PaymentsPage() {
 
   const pastDue = views.reduce((t, v) => t + v.overdueAmount, 0)
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Collected Today', value: formatTzs(sum(todayRows)), icon: 'banknote', color: '#45bdfc' },
-    { label: 'Collected This Month', value: formatTzs(sum(monthRows)), icon: 'calendar-check', color: 'var(--app-brand)' },
-    { label: 'Payments This Month', value: monthRows.length, icon: 'credit-card', color: '#8e44ad' },
-    { label: 'Past Due To Collect', value: formatTzs(pastDue), icon: 'clock', color: '#e08a1e' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Collected today', value: sum(todayRows), money: true, tone: 'good' },
+    { label: 'Collected this month', value: sum(monthRows), money: true, tone: 'good' },
+    { label: 'Past due', value: pastDue, money: true, tone: 'bad' },
   ]
 
   // /payments?view=101 opens the receipt for payment 101
@@ -634,14 +633,8 @@ export function PaymentsPage() {
       }
     >
       <div className="space-y-4">
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
-        {/* row 2: table in a plain card */}
+        {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <CustomTabs
@@ -655,9 +648,7 @@ export function PaymentsPage() {
                 { value: 'month', label: `This month (${monthRows.length})` },
               ]}
             />
-            <Text size="xs" c="dimmed">
-              Total shown {formatTzs(sum(tabData[tab]))}
-            </Text>
+            <TableTotals items={totals} />
           </div>
 
           <PageState

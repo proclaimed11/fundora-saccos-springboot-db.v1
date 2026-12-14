@@ -467,8 +467,9 @@ export function DashboardHeader({
               </Text>
 
               {subtitle && (
-                // the page subtitle: 14.5px on a fixed 22px line, 4px under the title, drawn 5px higher like the title
-                <Text size="14.5px" c="dimmed" mt={4} className="relative -top-[5px] truncate leading-[22px]">
+                // the page subtitle: 14.5px on a fixed 22px line, 4px under the title, drawn 7px higher (2px closer to
+                // the title than the title's own 5px lift); relative, so nothing else on the header moves
+                <Text size="14.5px" c="dimmed" mt={4} className="relative -top-[7px] truncate leading-[22px]">
                   {subtitle}
                 </Text>
               )}
@@ -483,7 +484,7 @@ export function DashboardHeader({
           </div>
 
           <div className="flex-1 bg-white">
-            <main className={`relative z-10 px-4 pb-4 ${overlap ? '-mt-8' : 'mt-4'}`}>
+            <main className={`relative z-10 px-4 pb-4 ${overlap ? '-mt-10' : 'mt-2'}`}>
               {children}
             </main>
           </div>

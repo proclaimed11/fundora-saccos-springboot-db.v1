@@ -1,8 +1,8 @@
 import { AppIcon } from '../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
 import { Alert, Badge, Button } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { PageState } from '../../components/pageState'
 import { useNavigate } from 'react-router-dom'
@@ -41,13 +41,11 @@ export function Applicants() {
 
   const count = (s: ApplicantStatus) => data.filter((a) => a.status === s).length
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Total Applicants', value: data.length, icon: 'users', color: '#45bdfc' },
-    { label: 'Pending OTP', value: count('PENDING_OTP'), icon: 'hourglass', color: '#8e44ad' },
-    { label: 'Pending KYC', value: count('PENDING_KYC'), icon: 'contact-round', color: '#e08a1e' },
-    { label: 'KYC Approved', value: count('KYC_APPROVED'), icon: 'circle-check', color: 'var(--app-brand)' },
-    { label: 'Rejected', value: count('REJECTED'), icon: 'circle-x', color: '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Pending KYC', value: count('PENDING_KYC'), tone: 'pending' },
+    { label: 'KYC approved', value: count('KYC_APPROVED'), tone: 'good' },
+    { label: 'Rejected', value: count('REJECTED'), tone: 'bad' },
   ]
 
   // one value per cell: each detail has its own column instead of a second line under another value
@@ -113,20 +111,17 @@ export function Applicants() {
       }
     >
       <PageState loading={isLoading} error={error?.message ?? null} onRetry={() => void refetch()}>
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
         {/* row 2: table in a plain card, no heading */}
-        <div className="mt-4 rounded-md bg-white p-4 shadow-[0_10px_30px_rgba(76,87,125,0.12)]">
+        <div className="rounded-md bg-white p-4 shadow-[0_10px_30px_rgba(76,87,125,0.12)]">
           {deleteError && (
             <Alert color="red" variant="light" withCloseButton onClose={() => setDeleteError(null)} mb="sm">
               {deleteError}
             </Alert>
           )}
+          <div className="mb-3">
+            <TableTotals items={totals} />
+          </div>
           <CustomTable<Applicant>
             size="md"
             data={data}

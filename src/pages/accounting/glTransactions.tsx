@@ -1,11 +1,11 @@
 import { AppIcon } from '../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { notifications, type NotificationData } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
@@ -220,7 +220,6 @@ export function GlTransactionsPage() {
   const totalDebit = allEntries.filter((e) => e.entryType === 'DEBIT').reduce((s, e) => s + e.amount, 0)
   const totalCredit = allEntries.filter((e) => e.entryType === 'CREDIT').reduce((s, e) => s + e.amount, 0)
   const balanced = totalDebit === totalCredit
-  const thisMonth = all.filter((t) => dayjs(t.date).isSame(dayjs(), 'month'))
 
   // the trial balance covers the same ledger
   const trialRows: TrialBalanceRow[] = trialBalanceFor(all).sort((a, b) => a.accountCode.localeCompare(b.accountCode))
@@ -228,12 +227,10 @@ export function GlTransactionsPage() {
   // disbursements that were recorded but not posted to the ledger yet
   const pending = ledger.pending
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Transactions Posted', value: all.length, icon: 'book', color: '#45bdfc' },
-    { label: 'Posted This Month', value: thisMonth.length, icon: 'calendar-check', color: '#0077b5' },
-    { label: 'Total Posted', value: formatTzs(totalDebit), icon: 'banknote', color: '#8e44ad' },
-    { label: 'Trial Balance', value: balanced ? 'Balanced' : 'Not balanced', icon: 'scale', color: balanced ? 'var(--app-brand)' : '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Total posted', value: totalDebit, money: true },
+    { label: 'Trial balance', value: balanced ? 'Balanced' : 'Not balanced', tone: balanced ? 'good' : 'bad' },
   ]
 
   const clearFilters = () => update({ account: null })
@@ -433,14 +430,8 @@ export function GlTransactionsPage() {
           </Alert>
         )}
 
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
-        {/* row 2: table in a plain card */}
+        {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <CustomTabs
@@ -453,6 +444,7 @@ export function GlTransactionsPage() {
                 { value: 'trial', label: `Trial balance (${trialRows.length})` },
               ]}
             />
+            <TableTotals items={totals} />
 
             {tab === 'transactions' && accountFilter && (
               <Button size="compact-xs" variant="subtle" color="gray" onClick={clearFilters}>

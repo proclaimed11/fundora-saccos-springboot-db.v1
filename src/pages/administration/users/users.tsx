@@ -1,11 +1,11 @@
 import { AppIcon } from '../../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { useMemo, useState } from 'react'
 import { notifications } from '@mantine/notifications'
 import { useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { StatWidget } from '../../../components/statsWidgets'
 import { PageState } from '../../../components/pageState'
 import { CustomTable, type CustomTableColumn } from '../../../components/customTable/customTable'
 import { CustomTabs } from '../../../components/customTabs'
@@ -17,7 +17,6 @@ import { ResetPasswordDialog, UserDialog, type UserInput } from './userDialogs'
 import { ROLE_STYLE, activityFor, roleStyle, type User } from './usersData'
 import { usePageAccess } from '../../auth/usePageAccess'
 import { Can } from '../../auth/requirePermission'
-import { useMinPasswordLength } from '../../../api/security'
 
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
@@ -214,7 +213,6 @@ export function UsersPage() {
 
   const usersQuery = useApiUsers()
   const rolesQuery = useApiRoles()
-  const minLength = useMinPasswordLength()
   const { create, update, remove } = useUserMutations()
 
   const [tab, setTab] = useState<TabKey>('all')
@@ -238,12 +236,9 @@ export function UsersPage() {
   const noRole = users.filter((u) => !u.role)
   const tabData: Record<TabKey, User[]> = { all: users, active, inactive }
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Total Users', value: users.length, icon: 'users', color: '#45bdfc' },
-    { label: 'Active Users', value: active.length, icon: 'circle-check', color: 'var(--app-brand)' },
-    { label: 'Inactive Users', value: inactive.length, icon: 'circle-x', color: '#ef4444' },
-    { label: 'Two-factor On', value: users.filter((u) => u.twoFactor).length, icon: 'shield', color: '#8e44ad' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Two-factor on', value: users.filter((u) => u.twoFactor).length, tone: 'good' },
   ]
 
   const isMe = (u: User) => !!me && u.username === me.username
@@ -558,14 +553,8 @@ export function UsersPage() {
             </Alert>
           )}
 
-          {/* row 1: key numbers */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-            {stats.map((s) => (
-              <StatWidget key={s.label} {...s} />
-            ))}
-          </div>
 
-          {/* row 2: table in a plain card */}
+          {/* the table in a plain card; the key figures sit beside the tabs */}
           <div className={`${CARD} p-4`}>
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
               <CustomTabs
@@ -579,9 +568,7 @@ export function UsersPage() {
                   { value: 'inactive', label: `Inactive (${inactive.length})` },
                 ]}
               />
-              <Text size="xs" c="dimmed">
-                Passwords must have at least {minLength} characters
-              </Text>
+              <TableTotals items={totals} />
             </div>
 
             <CustomTable<User>

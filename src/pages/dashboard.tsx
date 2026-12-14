@@ -10,16 +10,12 @@ import { formatTzs } from '../utils/format'
 import { useAppTheme } from '../theme/themeContext'
 import { useAuth } from '../auth/authContext'
 import { useRoles } from './administration/roles/rolesContext'
-import {
-  LOANS,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  viewOf,
-} from './loans/loanApplicationsData'
+import type { LoanView } from './loans/loanApplicationsData'
 import { useApplicants, usePendingKycSince } from '../api/applicants'
 import { useAwaitingApprovals } from '../api/loanApplications'
-import { SAMPLE_ACCOUNTS } from './accounting/accountingData'
-import { SAMPLE_CASES } from './collections/collectionsData'
+import { useLoanViews } from '../api/loans'
+import { useChartOfAccounts } from '../api/chartOfAccounts'
+import { useAgingReport, useNplReport, usePortfolioSummary } from '../api/reports'
 import { HomeFallback } from '../components/dashboard/homeFallback'
 import { QuickActions } from '../components/dashboard/quickActions'
 
@@ -44,31 +40,69 @@ const SIDE_COLS: Record<number, string> = {
 const shortTzs = (n: number) =>
   `TZS ${new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)}`
 
-/* ---------- key numbers, built from the same sample data as their pages ---------- */
+/* ---------- key numbers, worked out from the real loans (the same data as the Loans and Payments pages) ---------- */
 
-const views = LOANS.map((l) => viewOf(l, SAMPLE_PAYMENTS, SAMPLE_PENALTIES))
-const openLoans = views.filter((v) => v.state !== 'CLOSED')
+const sumOf = <T,>(items: T[], f: (x: T) => number) => items.reduce((t, x) => t + f(x), 0)
+const today = () => dayjs().startOf('day')
+// days from today: 0 = today, 1 = tomorrow, -1 = yesterday
+const fromToday = (date: string) => dayjs(date).startOf('day').diff(today(), 'day')
 
-const totalOutstanding = openLoans.reduce((s, v) => s + v.outstanding, 0)
-const atRisk = openLoans.filter((v) => v.overdueDays > 0).reduce((s, v) => s + v.outstanding, 0)
-const parPercent = totalOutstanding > 0 ? (atRisk / totalOutstanding) * 100 : 0
+// percent change; none when there is nothing to compare with
+const pctChange = (current: number, previous: number) =>
+  previous > 0 ? Math.round(((current - previous) / previous) * 10000) / 100 : undefined
 
-// installments that fall due in the next 7 days
-const dueThisWeek = openLoans
-  .flatMap((v) => v.installments)
-  .filter((s) => {
-    const days = dayjs(s.dueDate).startOf('day').diff(dayjs().startOf('day'), 'day')
-    return s.outstanding > 0 && days >= 0 && days <= 7
-  })
-  .reduce((s, i) => s + i.outstanding, 0)
+function keyNumbers(views: LoanView[]) {
+  const open = views.filter((v) => v.state !== 'CLOSED')
+  const installments = open.flatMap((v) => v.installments)
+  const payments = views.flatMap((v) => v.payments)
+  const penalties = views.flatMap((v) => v.penalties)
 
-const todayDate = dayjs().format('YYYY-MM-DD')
-const collectedToday = SAMPLE_PAYMENTS.filter((p) => p.date === todayDate).reduce((s, p) => s + p.amount, 0)
+  const totalOutstanding = sumOf(views, (v) => v.outstanding)
+  // 30 days ago: add back what was paid since, take away the loans and penalties added since
+  const inLast30 = (date: string) => fromToday(date) > -30 && fromToday(date) <= 0
+  const outstanding30DaysAgo =
+    totalOutstanding +
+    sumOf(payments.filter((p) => inLast30(p.date)), (p) => p.amount) -
+    sumOf(views.filter((v) => inLast30(v.disbursed)), (v) => sumOf(v.installments, (s) => s.principalDue + s.interestDue)) -
+    sumOf(penalties.filter((p) => inLast30(p.date)), (p) => p.amount)
 
-// cash on hand plus the bank and mobile money accounts
-const cashAvailable = SAMPLE_ACCOUNTS.filter((a) =>
-  ['CASH', 'BANK_CRDB', 'BANK_NMB', 'MPESA'].includes(a.accountCode),
-).reduce((s, a) => s + a.currentBalance, 0)
+  const atRisk = sumOf(open.filter((v) => v.overdueDays > 0), (v) => v.outstanding)
+  const parPercent = totalOutstanding > 0 ? (atRisk / totalOutstanding) * 100 : 0
+
+  // still owed on installments due in the next 7 days
+  const dueThisWeek = sumOf(
+    installments.filter((s) => s.outstanding > 0 && fromToday(s.dueDate) >= 0 && fromToday(s.dueDate) <= 7),
+    (s) => s.outstanding,
+  )
+  // the arrow compares the scheduled amounts: the next 7 days against the last 7 days
+  const scheduled = (from: number, to: number) =>
+    sumOf(
+      installments.filter((s) => fromToday(s.dueDate) >= from && fromToday(s.dueDate) <= to),
+      (s) => s.principalDue + s.interestDue,
+    )
+
+  const collectedOn = (offset: number) => sumOf(payments.filter((p) => fromToday(p.date) === offset), (p) => p.amount)
+
+  return {
+    totalOutstanding,
+    outstandingChange: pctChange(totalOutstanding, outstanding30DaysAgo),
+    parPercent,
+    dueThisWeek,
+    dueChange: pctChange(scheduled(0, 7), scheduled(-7, -1)),
+    collectedToday: collectedOn(0),
+    collectedChange: pctChange(collectedOn(0), collectedOn(-1)),
+  }
+}
+
+// the last 6 months: principal paid out (by disbursement date) and repayments received (by payment date)
+function monthlyTrend(views: LoanView[]): TrendPoint[] {
+  const payments = views.flatMap((v) => v.payments)
+  return Array.from({ length: 6 }, (_, i) => dayjs().subtract(5 - i, 'month')).map((m) => ({
+    month: m.format('MMM'),
+    disbursed: sumOf(views.filter((v) => dayjs(v.disbursed).isSame(m, 'month')), (v) => v.principal),
+    collected: sumOf(payments.filter((p) => dayjs(p.date).isSame(m, 'month')), (p) => p.amount),
+  }))
+}
 
 // each number belongs to a dashboard widget, the Roles page decides who sees which widget
 type DashStat = {
@@ -84,33 +118,11 @@ type DashStat = {
   trend?: 'up-good' | 'up-bad'
 }
 
-// SAMPLE ONLY: replaced by GET /api/dashboard in a later step
-// here `color` is the icon color
-const stats: DashStat[] = [
-  { widget: 'loan-book', label: 'Total Outstanding', value: formatTzs(totalOutstanding), miniLabel: 'TZS', icon: 'scale', color: '#8e44ad', change: 3.75, changeLabel: 'vs Sep 1 - Sep 30' },
-  { widget: 'cash', label: 'Cash Available', value: formatTzs(cashAvailable), miniLabel: 'TZS', icon: 'landmark', color: '#45bdfc', change: 0.77, changeLabel: 'vs Sep 1 - Sep 30' },
-  { widget: 'collections', label: 'Due This Week', value: formatTzs(dueThisWeek), miniLabel: 'TZS', icon: 'calendar-days', color: '#e08a1e', change: -0.89, changeLabel: 'vs Sep 1 - Sep 30' },
-  { widget: 'collections', label: 'Collected Today', value: formatTzs(collectedToday), miniLabel: 'TZS', icon: 'banknote', color: 'var(--app-brand)', change: 3.22, changeLabel: 'vs Sep 1 - Sep 30' },
-  { widget: 'loan-book', label: 'Portfolio At Risk', value: `${parPercent.toFixed(1)}%`, icon: 'triangle-alert', color: '#ef4444', change: 0.35, changeLabel: 'vs Sep 1 - Sep 30', trend: 'up-bad' },
-]
-
-// SAMPLE ONLY: no endpoint in the API doc returns this yet
-const trend: TrendPoint[] = [
-  { month: 'May', disbursed: 800000, collected: 120000 },
-  { month: 'Jun', disbursed: 1200000, collected: 260000 },
-  { month: 'Jul', disbursed: 900000, collected: 340000 },
-  { month: 'Aug', disbursed: 1500000, collected: 410000 },
-  { month: 'Sep', disbursed: 1100000, collected: 520000 },
-  { month: 'Oct', disbursed: 1400000, collected: 178525 },
-]
-
-// sample data from /api/reports/collections-aging
-const agingBuckets: Bucket[] = [
-  { label: '1-30 days', count: 1, amount: 120000, color: '#eab308' },
-  { label: '31-60 days', count: 0, amount: 0, color: '#f97316' },
-  { label: '61-90 days', count: 0, amount: 0, color: '#ef4444' },
-  { label: '90+ days', count: 1, amount: 250000, color: '#991b1b' },
-]
+// the colours of the report buckets, by position (mildest first)
+const AGING_COLORS = ['#eab308', '#f97316', '#ef4444', '#991b1b']
+const NPL_COLORS: Record<string, string> = { WATCH: '#eab308', SUBSTANDARD: '#f97316', DOUBTFUL: '#ef4444', LOSS: '#991b1b' }
+// CURRENT -> Current
+const titleCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
 /* ---------- the work queues, built from the same sample data as their pages ---------- */
 
@@ -124,11 +136,55 @@ const waiting = (n: number) => (n <= 0 ? 'today' : n === 1 ? '1 day' : `${n} day
 type Queue = { row: QueueRow; days: number }
 const oldestFirst = (list: Queue[]) => [...list].sort((a, b) => b.days - a.days).map((q) => q.row)
 
-const overdueCollectionsQueue: Queue[] = views
-  .filter((loan) => loan.state === 'OVERDUE' && loan.overdueAmount > 0)
-  .map((loan) => {
-    const openCase = SAMPLE_CASES.find((collectionCase) => collectionCase.loanId === loan.id && collectionCase.status === 'OPEN')
-    return {
+export function Dashboard() {
+  const { surfaceColors } = useAppTheme()
+  const { user } = useAuth()
+  const { can } = useRoles()
+
+  // the dashboard is open to everyone, each widget needs its own permission (set on the Roles page)
+  const show = (widget: string) => can('dashboard', 'view', widget)
+
+  // every disbursed loan with its schedule, payments and penalties (GET /api/loans, /api/payments...)
+  const { views } = useLoanViews()
+  const n = keyNumbers(views)
+  const trend = monthlyTrend(views)
+
+  // cash available: the balances of the company's money accounts (cash, bank, mobile money) in the chart of accounts
+  const cashAvailable = sumOf(
+    (useChartOfAccounts().data ?? []).filter((a) => a.paymentMethod),
+    (a) => a.currentBalance,
+  )
+
+  // here `color` is the icon color; the arrows are left out where there is nothing fair to compare with
+  const stats: DashStat[] = [
+    { widget: 'loan-book', label: 'Total Outstanding', value: formatTzs(n.totalOutstanding), miniLabel: 'TZS', icon: 'scale', color: '#8e44ad', change: n.outstandingChange, changeLabel: 'vs 30 days ago' },
+    { widget: 'cash', label: 'Cash Available', value: formatTzs(cashAvailable), miniLabel: 'TZS', icon: 'landmark', color: '#45bdfc' },
+    { widget: 'collections', label: 'Due This Week', value: formatTzs(n.dueThisWeek), miniLabel: 'TZS', icon: 'calendar-days', color: '#e08a1e', change: n.dueChange, changeLabel: 'vs the last 7 days' },
+    { widget: 'collections', label: 'Collected Today', value: formatTzs(n.collectedToday), miniLabel: 'TZS', icon: 'banknote', color: 'var(--app-brand)', change: n.collectedChange, changeLabel: 'vs yesterday' },
+    { widget: 'loan-book', label: 'Portfolio At Risk', value: `${n.parPercent.toFixed(1)}%`, icon: 'triangle-alert', color: '#ef4444', trend: 'up-bad' },
+  ]
+
+  // GET /api/reports/portfolio-summary, /npl and /collections-aging
+  const portfolio = usePortfolioSummary().data
+  const npl = useNplReport().data
+  const aging = useAgingReport().data
+  const nplBuckets: Bucket[] = (npl?.buckets ?? []).map((b) => ({
+    label: titleCase(b.label),
+    count: b.count,
+    amount: b.amount,
+    color: NPL_COLORS[b.label.toUpperCase()] ?? surfaceColors.primary,
+  }))
+  const agingBuckets: Bucket[] = (aging?.buckets ?? []).map((b, i) => ({
+    label: b.label,
+    count: b.count,
+    amount: b.amount,
+    color: AGING_COLORS[Math.min(i, AGING_COLORS.length - 1)],
+  }))
+
+  // overdue loans to follow up, opened on the loan's profile (collection cases are still sample data)
+  const overdueCollectionsQueue: Queue[] = views
+    .filter((loan) => loan.state === 'OVERDUE' && loan.overdueAmount > 0)
+    .map((loan) => ({
       days: loan.overdueDays,
       row: {
         id: loan.id,
@@ -137,18 +193,9 @@ const overdueCollectionsQueue: Queue[] = views
         value: formatTzs(loan.overdueAmount),
         valueSub: `${loan.overdueDays} days overdue`,
         late: true,
-        to: openCase ? `/collection-cases?case=${openCase.id}` : `/loans/${loan.id}`,
+        to: `/loans/${loan.id}`,
       },
-    }
-  })
-
-export function Dashboard() {
-  const { surfaceColors } = useAppTheme()
-  const { user } = useAuth()
-  const { can } = useRoles()
-
-  // the dashboard is open to everyone, each widget needs its own permission (set on the Roles page)
-  const show = (widget: string) => can('dashboard', 'view', widget)
+    }))
 
   // GET /api/applicants: the applicants waiting for a KYC decision, the same list as the KYC Review page.
   // Waiting counts from the day the code was verified (status history), the registration day until it loads.
@@ -192,15 +239,6 @@ export function Dashboard() {
       }
     }),
   )
-
-  // sample data from /api/reports/npl
-  const nplBuckets: Bucket[] = [
-    { label: 'Current', count: 2, amount: 1000000, color: surfaceColors.primary },
-    { label: 'Watch', count: 0, amount: 0, color: '#eab308' },
-    { label: 'Substandard', count: 0, amount: 0, color: '#f97316' },
-    { label: 'Doubtful', count: 1, amount: 250000, color: '#ef4444' },
-    { label: 'Loss', count: 0, amount: 0, color: '#991b1b' },
-  ]
 
   const visibleStats = stats.filter((s) => show(s.widget))
 
@@ -336,7 +374,7 @@ export function Dashboard() {
 
               {(showStatus || showNpl) && (
                 <div className={`grid gap-4 ${showStatus && showNpl ? 'md:grid-cols-2' : ''}`}>
-                  {showStatus && <LoansByStatus data={{ ACTIVE: 3, CLOSED: 1, WRITTEN_OFF: 1 }} />}
+                  {showStatus && <LoansByStatus data={portfolio?.loansByStatus ?? {}} />}
                   {showNpl && (
                     <BucketChart
                       title="NPL Classification"
@@ -345,7 +383,7 @@ export function Dashboard() {
                       footer={
                         <>
                           <Text size="sm" c="dimmed">NPL ratio</Text>
-                          <Text size="sm" fw={600}>20.0%</Text>
+                          <Text size="sm" fw={600}>{(npl?.nplRatioPercent ?? 0).toFixed(1)}%</Text>
                         </>
                       }
                     />
@@ -373,7 +411,7 @@ export function Dashboard() {
                   footer={
                     <>
                       <Text size="sm" c="dimmed">Total overdue</Text>
-                      <Text size="sm" fw={600}>{formatTzs(370000)}</Text>
+                      <Text size="sm" fw={600}>{formatTzs(aging?.totalOverdueAmount ?? 0)}</Text>
                     </>
                   }
                 />

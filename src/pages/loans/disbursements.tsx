@@ -1,10 +1,10 @@
 import { AppIcon } from '../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { StatWidget } from '../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
@@ -412,13 +412,11 @@ export function DisbursementsPage() {
 
   const sum = (list: Row[]) => list.reduce((s, r) => s + r.requestedAmount, 0)
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Pending Disbursement', value: pending.length, icon: 'hourglass', color: '#e08a1e' },
-    { label: 'Disbursed', value: disbursed.length, icon: 'banknote', color: 'var(--app-brand)' },
-    { label: 'Recorded Today', value: todayRows.length, icon: 'calendar-check', color: '#0077b5' },
-    { label: 'Ledger Posting Pending', value: glPending.length, icon: 'arrow-left-right', color: '#8e44ad' },
-    { label: `Waiting Over ${LATE_AFTER_DAYS} Days`, value: late.length, icon: 'clock', color: '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'To disburse', value: sum(pending), money: true, tone: 'pending' },
+    { label: 'Disbursed today', value: sum(todayRows), money: true, tone: 'good' },
+    { label: `Waiting over ${LATE_AFTER_DAYS} days`, value: late.length, tone: 'bad' },
   ]
 
   // /loan-disbursements?view=1 opens the details drawer for application 1
@@ -714,14 +712,8 @@ export function DisbursementsPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Disbursements' }]}
     >
       <div className="space-y-4">
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-5">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
-        {/* row 2: table in a plain card */}
+        {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <CustomTabs
@@ -736,9 +728,7 @@ export function DisbursementsPage() {
                 { value: 'all', label: `All (${rows.length})` },
               ]}
             />
-            <Text size="xs" c="dimmed">
-              To disburse {formatTzs(sum(pending))} · Disbursed today {formatTzs(sum(todayRows))}
-            </Text>
+            <TableTotals items={totals} />
           </div>
 
           <CustomTable<Row>

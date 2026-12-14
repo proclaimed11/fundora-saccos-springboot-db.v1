@@ -1,10 +1,10 @@
 import { AppIcon } from '../../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { StatWidget } from '../../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../../components/customTable/customTable'
 import { CustomTabs } from '../../../components/customTabs'
 import { PageState } from '../../../components/pageState'
@@ -211,15 +211,12 @@ export function AuditPage() {
   const people = new Set(rows.filter((r) => r.userId !== null).map((r) => r.userId)).size
   // the totals come from /api/audit-logs/summary, the rows are the fallback while it loads or if it fails
   const summary = summaryQuery.data
-  const total = summary?.totalLogs ?? rows.length
   const deletions = summary ? countOf(summary.byAction, 'DELETE') : rows.filter((r) => r.action === 'DELETE').length
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Total Entries', value: total, icon: 'history', color: '#45bdfc' },
-    { label: 'Recorded Today', value: today.length, icon: 'calendar-check', color: 'var(--app-brand)' },
-    { label: 'People Active', value: people, icon: 'users', color: '#8e44ad' },
-    { label: 'Deletions', value: deletions, icon: 'trash', color: '#ef4444' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'People active', value: people },
+    { label: 'Deletions', value: deletions, tone: 'bad' },
   ]
 
   // /audit?view=3 opens the drawer for entry 3
@@ -317,14 +314,8 @@ export function AuditPage() {
         onRetry={() => void logsQuery.refetch()}
       >
       <div className="space-y-4">
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
-        {/* row 2: table in a plain card */}
+        {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
             <CustomTabs
@@ -338,9 +329,7 @@ export function AuditPage() {
                 { value: 'week', label: `Last 7 days (${week.length})` },
               ]}
             />
-            <Text size="xs" c="dimmed">
-              Entries are read-only and cannot be removed
-            </Text>
+            <TableTotals items={totals} />
           </div>
 
           <CustomTable<Row>

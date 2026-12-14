@@ -1,10 +1,10 @@
 import { AppIcon } from '../../../components/appIcon'
+import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { StatWidget } from '../../../components/statsWidgets'
 import { CustomTable, type CustomTableColumn } from '../../../components/customTable/customTable'
 import { ContractConfirmDialog } from '../../loans/contractDialogs'
 import { RoleDialog, type RoleInput } from './roleDialogs'
@@ -255,13 +255,10 @@ export function RolesPage() {
   }))
 
   const withoutRole = users.filter((u) => !u.role).length
-  const inApproval = rows.filter((r) => r.usedBy.length > 0).length
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Total Roles', value: rows.length, icon: 'key-round', color: '#45bdfc' },
-    { label: 'Roles In Approval Levels', value: inApproval, icon: 'network', color: '#8e44ad' },
-    { label: 'Users Without A Role', value: withoutRole, icon: 'users', color: '#e08a1e' },
+  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  const totals: TableTotal[] = [
+    { label: 'Users without a role', value: withoutRole, tone: 'bad' },
   ]
 
   // /roles?role=2 opens the drawer for role 2
@@ -435,19 +432,14 @@ export function RolesPage() {
             </Alert>
           )}
 
-          {/* row 1: key numbers */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            {stats.map((s) => (
-              <StatWidget key={s.label} {...s} />
-            ))}
-          </div>
 
-          {/* row 2: table in a plain card */}
+          {/* the table in a plain card; the key figures sit beside the tabs */}
           <div className={`${CARD} p-4`}>
             <Text size="xs" c="dimmed" mb="sm">
               A role used by an approval level cannot be renamed or deleted. Admin is the system role and always has
               every permission.
             </Text>
+            <TableTotals items={totals} />
 
             <CustomTable<Row>
               size="md"

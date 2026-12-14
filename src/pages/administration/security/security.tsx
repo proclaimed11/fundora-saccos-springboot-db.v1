@@ -3,7 +3,6 @@ import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { Alert, Badge, Button, NumberInput, SimpleGrid, Text } from '@mantine/core'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { StatWidget } from '../../../components/statsWidgets'
 import { SAMPLE_USERS } from '../users/usersData'
 import { LIMITS, SAMPLE_SETTINGS, type SecuritySettings } from './securityData'
 import { usePageAccess } from '../../auth/usePageAccess'
@@ -55,16 +54,8 @@ export function SecurityPage() {
 
   // SAMPLE ONLY: the same sample users as the Users page
   const activeUsers = SAMPLE_USERS.filter((u) => u.active)
-  const withTwoFactor = activeUsers.filter((u) => u.twoFactor)
   const adminsWithout = activeUsers.filter((u) => u.role === 'Admin' && !u.twoFactor)
 
-  // here `color` is the icon color
-  const stats = [
-    { label: 'Minimum Password', value: `${saved.minPasswordLength} characters`, icon: 'lock-keyhole', color: '#8e44ad' },
-    { label: 'Idle Timeout', value: `${saved.idleTimeoutMinutes} min`, icon: 'clock', color: '#e08a1e' },
-    { label: 'Absolute Timeout', value: `${saved.absoluteTimeoutHours} hours`, icon: 'hourglass', color: '#0077b5' },
-    { label: 'Two-factor On', value: `${withTwoFactor.length} of ${activeUsers.length}`, icon: 'shield', color: 'var(--app-brand)' },
-  ]
 
   const num = (key: keyof SecuritySettings, suffix: string) => ({
     size: 'sm' as const,
@@ -152,12 +143,6 @@ export function SecurityPage() {
           </Alert>
         )}
 
-        {/* row 1: key numbers */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-          {stats.map((s) => (
-            <StatWidget key={s.label} {...s} />
-          ))}
-        </div>
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* the form */}

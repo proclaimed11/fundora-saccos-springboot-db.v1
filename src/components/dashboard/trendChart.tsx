@@ -5,6 +5,10 @@ import { StatFooter, type FooterStat } from './statFooter'
 import { formatTzs } from '../../utils/format'
 import { useAppTheme } from '../../theme/themeContext'
 
+// the app's own font (Source Sans 3, set on <body> by the theme), so the chart text matches the rest of the page;
+// ECharts draws on a canvas and would otherwise use its own default font
+const appFont = () => (typeof document === 'undefined' ? 'sans-serif' : getComputedStyle(document.body).fontFamily)
+
 export type TrendPoint = { month: string; disbursed: number; collected: number }
 
 // 1500000 -> "1.5M"
@@ -12,6 +16,31 @@ const compact = (n: number) =>
   new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)
 
 const sum = (list: number[]) => list.reduce((s, n) => s + n, 0)
+
+// #45bdfc + 0.3 -> rgba(69, 189, 252, 0.3); any other colour format is kept as it is
+const withAlpha = (color: string, alpha: number) => {
+  const m = /^#([0-9a-f]{6})$/i.exec(color.trim())
+  if (!m) return color
+  const v = parseInt(m[1], 16)
+  return `rgba(${(v >> 16) & 255}, ${(v >> 8) & 255}, ${v & 255}, ${alpha})`
+}
+
+// the area under a line: the series colour fading to clear at the bottom
+const areaFill = (color: string) => ({
+  color: {
+    type: 'linear' as const,
+    x: 0,
+    y: 0,
+    x2: 0,
+    y2: 1,
+    colorStops: [
+      { offset: 0, color: withAlpha(color, 0.3) },
+      { offset: 1, color: withAlpha(color, 0) },
+    ],
+  },
+  // a colour that could not be faded (e.g. a CSS variable) is drawn see-through instead
+  opacity: /^#([0-9a-f]{6})$/i.test(color.trim()) ? 1 : 0.15,
+})
 
 // percent change from the previous value to the current one
 const pctChange = (current: number, previous: number) =>
@@ -73,20 +102,22 @@ export function TrendChart({ data }: TrendChartProps) {
         ]
       : []
 
+  const font = appFont()
   const option: EChartsOption = {
     animationDuration: 350,
+    textStyle: { fontFamily: font },
     grid: { top: 12, right: 12, bottom: 48, left: 48 },
     legend: {
       bottom: 0,
       icon: 'circle',
       itemWidth: 8,
       itemHeight: 8,
-      textStyle: { fontSize: 12, color: '#495057' },
+      textStyle: { fontSize: 12, color: '#495057', fontFamily: font },
     },
     tooltip: {
       trigger: 'axis',
       padding: [4, 8],
-      textStyle: { fontSize: 11, lineHeight: 14 },
+      textStyle: { fontSize: 11, lineHeight: 14, fontFamily: font },
       valueFormatter: (value) => formatTzs(Number(value)),
     },
     xAxis: {
@@ -118,6 +149,7 @@ export function TrendChart({ data }: TrendChartProps) {
         data: data.map((point) => point.disbursed),
         lineStyle: { width: 2, color: '#45bdfc' },
         itemStyle: { color: '#45bdfc' },
+        areaStyle: areaFill('#45bdfc'),
       },
       {
         name: 'Collected',
@@ -127,6 +159,7 @@ export function TrendChart({ data }: TrendChartProps) {
         data: data.map((point) => point.collected),
         lineStyle: { width: 2, color: surfaceColors.primary },
         itemStyle: { color: surfaceColors.primary },
+        areaStyle: areaFill(surfaceColors.primary),
       },
     ],
   }
