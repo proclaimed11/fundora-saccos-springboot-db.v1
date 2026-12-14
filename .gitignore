@@ -22,3 +22,7 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# backend notes for the backend developer, kept locally only
+BACKEND_ISSUES.md
+docs/Backend_API_Design.docx
