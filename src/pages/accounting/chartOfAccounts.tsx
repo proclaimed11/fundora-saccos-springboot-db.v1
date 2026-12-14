@@ -215,17 +215,21 @@ export function ChartOfAccountsPage() {
     try {
       if (dialog?.kind === 'create') {
         await createAccount({
+          accountNo: input.accountNo,
           accountCode: input.accountCode,
           accountName: input.accountName,
           accountTypeName: input.accountTypeName,
           openingBalance: input.openingBalance,
+          paymentMethod: input.paymentMethod,
         })
         notifyAccounting({ color: 'green', title: 'Account created', message: `Account ${input.accountCode} was created.` })
       } else if (dialogAccount) {
         await updateAccount(dialogAccount.id, {
+          accountNo: input.accountNo,
           accountCode: input.accountCode,
           accountName: input.accountName,
           accountTypeName: input.accountTypeName,
+          paymentMethod: input.paymentMethod,
         })
         notifyAccounting({ color: 'green', title: 'Account updated', message: `Account ${input.accountCode} was updated.` })
       }

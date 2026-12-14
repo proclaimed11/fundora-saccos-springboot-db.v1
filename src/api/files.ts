@@ -4,20 +4,27 @@ import { tokenStore } from './token'
 
 // Stored files (API: "Uploading files (multipart)" and "Viewing stored files").
 // The path saved on a record (e.g. /uploads/1796…-scan.png) is only a storage reference, never a link:
-//   upload:  POST /api/applicant-documents/{id}/file  or  /api/applicant-identifications/{id}/file  (field "file")
+//   upload:  POST /api/applicant-documents/{id}/file, /api/applicant-identifications/{id}/file  or
+//            /api/disbursements/{id}/file (proof of payment)  (field "file")
 //   view:    GET  the same address, with the login token, then show the bytes through an object URL
 
 const BASE_URL = (import.meta.env.VITE_API_URL as string | undefined) ?? ''
 
 /** which record a file belongs to: an applicant document (ID scan, photo...), a NIDA/TIN identification,
- *  or a loan contract (its signed copy; id is the contract id, view only) */
-export type StoredFile = { kind: 'document' | 'identification' | 'contract'; id: number }
+ *  a loan contract (its signed copy; id is the contract id, view only) or a disbursement (its proof of payment) */
+export type StoredFile = { kind: 'document' | 'identification' | 'contract' | 'disbursement'; id: number }
+
+const FILE_PATHS: Record<Exclude<StoredFile['kind'], 'contract'>, string> = {
+  document: 'applicant-documents',
+  identification: 'applicant-identifications',
+  disbursement: 'disbursements',
+}
 
 const fileAddress = ({ kind, id }: StoredFile) =>
   kind === 'contract'
     ? // the latest signed copy, stored in the database (contract_document.file_data)
       `${BASE_URL}/api/loan-origination/contracts/${id}/document`
-    : `${BASE_URL}/api/${kind === 'document' ? 'applicant-documents' : 'applicant-identifications'}/${id}/file`
+    : `${BASE_URL}/api/${FILE_PATHS[kind]}/${id}/file`
 
 const authHeader = (): Record<string, string> => {
   const token = tokenStore.get()

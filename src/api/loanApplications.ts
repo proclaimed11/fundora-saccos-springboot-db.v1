@@ -893,11 +893,14 @@ export const useLoanContracts = () => useQuery({ queryKey: contractsKey, queryFn
 
 // POST /api/loan-origination/applications/{id}/generate-contract: needs status APPROVED, creates the contract (GENERATED)
 // and moves the application to CONTRACT_GENERATED. Both lists are re-read afterwards, also when it fails
-// POST /api/loan-origination/contracts/{id}/send: needs contract status GENERATED, emails the applicant a link to
-// the printable contract and sets the contract to SENT. No body: it goes to the email on the applicant's profile
-export async function sendContract(contractId: number) {
+// POST /api/loan-origination/contracts/{id}/send (multipart, part: file): needs contract status GENERATED. The backend
+// stores the PDF for audit (GET .../document?type=CONTRACT), emails it to the applicant as an attachment and sets the
+// contract to SENT. Max 10MB; it goes to the email on the applicant's profile
+export async function sendContract(contractId: number, file: Blob, fileName: string) {
+  const form = new FormData()
+  form.append('file', file, fileName)
   try {
-    await api<unknown>(`/api/loan-origination/contracts/${contractId}/send`, { method: 'POST' })
+    await api<unknown>(`/api/loan-origination/contracts/${contractId}/send`, { method: 'POST', body: form })
   } finally {
     await Promise.all([refresh(), queryClient.invalidateQueries({ queryKey: contractsKey })])
   }

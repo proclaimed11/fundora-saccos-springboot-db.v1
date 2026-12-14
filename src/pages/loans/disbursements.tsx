@@ -25,6 +25,7 @@ import { notifications } from '@mantine/notifications'
 import {
   accountLabel,
   disburseLoan,
+  uploadDisbursementProof,
   postDisbursementToLedger,
   useDisbursementData,
   type BorrowerAccount,
@@ -47,8 +48,10 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 type Stage = 'PENDING' | 'DISBURSED'
 type TabKey = 'pending' | 'disbursed' | 'gl' | 'all'
 
-// the backend's ledger entry always credits CASH (POST /api/gl-workflow/disbursements/{id}/post)
-const ledgerCash = (accounts: CompanyAccount[]) => accounts.find((x) => x.code === 'CASH')
+// the account the money left: the one saved on the disbursement (sourceAccountId), else CASH, which is what the
+// ledger credits on older disbursements that have no source account (POST /api/gl-workflow/disbursements/{id}/post)
+const paidFrom = (accounts: CompanyAccount[], sourceAccountId: number) =>
+  accounts.find((x) => x.id === sourceAccountId) ?? accounts.find((x) => x.code === 'CASH')
 
 // a real borrower account in the shape the voucher printout reads
 const asMember = (a: BorrowerAccount | undefined): MemberAccount | undefined =>
@@ -136,8 +139,7 @@ type DrawerProps = {
 function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, onOpenApplication }: DrawerProps) {
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
   const record = r.record
-  // the paid-from account is not saved by the API yet, the ledger entry credits Cash
-  const source = record ? ledgerCash(accounts) : undefined
+  const source = record ? paidFrom(accounts, record.sourceAccountId) : undefined
   const paidTo = record ? borrowerAccounts.find((x) => x.id === record.memberAccountId) : undefined
   const member = asMember(paidTo)
   const installment = Math.round(estimateInstallment(r))
@@ -210,11 +212,11 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
 
           <div>
             <SectionTitle>Payment details</SectionTitle>
-            <Field label="Paid from" value="Not saved yet" />
+            <Field label="Paid from" value={source?.name ?? '—'} />
             <Field label="Paid to" value={paidTo ? accountLabel(paidTo) : '—'} />
             <Field label="Method" value={METHOD_LABEL[record.method]} />
             <Field label="Reference" value={record.reference || 'None (cash)'} />
-            <Field label="Date recorded" value={record.date ? dayjs(record.date).format('MMM D, YYYY') : '—'} />
+            <Field label="Date sent" value={record.date ? dayjs(record.date).format('MMM D, YYYY') : '—'} />
             <Field label="Processed by" value={record.processedBy} />
             <Field label="Approved by" value={record.approvedBy} />
             {record.notes && <Field label="Notes" value={record.notes} />}
@@ -239,6 +241,8 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
                         title: 'Proof of payment',
                         fileName: record.proofName!,
                         subtitle: `${r.applicantName} · ${dayjs(record.date).format('MMM D, YYYY')}`,
+                        // GET /api/disbursements/{id}/file, loaded with the login token
+                        stored: { kind: 'disbursement', id: record.id },
                       })
                     }
                   >
@@ -322,7 +326,7 @@ export function DisbursementsPage() {
   const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
 
   // "Paid from": the money accounts in the chart of accounts (GET /api/chart-of-accounts, the ones with a payment
-  // method: CASH, BANK_..., MPESA...), with their real balances. Which one was used is not saved yet (issue 4)
+  // method: CASH, BANK_..., MPESA...), with their real balances. The one picked is saved as sourceAccountCode
   const chart = useChartOfAccounts()
   const accounts: CompanyAccount[] = useMemo(
     () =>
@@ -357,7 +361,8 @@ export function DisbursementsPage() {
               id: found.id,
               applicationId: app.id,
               amount: found.amount || loan.principal,
-              sourceAccountId: 0, // not saved by the API yet
+              // saved as a chart-of-accounts code; older disbursements have none (the ledger credited CASH)
+              sourceAccountId: accounts.find((x) => x.code === (found.sourceAccountCode || 'CASH'))?.id ?? 0,
               memberAccountId: found.accountId ?? 0,
               method: (['BANK_TRANSFER', 'MOBILE_MONEY', 'CASH'].includes(found.paymentMethod)
                 ? found.paymentMethod
@@ -366,8 +371,9 @@ export function DisbursementsPage() {
               date: (found.date || loan.disbursementDate).slice(0, 10),
               processedBy: nameOf(found.processedBy),
               approvedBy: nameOf(found.approvedBy),
-              proofName: null, // not saved by the API yet
-              notes: '',
+              // the API only says whether a file is stored, not its name
+              proofName: found.hasFile ? 'Proof of payment' : null,
+              notes: found.notes,
               // posted when the ledger shows it; unknown ledger counts as posted unless it failed here
               glStatus: posted || (!data.ledgerKnown && !ledgerFailed.has(found.id)) ? 'POSTED' : 'PENDING',
             }
@@ -387,7 +393,7 @@ export function DisbursementsPage() {
       })
     // nameOf only reads userNames
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [data.loans, data.records, data.postedLoanIds, data.ledgerKnown, applicationsQuery.data, applicantList, userNames, ledgerFailed])
+  }, [data.loans, data.records, data.postedLoanIds, data.ledgerKnown, applicationsQuery.data, applicantList, userNames, ledgerFailed, accounts])
 
   // /loan-disbursements?disburse=12 opens the dialog for application 12 (e.g. straight from Contracts)
   const [dialogId, setDialogId] = useState<number | null>(() => {
@@ -433,7 +439,7 @@ export function DisbursementsPage() {
   }
 
   // POST /api/disbursement/loans/{loanId}/disburse, then straight on to the ledger posting
-  const record = async (input: DisbursementInput, approverId: number): Promise<boolean> => {
+  const record = async (input: DisbursementInput, approverId: number, proof: File | null): Promise<boolean> => {
     if (!dialogRow || !user) return false
     const row = dialogRow
     setBusy(true)
@@ -447,6 +453,10 @@ export function DisbursementsPage() {
         // maker-checker: someone else approves, you process
         approvedBy: approverId,
         processedBy: user.id,
+        // the ledger credits this account (CASH if it could not be found)
+        sourceAccountCode: accounts.find((x) => x.id === input.sourceAccountId)?.code ?? 'CASH',
+        disbursementDate: input.date,
+        notes: input.notes || undefined,
       })
       disbursementId = res.id
     } catch (err) {
@@ -458,6 +468,21 @@ export function DisbursementsPage() {
         message: err instanceof Error ? err.message : 'Could not record the disbursement. Please try again.',
       })
       return false
+    }
+
+    // POST /api/disbursements/{id}/file: the proof of payment. The disbursement is saved already, so a failed
+    // upload only warns
+    if (disbursementId && proof) {
+      try {
+        await uploadDisbursementProof(disbursementId, proof)
+      } catch (err) {
+        notifications.show({
+          icon: <AppIcon name="banknote" size={18} />,
+          color: 'orange',
+          title: 'Disbursed, proof not uploaded',
+          message: `${err instanceof Error ? err.message : 'The proof of payment could not be uploaded.'} The disbursement itself is saved.`,
+        })
+      }
     }
 
     // the loan is disbursed now; a failed ledger post is retried from the row ("Post to ledger")

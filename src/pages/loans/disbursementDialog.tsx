@@ -26,9 +26,7 @@ import {
 } from './loanApplicationsData'
 import { CURRENT_USER } from '../../auth/currentUser'
 import { accountLabel, type BorrowerAccount } from '../../api/disbursements'
-
-// shown under the fields the API does not take yet (BACKEND_ISSUES.md, issue 4)
-const NOT_SAVED = 'Not saved yet'
+import { NoAccountsPrompt, QuickAccountDialog } from '../accounting/accountDialogs'
 
 // the other pages still import it from here
 export { CURRENT_USER }
@@ -87,8 +85,9 @@ type Props = {
   /** spinner on the record button while the request runs */
   busy?: boolean
   onClose: () => void
-  /** resolves to false when it failed, so the dialog stays open with what was typed; approverId is a user id */
-  onSubmit: (input: DisbursementInput, approverId: number) => Promise<boolean>
+  /** resolves to false when it failed, so the dialog stays open with what was typed; approverId is a user id.
+   *  proof is the proof-of-payment file, uploaded once the disbursement is saved */
+  onSubmit: (input: DisbursementInput, approverId: number, proof: File | null) => Promise<boolean>
 }
 
 type Errors = Partial<Record<'source' | 'member' | 'reference' | 'date' | 'approver' | 'confirm', string>>
@@ -113,6 +112,9 @@ export function DisbursementDialog({
   const [notes, setNotes] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
+  // the New account form, opened from an empty "Paid from" list; the new account is picked once it loads
+  const [addingAccount, setAddingAccount] = useState(false)
+  const [newCode, setNewCode] = useState<string | null>(null)
 
   if (!a) return <Modal opened={false} onClose={onClose} />
 
@@ -124,7 +126,8 @@ export function DisbursementDialog({
   // applicant's Accounts tab); you can still choose another one
   const primaryId = memberAccounts.length ? String(memberAccounts[0].id) : null
   const chosenId = memberId ?? primaryId
-  const source = accounts.find((x) => String(x.id) === sourceId)
+  const source =
+    accounts.find((x) => String(x.id) === sourceId) ?? (sourceId === null && newCode ? accounts.find((x) => x.code === newCode) : undefined)
   const member = memberAccounts.find((x) => String(x.id) === chosenId)
   const needsReference = !!source && source.method !== 'CASH'
 
@@ -151,7 +154,7 @@ export function DisbursementDialog({
     const found: Errors = {}
     const ref = reference.trim()
 
-    // the account itself is not saved yet, but it sets the payment method the API needs
+    // saved as sourceAccountCode (the ledger credits it), and it sets the payment method
     if (!source) found.source = 'Select the account the money was paid from'
 
     if (!member) found.member = "Select the borrower's account"
@@ -183,7 +186,7 @@ export function DisbursementDialog({
       approvedBy: approvers.find((x) => x.value === approver)?.label ?? '',
       proofName: proof?.name ?? null,
       notes: notes.trim(),
-    }, Number(approver))
+    }, Number(approver), proof)
     if (ok) reset()
   }
 
@@ -195,13 +198,15 @@ export function DisbursementDialog({
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
             <Select
               label="Paid from"
-              description={`The company account the money left · ${NOT_SAVED}`}
+              description="The company account the money left"
               placeholder="Select account"
               size="sm"
               allowDeselect={false}
-              nothingFoundMessage="No money accounts yet: add CASH, BANK_… or MPESA in the chart of accounts"
+              nothingFoundMessage={
+                <NoAccountsPrompt text="No money accounts yet" onAdd={() => setAddingAccount(true)} />
+              }
               data={accounts.map((x) => ({ value: String(x.id), label: `${x.name} · ${formatTzs(x.balance)}` }))}
-              value={sourceId}
+              value={source ? String(source.id) : null}
               onChange={(v) => {
                 setSourceId(v)
                 clear('source')
@@ -255,7 +260,7 @@ export function DisbursementDialog({
             />
             <TextInput
               label="Date sent"
-              description={`${NOT_SAVED}, the system records today`}
+              description="The repayment schedule starts from this date"
               type="date"
               size="sm"
               max={dayjs().format('YYYY-MM-DD')}
@@ -287,7 +292,7 @@ export function DisbursementDialog({
 
           <FileInput
             label="Proof of payment (optional)"
-            description={`A bank slip or a screenshot of the mobile money message · ${NOT_SAVED}`}
+            description="A bank slip or a screenshot of the mobile money message"
             placeholder="Upload PDF or image"
             size="sm"
             accept="application/pdf,image/*"
@@ -299,7 +304,8 @@ export function DisbursementDialog({
 
           <Textarea
             label="Notes (optional)"
-            description={NOT_SAVED}
+            description="Up to 500 characters"
+            maxLength={500}
             size="sm"
             autosize
             minRows={2}
@@ -332,11 +338,10 @@ export function DisbursementDialog({
             <Text size="sm" fw={600} mb={4}>
               Journal entry
             </Text>
-            {/* the backend's ledger entry always credits CASH (POST /api/gl-workflow/disbursements/{id}/post) */}
-            <JournalPreview lines={journalFor(a.requestedAmount, accounts.find((x) => x.code === 'CASH'))} />
+            {/* POST /api/gl-workflow/disbursements/{id}/post credits the account picked in "Paid from" */}
+            <JournalPreview lines={journalFor(a.requestedAmount, source)} />
             <Text size="xs" c="dimmed" mt={6}>
-              The borrower now owes the loan (debit) and the money leaves your account (credit). The system posts
-              the credit to Cash for now, whichever account you pick.
+              The borrower now owes the loan (debit) and the money leaves the account you paid from (credit).
             </Text>
           </div>
 
@@ -372,6 +377,16 @@ export function DisbursementDialog({
           Record disbursement
         </Button>
       </div>
+      {/* the New account form, for a money account the money is paid from */}
+      <QuickAccountDialog
+        opened={addingAccount}
+        preset={{ type: 'ASSET' }}
+        onClose={() => setAddingAccount(false)}
+        onCreated={(code) => {
+          setNewCode(code)
+          clear('source')
+        }}
+      />
     </Modal>
   )
 }

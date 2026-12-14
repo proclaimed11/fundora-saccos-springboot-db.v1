@@ -9,11 +9,11 @@ import {
 } from '../pages/accounting/accountingData'
 import type { PaymentMethod } from '../pages/loans/loanApplicationsData'
 
-// Chart of accounts (API: "Chart of Accounts — /api/chart-of-accounts", raw CRUD).
-// The API stores code, name, type and the two balances. Two things the page shows are not stored, so they
-// are worked out here (BACKEND_ISSUES.md, issue 5):
-//   accountNo      numbered per type range (assets 1000–1999...), in code order, 10 apart
-//   paymentMethod  read from the code: CASH -> Cash, BANK_... -> Bank, MPESA / ...PESA / MOBILE... -> Mobile money
+// Chart of accounts (API v6: "Chart of Accounts — /api/chart-of-accounts", raw CRUD).
+// The API stores number, code, name, type, payment method and the two balances:
+//   accountNo      unique, inside its type's range (assets 1000–1999...); rows without one are numbered here
+//   paymentMethod  CASH, BANK_TRANSFER or MOBILE_MONEY, asset accounts only. Only accounts that have one are money
+//                  accounts the backend accepts as "Paid from" / "Received into"; it is never guessed from the code
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
@@ -28,7 +28,7 @@ const num = (v: unknown): number => {
   return 0
 }
 
-/** the payment method a money account is used for, read from its code; null when it is not a money account */
+/** a suggested payment method for a new account, read from its code; null when the code says nothing */
 export function methodFromCode(code: string): PaymentMethod | null {
   const c = code.toUpperCase()
   if (c === 'CASH' || c.startsWith('CASH_')) return 'CASH'
@@ -43,11 +43,24 @@ const typeOf = (v: unknown): AccountType => {
   return ACCOUNT_TYPES.includes(t) ? t : 'ASSET'
 }
 
-// numbers the accounts of each type from the start of its range, 10 apart, in code order
-function numbered(rows: Omit<Account, 'accountNo'>[]): Account[] {
+const METHODS: PaymentMethod[] = ['CASH', 'BANK_TRANSFER', 'MOBILE_MONEY']
+const methodOf = (v: unknown): PaymentMethod | undefined => {
+  const m = str(v).toUpperCase() as PaymentMethod
+  return METHODS.includes(m) ? m : undefined
+}
+
+// the API's number when it has one; older rows without one are numbered after the highest number of their type,
+// 10 apart, in code order (only for showing them, nothing is saved)
+function numbered(rows: (Omit<Account, 'accountNo'> & { apiNo: number })[]): Account[] {
   const next: Partial<Record<AccountType, number>> = {}
   const numbers = new Map<number, number>()
+  rows.forEach((a) => {
+    if (a.apiNo <= 0) return
+    numbers.set(a.id, a.apiNo)
+    next[a.accountTypeName] = Math.max(next[a.accountTypeName] ?? 0, a.apiNo + 10)
+  })
   ;[...rows]
+    .filter((a) => a.apiNo <= 0)
     .sort((a, b) => a.accountCode.localeCompare(b.accountCode))
     .forEach((a) => {
       const range = ACCOUNT_RANGE[a.accountTypeName]
@@ -55,7 +68,10 @@ function numbered(rows: Omit<Account, 'accountNo'>[]): Account[] {
       numbers.set(a.id, Math.min(n, range.to))
       next[a.accountTypeName] = n + 10
     })
-  return rows.map((a) => ({ ...a, accountNo: numbers.get(a.id) ?? ACCOUNT_RANGE[a.accountTypeName].from }))
+  return rows.map((a) => {
+    const { apiNo, ...rest } = a
+    return { ...rest, accountNo: numbers.get(a.id) ?? (apiNo || ACCOUNT_RANGE[a.accountTypeName].from) }
+  })
 }
 
 async function getAccounts(): Promise<Account[]> {
@@ -69,7 +85,8 @@ async function getAccounts(): Promise<Account[]> {
         accountTypeName: typeOf(r.accountTypeName ?? r.accountType),
         openingBalance: num(r.openingBalance),
         currentBalance: num(r.currentBalance),
-        paymentMethod: methodFromCode(accountCode) ?? undefined,
+        paymentMethod: methodOf(r.paymentMethod),
+        apiNo: num(r.accountNo),
       }
     })
     .filter((a) => a.id > 0 && a.accountCode)
@@ -83,10 +100,13 @@ export const useChartOfAccounts = () => useQuery({ queryKey: chartKey, queryFn: 
 const refresh = () => queryClient.invalidateQueries({ queryKey: chartKey })
 
 export type AccountBody = {
+  accountNo: number
   accountCode: string
   accountName: string
   accountTypeName: AccountType
   openingBalance: number
+  /** asset accounts only; null makes it an ordinary account (not offered as "Paid from" / "Received into") */
+  paymentMethod: PaymentMethod | null
 }
 
 // POST /api/chart-of-accounts; a new account starts with its current balance equal to the opening balance
@@ -103,7 +123,10 @@ export async function createAccount(body: AccountBody) {
 
 // PUT /api/chart-of-accounts/{id}: reads the account first and sends it back whole with the changes,
 // so the balances (kept up to date by GL postings) are never reset
-export async function updateAccount(id: number, changes: Pick<AccountBody, 'accountCode' | 'accountName' | 'accountTypeName'>) {
+export async function updateAccount(
+  id: number,
+  changes: Pick<AccountBody, 'accountNo' | 'accountCode' | 'accountName' | 'accountTypeName' | 'paymentMethod'>,
+) {
   try {
     const raw = rec(await api<unknown>(`/api/chart-of-accounts/${id}`))
     const current = rec(raw.data ?? raw)

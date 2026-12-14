@@ -9,9 +9,8 @@ import { GL_TYPES, type GlEntry, type GlTransaction, type GlTransactionType } fr
 
 // The general ledger, read only (GL Transactions page).
 //   GET /api/gl-transactions   one row per posting (disbursement, repayment, write-off)
-//   GET /api/gl-entrys         the debit and credit lines of every posting. The API doc says /api/gl-entries,
-//                              but the live server uses the generator's plural (like applicant-status-historys);
-//                              gl-entries stays as a fallback in case the backend renames it to match the doc
+//   GET /api/gl-entries        the debit and credit lines of every posting (API doc v6: the canonical path;
+//                              /api/gl-entrys is retired but stays as a fallback for an older server build)
 // Postings are made by /api/gl-workflow (see disbursements.ts and loans.ts). Entries only carry accountId,
 // so the account code and name come from the chart of accounts; loan number and borrower come from the loans.
 // The raw lists are not fully documented, so every field is read defensively.
@@ -36,7 +35,7 @@ export const ledgerKey = ['gl-ledger'] as const
 
 // the first entries path that answers; null when none does, so the page still shows the transactions
 async function getEntries(): Promise<Record<string, unknown>[] | null> {
-  for (const path of ['/api/gl-entrys', '/api/gl-entries']) {
+  for (const path of ['/api/gl-entries', '/api/gl-entrys']) {
     try {
       return list(await api<unknown>(path))
     } catch {

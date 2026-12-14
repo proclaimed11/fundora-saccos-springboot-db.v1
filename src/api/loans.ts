@@ -345,6 +345,8 @@ export type PayBody = {
   referenceNumber: string
   /** the signed-in user who received the money */
   receivedBy: number
+  /** the company money account it came into (an ASSET account with a payment method); the ledger debits it */
+  receivedIntoAccountCode: string
 }
 
 export type PayResult = {
@@ -377,7 +379,19 @@ export async function payLoan(loanId: number, body: PayBody): Promise<PayResult>
   }
 }
 
-// POST /api/gl-workflow/payments/{paymentId}/post: debit CASH, credit LOAN_RECEIVABLE / INTEREST_INCOME / PENALTY_INCOME.
+// POST /api/payments/{id}/file (multipart, part: file, max 10MB): the receipt (bank slip, M-Pesa message)
+export async function uploadPaymentReceipt(paymentId: number, file: File): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    await api<unknown>(`/api/payments/${paymentId}/file`, { method: 'POST', body: form })
+  } finally {
+    await refreshLoans()
+  }
+}
+
+// POST /api/gl-workflow/payments/{paymentId}/post: debit the payment's receivedIntoAccountCode (CASH when it was not
+// recorded), credit LOAN_RECEIVABLE / INTEREST_INCOME / PENALTY_INCOME.
 // A second post for the same payment is refused, so "already posted" counts as done
 export async function postPaymentToLedger(paymentId: number): Promise<'posted' | 'already'> {
   try {

@@ -4,8 +4,9 @@ import dayjs from 'dayjs'
 import { Alert, Button, Modal, NumberInput, Select, SimpleGrid, Text, TextInput, FileInput } from '@mantine/core'
 import { formatTzs } from '../../utils/format'
 import { CURRENT_USER, JournalPreview } from './disbursementDialog'
+import { useChartOfAccounts } from '../../api/chartOfAccounts'
+import { NoAccountsPrompt, QuickAccountDialog } from '../accounting/accountDialogs'
 import {
-  COMPANY_ACCOUNTS,
   METHOD_LABEL,
   allocatePayment,
   paymentJournalFor,
@@ -20,6 +21,8 @@ export type PaymentInput = {
   receivedBy: string
   receiptName: string | null
   receiptFile: File | null
+  /** the chart-of-accounts code of the company account the money came into */
+  receivedIntoAccountCode: string
 }
 
 type Props = {
@@ -36,8 +39,6 @@ type Props = {
   busy?: boolean
 }
 
-// the payment API has no field for these yet, so they are shown but not stored
-const NOT_SAVED = 'Not saved yet'
 
 type Errors = Partial<Record<'amount' | 'reference' | 'account', string>>
 
@@ -64,6 +65,11 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
   const [reference, setReference] = useState('')
   const [errors, setErrors] = useState<Errors>({})
   const [receipt, setReceipt] = useState<File | null>(null)
+  // "Received into": the money accounts in the chart of accounts (the ones with a payment method)
+  const chart = useChartOfAccounts()
+  // the New account form, opened from an empty "Received into" list; the new account is picked once it loads
+  const [addingAccount, setAddingAccount] = useState(false)
+  const [newCode, setNewCode] = useState<string | null>(null)
 
   if (!v) return <Modal opened={false} onClose={onClose} />
 
@@ -72,12 +78,17 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
   const allocated = preview ? preview.allocations.reduce((s, a) => s + a.penalty + a.interest + a.principal, 0) : 0
   const remaining = v.outstanding - allocated
 
-  // the company accounts that match the chosen payment method (where the money comes IN)
-  const accountOptions = COMPANY_ACCOUNTS.filter((a) => a.method === method).map((a) => ({
+  // the company money accounts that match the chosen payment method (where the money comes IN)
+  const moneyAccounts = (chart.data ?? [])
+    .filter((a) => a.paymentMethod)
+    .map((a) => ({ id: a.id, code: a.accountCode, name: a.accountName, method: a.paymentMethod!, balance: a.currentBalance }))
+  const accountOptions = moneyAccounts.filter((a) => a.method === method).map((a) => ({
     value: String(a.id),
     label: a.name,
   }))
-  const account = COMPANY_ACCOUNTS.find((a) => String(a.id) === accountId)
+  const account =
+    moneyAccounts.find((a) => String(a.id) === accountId) ??
+    (accountId === null && newCode ? moneyAccounts.find((a) => a.code === newCode && a.method === method) : undefined)
 
   // how the payment splits into penalty, interest and principal, used for the journal entry
   const split = preview
@@ -129,9 +140,9 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     }
 
     setErrors(found)
-    if (Object.keys(found).length > 0 || amount === '') return
+    if (Object.keys(found).length > 0 || amount === '' || !account) return
 
-    // the "received into" account and the receipt are not in the payment API yet (shown as "Not saved yet")
+    // the account is saved as receivedIntoAccountCode (the ledger debits it); the receipt is uploaded after saving
     const ok = await onSubmit({
       amount,
       method,
@@ -139,6 +150,7 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
       receivedBy: receiverName,
       receiptName: receipt?.name ?? null,
       receiptFile: receipt,
+      receivedIntoAccountCode: account.code,
     })
     if (ok !== false) reset()
   }
@@ -198,12 +210,18 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
             />
             <Select
               label="Received into"
-              description={`The company account the money came into · ${NOT_SAVED}`}
+              description="The company account the money came into"
               placeholder="Select account"
               size="sm"
               allowDeselect={false}
+              nothingFoundMessage={
+                <NoAccountsPrompt
+                  text={`No ${METHOD_LABEL[method].toLowerCase()} account yet`}
+                  onAdd={() => setAddingAccount(true)}
+                />
+              }
               data={accountOptions}
-              value={accountId}
+              value={account ? String(account.id) : null}
               onChange={(val) => {
                 setAccountId(val)
                 setErrors((e) => ({ ...e, account: undefined }))
@@ -233,7 +251,7 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
 
           <FileInput
               label="Receipt or proof of payment (optional)"
-              description={`A bank slip, or a screenshot of the mobile money message · ${NOT_SAVED}`}
+              description="A bank slip, or a screenshot of the mobile money message"
               placeholder="Upload PDF or image"
               size="sm"
               accept="application/pdf,image/*"
@@ -361,6 +379,16 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
           Record payment
         </Button>
       </div>
+      {/* the New account form, for a money account of the chosen method */}
+      <QuickAccountDialog
+        opened={addingAccount}
+        preset={{ type: 'ASSET', paymentMethod: method }}
+        onClose={() => setAddingAccount(false)}
+        onCreated={(code) => {
+          setNewCode(code)
+          setErrors((e) => ({ ...e, account: undefined }))
+        }}
+      />
     </Modal>
   )
 }

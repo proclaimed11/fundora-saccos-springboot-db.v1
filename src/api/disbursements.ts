@@ -68,8 +68,13 @@ export type DisbursementRow = {
   approvedBy: number | null
   processedBy: number | null
   status: string
-  /** when it was recorded (the backend uses today) */
+  /** the day the money was sent (disbursementDate, or when it was recorded on older rows) */
   date: string
+  /** the company money account it left (chart-of-accounts code); empty on older rows, which count as CASH */
+  sourceAccountCode: string
+  notes: string
+  /** true when a proof of payment is stored (GET /api/disbursements/{id}/file) */
+  hasFile: boolean
 }
 
 async function getDisbursements(): Promise<DisbursementRow[]> {
@@ -85,6 +90,9 @@ async function getDisbursements(): Promise<DisbursementRow[]> {
       processedBy: num(d.processedBy) ?? idOf(d, 'processedBy'),
       status: str(d.status).toUpperCase(),
       date: str(d.disbursementDate) || str(d.disbursedAt) || str(d.createdAt),
+      sourceAccountCode: str(d.sourceAccountCode).toUpperCase(),
+      notes: str(d.notes),
+      hasFile: d.hasFileData === true || d.hasFile === true,
     }))
     .filter((d) => d.id > 0 && d.loanId > 0)
 }
@@ -178,6 +186,12 @@ export type DisburseBody = {
   referenceNumber: string
   approvedBy: number
   processedBy: number
+  /** the company money account the money left (an ASSET account with a payment method); the ledger credits it */
+  sourceAccountCode: string
+  /** the day the money was sent, YYYY-MM-DD, not in the future; the repayment schedule starts from it */
+  disbursementDate: string
+  /** up to 500 characters */
+  notes?: string
 }
 
 // POST /api/disbursement/loans/{loanId}/disburse: the loan becomes ACTIVE and its repayment schedule is created.
@@ -191,7 +205,19 @@ export async function disburseLoan(loanId: number, body: DisburseBody): Promise<
   }
 }
 
-// POST /api/gl-workflow/disbursements/{id}/post: debit LOAN_RECEIVABLE, credit CASH.
+// POST /api/disbursements/{id}/file (multipart, part: file, max 10MB): the proof of payment (bank slip, M-Pesa message)
+export async function uploadDisbursementProof(disbursementId: number, file: File): Promise<void> {
+  const form = new FormData()
+  form.append('file', file)
+  try {
+    await api<unknown>(`/api/disbursements/${disbursementId}/file`, { method: 'POST', body: form })
+  } finally {
+    await refreshAll()
+  }
+}
+
+// POST /api/gl-workflow/disbursements/{id}/post: debit LOAN_RECEIVABLE, credit the disbursement's sourceAccountCode
+// (CASH when it was not recorded).
 // A second post for the same record is refused, so "already posted" counts as done
 export async function postDisbursementToLedger(disbursementId: number): Promise<'posted' | 'already'> {
   try {

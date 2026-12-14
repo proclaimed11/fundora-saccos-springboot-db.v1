@@ -25,7 +25,7 @@ import {
   type JournalLine
 } from './loanApplicationsData'
 import { JournalPreview } from './disbursementDialog'
-import { accruePenalties, payLoan, postPaymentToLedger, useLoanViews } from '../../api/loans'
+import { accruePenalties, payLoan, postPaymentToLedger, uploadPaymentReceipt, useLoanViews } from '../../api/loans'
 import { PageState } from '../../components/pageState'
 import { useAuth } from '../../auth/authContext'
 import { notifications } from '@mantine/notifications'
@@ -396,7 +396,21 @@ export function LoanProfile() {
         paymentMethod: input.method,
         referenceNumber: input.reference,
         receivedBy: user.id,
+        // the ledger debits this account instead of always CASH
+        receivedIntoAccountCode: input.receivedIntoAccountCode,
       })
+      // POST /api/payments/{id}/file: the receipt. The payment is saved already, so a failed upload only warns
+      if (r.paymentId && input.receiptFile) {
+        try {
+          await uploadPaymentReceipt(r.paymentId, input.receiptFile)
+        } catch (err) {
+          notifyPayment({
+            color: 'orange',
+            title: 'Payment saved, receipt not uploaded',
+            message: `${err instanceof Error ? err.message : 'The receipt could not be uploaded.'} The payment itself is saved.`,
+          })
+        }
+      }
       notifyPayment({
         color: 'green',
         title: 'Payment recorded',

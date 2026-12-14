@@ -20,6 +20,7 @@ import {
 } from './loanApplicationsData'
 import { defaultContent, printContract, valuesFor, withContractTerms, type ContractContent } from './contractTemplate'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
+import { buildContractPdf } from './contractPdf'
 import { usePageAccess } from '../auth/usePageAccess'
 import { createLoanFromContract, generateContract, sendContract, signContract, useApprovalDecisions, useLoanApplications, useLoanContracts } from '../../api/loanApplications'
 import { notifications } from '@mantine/notifications'
@@ -603,15 +604,28 @@ export function ContractsPage() {
     }
 
     if (kind === 'review') {
-      // POST /api/loan-origination/contracts/{contractId}/send: the backend emails the borrower a link to the contract
-      const contractId = contractFor(dialogApp)?.id
-      if (!contractId) {
+      // POST /api/loan-origination/contracts/{contractId}/send with the contract file: the backend stores it and
+      // emails it to the borrower as an attachment. The file is the one the officer uploaded in the review window,
+      // otherwise our contract (with any edited wording) built as a PDF right here, the same as "Download PDF"
+      const contract = contractFor(dialogApp)
+      const contractId = contract?.id
+      if (!contract || !contractId) {
         notifyContract({ color: 'red', title: 'Contract not sent', message: 'This contract is not saved yet. Refresh the page and try again.' })
         return false
       }
       setBusy(true)
       try {
-        await sendContract(contractId)
+        const uploaded = uploads[id]
+        const file =
+          uploaded ??
+          (await buildContractPdf({
+            content: edits[id] ?? defaultContent(dialogApp),
+            values: valuesFor(dialogApp, companyName),
+            contractNo: contract.contractNo,
+            dateText: dayjs(contract.generated).format('MMMM D, YYYY'),
+            contractId,
+          }))
+        await sendContract(contractId, file, uploaded?.name ?? `${contract.contractNo || 'contract'}.pdf`)
       } catch (err) {
         notifyContract({
           color: 'red',
@@ -622,7 +636,7 @@ export function ContractsPage() {
       } finally {
         setBusy(false)
       }
-      notifyContract({ color: 'green', title: 'Contract sent', message: `The contract was emailed to ${name}.` })
+      notifyContract({ color: 'green', title: 'Contract sent', message: `The contract PDF was emailed to ${name}.` })
       follow('SENT')
     } else if (kind === 'upload') {
       // POST /api/loan-origination/contracts/{contractId}/sign with the signed copy as the multipart part "file"

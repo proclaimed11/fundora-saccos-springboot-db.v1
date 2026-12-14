@@ -107,7 +107,10 @@ export function StatWidget({
                   {flat ? (
                     <span aria-hidden="true">–</span>
                   ) : (
-                    <AppIcon name={up ? 'chevron-up' : 'chevron-down'} size={12} strokeWidth={2.5} />
+                    // a solid arrow tip (▲ / ▼) in the change colour, bolder than a thin chevron
+                    <svg width="9" height="7" viewBox="0 0 10 8" fill="currentColor" aria-hidden="true" className="shrink-0">
+                      <path d={up ? 'M5 0.5 9.5 7.5H0.5Z' : 'M5 7.5 0.5 0.5H9.5Z'} strokeLinejoin="round" />
+                    </svg>
                   )}
                   {formatChange(change)}
                   <span className="sr-only">{flat ? 'no change' : up ? 'increase' : 'decrease'}</span>

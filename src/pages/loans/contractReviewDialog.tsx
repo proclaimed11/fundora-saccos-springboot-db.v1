@@ -159,7 +159,7 @@ export function ContractReviewDialog({
 
   const print = () => printContract(current, values, contractNo, dateText)
 
-  // our contract as a real PDF file (the same one Send will attach once the backend accepts it)
+  // our contract as a real PDF file (the same one Send attaches to the email, unless a file was uploaded)
   const downloadPdf = async () => {
     setMakingPdf(true)
     try {
@@ -382,7 +382,7 @@ export function ContractReviewDialog({
 
               <Alert color="blue" variant="light" icon={<AppIcon name="info" />}>
                 <Text size="xs">
-                  The borrower gets an email with a link to print the contract. They sign it and return the hard copy,
+                  The borrower gets an email with this contract attached as a PDF. They sign it and return the hard copy,
                   then you upload the signed scan. The contract cannot be edited after it is sent.
                 </Text>
               </Alert>
