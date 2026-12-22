@@ -42,6 +42,7 @@ type ThemeVariables = CSSProperties & {
   '--app-loader': string
   '--app-sidebar-background': string
   '--app-sidebar-text': string
+  '--app-sidebar-text-weight': string
   '--app-sidebar-muted': string
   '--app-sidebar-border': string
   '--app-sidebar-highlight-text': string
@@ -229,6 +230,8 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
       '--app-sidebar-background': sidebarAppearance === 'dark' ? '#2c374a' : '#ffffff',
       // light sidebar: one step darker than before (was #4b5563 / #9ca3af) so the text reads sharper
       '--app-sidebar-text': sidebarAppearance === 'dark' ? '#e5e7eb' : '#374151',
+      // sidebar link weight, as in the Finance ERP template: thin on the dark sidebar, just under normal on the light one
+      '--app-sidebar-text-weight': sidebarAppearance === 'dark' ? '275' : '350',
       '--app-sidebar-muted': sidebarAppearance === 'dark' ? '#9ca3af' : '#6b7280',
       '--app-sidebar-border': sidebarAppearance === 'dark' ? '#404c60' : '#d1d5db',
       '--app-sidebar-highlight-text': getContrastingTextColor(surfaceColors.sidebarHighlight),

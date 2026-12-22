@@ -204,7 +204,7 @@ export function DashboardHeader({
       <header ref={headerRef} className="relative z-30 flex h-12 shrink-0 items-center text-slate-700">
         <div
           className={`relative flex shrink-0 items-center px-3 transition-[width] duration-200 lg:justify-start lg:px-4 ${
-            collapsed ? 'lg:w-14 lg:justify-center lg:px-0' : 'lg:w-[13.5rem]'
+            collapsed ? 'lg:w-14 lg:justify-center lg:px-0' : 'lg:w-[13.25rem]'
           }`}
         >
           <img

@@ -420,39 +420,35 @@ html {
 
 .sidebar-icon-box {
   background: #ffffff;
-  /* a plain neutral grey edge (not the theme colour) */
-  border: 1px solid #e5e7eb;
+  border: 2px solid #f1f3f5;
   box-shadow: none;
   transition: border-color 150ms ease, background-color 150ms ease;
 }
 
-/* the icon in a neutral slate, no theme colour (as in financeERP); only the current page's chip uses the theme colour */
+/* the icon in a neutral dark grey (only the current page's chip uses the theme colour) */
 .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
   color: #475569;
   opacity: 1;
 }
 
-/* hover: the grey border darkens a little; still no shadow */
+/* hover: the faint border shows a little more */
 .group:hover .sidebar-icon-box:not(.sidebar-icon-box--active) {
-  border-color: #d1d5db;
+  border-color: #e5e7eb;
 }
 
-/* the dark sidebar: a flat slate chip with a plain, slightly lighter slate border and a calm icon tint */
+/* the dark sidebar: only a hint of a chip (3% white fill, 6% white edge) and a calm icon tint */
 [data-sidebar='dark'] .sidebar-icon-box {
-  background: #3c485b;
-  /* solid colours only (no see-through mix), so nothing behind shows through the chip or its edge */
-  border-color: #4b5668;
+  background: color-mix(in srgb, #ffffff 3%, transparent);
+  border-color: color-mix(in srgb, #ffffff 6%, transparent);
   box-shadow: none;
 }
 
 [data-sidebar='dark'] .sidebar-icon-box:not(.sidebar-icon-box--active) svg {
-  /* a calm soft grey-blue, with no theme colour (only the current page's chip uses it) */
   color: #cbd5e1;
 }
 
 [data-sidebar='dark'] .group:hover .sidebar-icon-box:not(.sidebar-icon-box--active) {
-  background: #434f63;
-  border-color: #566275;
+  border-color: color-mix(in srgb, #ffffff 12%, transparent);
 }
 
 /* the current page: filled with the theme colour, no shadow (on both sidebars) */

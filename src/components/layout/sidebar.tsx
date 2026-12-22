@@ -101,7 +101,7 @@ function RailSection({
           >
             <AppIcon
               name={section.icon ?? 'file'}
-              strokeWidth={1.5}
+              strokeWidth={1.25}
               className={`w-4 ${here ? 'text-white' : 'text-sidebar-text'}`}
             />
             {/* a red dot while a link inside has items waiting */}
@@ -235,9 +235,9 @@ export function Sidebar({
             ? 'fixed bottom-0 left-0 top-12 z-40 w-[13.25rem]'
             : 'relative z-20 h-full w-14'
         // a very faint shadow, only to the right: clip-path cuts it off at the top and bottom edges (none on the header)
-        } flex shrink-0 flex-col overflow-hidden rounded-tr-[6px] bg-sidebar-background shadow-[2px_0_8px_rgba(15,23,42,0.04)] [clip-path:inset(0_-16px_0_0)] transition-[width,transform] duration-200 lg:relative lg:inset-auto lg:z-20 lg:h-full lg:translate-x-0 ${
-          // open width (was 13.5rem, 12.75rem, 12.7rem, 12.75rem, 13rem, 13.25rem); the header's logo area in dashboardHeader.tsx uses the same value
-          collapsed ? 'lg:w-14' : 'lg:w-[13.5rem]'
+        } flex shrink-0 flex-col overflow-hidden rounded-tr-[6px] bg-sidebar-background shadow-[1px_0_5px_rgba(15,23,42,0.025)] [clip-path:inset(0_-16px_0_0)] transition-[width,transform] duration-200 lg:relative lg:inset-auto lg:z-20 lg:h-full lg:translate-x-0 ${
+          // open width, as in the Finance ERP template (was 13.5rem); the header's logo area in dashboardHeader.tsx uses the same value
+          collapsed ? 'lg:w-14' : 'lg:w-[13.25rem]'
         }`}
       >
         {/* thin scrollbar that only appears while scrolling */}
@@ -264,12 +264,12 @@ export function Sidebar({
               return (
               // groups are set apart by space and their label (no lines in the full sidebar)
               // a tiny 3px gap between main navs, so a hovered row never looks joined to the highlighted block above it
-              <div key={section.label} className={startsGroup ? 'mt-5 first:mt-2' : 'mt-[3px]'}>
+              <div key={section.label} className={startsGroup ? 'mt-4 first:mt-2' : 'mt-[3px]'}>
                 {startsGroup && (
                   <>
                     {/* small uppercase label in the full sidebar, a thin divider on the icon rail */}
                     <Text
-                      className={`px-5 pb-2 text-[11.5px] font-[600] uppercase tracking-[0.06em] text-sidebar-text ${expandedOnly}`}
+                      className={`px-5 pb-2 text-[11.5px] font-[450] uppercase tracking-[0.06em] text-sidebar-text ${expandedOnly}`}
                     >
                       {section.group}
                     </Text>
@@ -291,7 +291,7 @@ export function Sidebar({
                     aria-expanded={isOpen}
                     // the section holding the current page shows the same active state as a single nav (Dashboard):
                     // the highlighted pill and the filled theme-coloured icon chip
-                    className={`group flex ml-3.5 mr-2 w-[calc(100%-22px)] rounded-md items-center gap-3 pl-1.5 pr-3 py-[5px] text-left transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${
+                    className={`group flex ml-5 mr-2 w-[calc(100%-28px)] rounded-md items-center gap-3 pl-1.5 pr-3 py-[3px] text-left transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${
                       keys.includes(active) ? 'bg-sidebar-highlight text-sidebar-highlight-text' : 'text-sidebar-text'
                     } ${grouped ? 'rounded-b-none' : ''} ${expandedOnly}`}
                   >
@@ -302,14 +302,17 @@ export function Sidebar({
                     >
                       <AppIcon
                         name={section.icon ?? 'file'}
-                        strokeWidth={1.5}
+                        strokeWidth={1.25}
                         className={`w-4 ${keys.includes(active) ? 'text-white' : ''}`}
                       />
                     </span>
                     <Text
                       size="14px"
-                      fw={keys.includes(active) ? 400 : 300}
-                      className={`flex-1 ${keys.includes(active) ? 'opacity-100' : 'opacity-90'}`}
+                      // not current: the theme's weight (thin on the dark sidebar, normal on the light one)
+                      fw={keys.includes(active) ? 400 : undefined}
+                      className={`flex-1 ${
+                        keys.includes(active) ? 'opacity-100' : '[font-weight:var(--app-sidebar-text-weight)] opacity-90'
+                      }`}
                     >
                       {section.label}
                     </Text>
@@ -341,7 +344,7 @@ export function Sidebar({
                 <div
                   className={`grid grid-rows-[1fr] transition-[grid-template-rows,visibility] duration-200 ${
                     foldable ? expandedOnly : ''
-                  } ${grouped ? 'sub-nav-group ml-3.5 mr-2 rounded-b-md bg-sidebar-highlight pb-1' : ''} ${
+                  } ${grouped ? 'sub-nav-group ml-5 mr-2 rounded-b-md bg-sidebar-highlight pb-1' : ''} ${
                     isOpen
                       ? ''
                       : `${!collapsed ? 'lg:invisible lg:grid-rows-[0fr]' : ''} ${open ? 'max-lg:invisible max-lg:grid-rows-[0fr]' : ''}`
@@ -362,9 +365,9 @@ export function Sidebar({
                       // is a soft pill (no bar on the left edge any more)
                       // the highlight starts 6px before the icon chip; on the icon rail it is centred instead
                       className={`group relative ${
-                        grouped ? 'w-full' : 'ml-3.5 mr-2 w-[calc(100%-22px)]'
+                        grouped ? 'w-full' : 'ml-5 mr-2 w-[calc(100%-28px)]'
                       } rounded-md flex items-center text-left transition-colors ${
-                        foldable ? 'gap-2 py-[7px] pl-[50px] pr-3' : 'gap-3 pl-1.5 pr-3 py-[5px]'
+                        foldable ? 'gap-2 py-[5px] pl-[50px] pr-3' : 'gap-3 pl-1.5 pr-3 py-[3px]'
                       } ${collapsed ? 'lg:mx-2 lg:w-[calc(100%-1rem)]' : ''} ${
                         !open ? 'max-lg:mx-2 max-lg:w-[calc(100%-1rem)]' : ''
                       } ${
@@ -407,7 +410,7 @@ export function Sidebar({
                         <AppIcon
                           name={item.icon}
                           // a thinner line inside the small chip (default 2)
-                          strokeWidth={1.5}
+                          strokeWidth={1.25}
                           className={`w-4 text-center ${
                             isActive
                               ? 'text-white'
@@ -418,7 +421,7 @@ export function Sidebar({
                       <Text
                         // sub navs inside a foldable section are one step smaller than the main navs
                         size={foldable ? '13.5px' : '14px'}
-                        className={`font-light ${
+                        className={`[font-weight:var(--app-sidebar-text-weight)] ${
                           isActive
                             ? 'text-sidebar-highlight-text opacity-100'
                             : 'text-sidebar-text opacity-90 group-hover:text-sidebar-highlight-text group-hover:opacity-100'
