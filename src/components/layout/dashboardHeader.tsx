@@ -205,7 +205,7 @@ export function DashboardHeader({
         <div
           className={`relative flex shrink-0 items-center px-3 transition-[width] duration-200 lg:justify-start lg:px-4 ${
             // the sidebar's width plus its 4px gap from the window edge (it floats), so the logo stays over it
-            collapsed ? 'lg:w-[3.75rem] lg:justify-center lg:px-0 lg:pl-1' : 'lg:w-[13.5rem] lg:pl-5'
+            collapsed ? 'lg:w-[3.75rem] lg:justify-center lg:px-0 lg:pl-1' : 'lg:w-[14.5rem] lg:pl-5'
           }`}
         >
           <img

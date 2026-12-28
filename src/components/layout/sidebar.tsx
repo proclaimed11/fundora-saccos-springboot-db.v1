@@ -232,13 +232,13 @@ export function Sidebar({
       <aside
         className={`${
           open
-            ? 'fixed bottom-0 left-0 top-12 z-40 w-[13.25rem]'
+            ? 'fixed bottom-0 left-0 top-12 z-40 w-[14.25rem]'
             : 'relative z-20 h-full w-14'
         // a very faint shadow, only to the right: clip-path cuts it off at the top and bottom edges (none on the header).
         // On desktop the sidebar floats: 4px clear of the window's left and bottom edges, rounded, with a soft shadow all round
         } flex shrink-0 flex-col overflow-hidden rounded-tr-[6px] bg-sidebar-background shadow-[1px_0_5px_rgba(15,23,42,0.025)] [clip-path:inset(0_-16px_0_0)] transition-[width,transform] duration-200 lg:relative lg:inset-auto lg:z-20 lg:mb-1 lg:ml-1 lg:h-auto lg:translate-x-0 lg:rounded-lg lg:shadow-[0_2px_10px_rgba(15,23,42,0.08)] lg:[clip-path:none] ${
-          // open width, as in the Finance ERP template (was 13.5rem); the header's logo area in dashboardHeader.tsx uses the same value
-          collapsed ? 'lg:w-14' : 'lg:w-[13.25rem]'
+          // open width (was 14rem as in the Finance ERP template, 13.25rem, 13.5rem); the header's logo area in dashboardHeader.tsx uses the same value
+          collapsed ? 'lg:w-14' : 'lg:w-[14.25rem]'
         }`}
       >
         {/* thin scrollbar that only appears while scrolling */}
@@ -263,14 +263,16 @@ export function Sidebar({
               // the group label (Overview, Operations...) goes above the first visible section of each group
               const startsGroup = index === 0 || sections[index - 1].group !== section.group
               return (
-              // groups are set apart by space and their label (no lines in the full sidebar)
+              // groups are set apart by a faint line with 16px of space above and below it (as in the financeERP app);
               // a tiny 3px gap between main navs, so a hovered row never looks joined to the highlighted block above it
-              <div key={section.label} className={startsGroup ? 'mt-4 first:mt-2' : 'mt-[3px]'}>
+              <div key={section.label} className={startsGroup ? 'mt-4' : 'mt-[3px]'}>
                 {startsGroup && (
                   <>
-                    {/* small uppercase label in the full sidebar, a thin divider on the icon rail */}
+                    {/* the faint line between groups in the full sidebar (none above the first group) */}
+                    {index > 0 && <div className={`mx-5 mb-4 border-t border-sidebar-border/40 ${expandedOnly}`} />}
+                    {/* small uppercase label in the full sidebar (12px above its first link), a thin divider on the icon rail */}
                     <Text
-                      className={`px-5 pb-2 text-[11.5px] font-[450] uppercase tracking-[0.06em] text-sidebar-text ${expandedOnly}`}
+                      className={`px-5 pb-3 text-[11px] font-[450] uppercase tracking-[0.06em] text-sidebar-text ${expandedOnly}`}
                     >
                       {section.group}
                     </Text>
@@ -308,7 +310,8 @@ export function Sidebar({
                       />
                     </span>
                     <Text
-                      size="14px"
+                      // link text 13.5px (was 14px)
+                      size="13.5px"
                       // not current: the theme's weight (thin on the dark sidebar, normal on the light one)
                       fw={keys.includes(active) ? 400 : undefined}
                       className={`flex-1 ${
@@ -421,7 +424,7 @@ export function Sidebar({
                       </span>
                       <Text
                         // sub navs inside a foldable section are one step smaller than the main navs
-                        size={foldable ? '13.5px' : '14px'}
+                        size={foldable ? '13px' : '13.5px'}
                         className={`[font-weight:var(--app-sidebar-text-weight)] ${
                           isActive
                             ? 'text-sidebar-highlight-text opacity-100'

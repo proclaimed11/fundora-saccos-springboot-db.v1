@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  ROLES PAGE: the roles staff can have, what each may do, and which approval levels need them
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link RolesPage}: loads the roles, their permissions, their users and the approval levels that need them
+ *   2. {@link RolesPage}: lists them in a table; the approval levels show one per line
+ *   3. {@link RoleDrawerBody}: a role's details, members and permissions
+ *   4. {@link nameLockReason} / {@link deleteBlockReason}: stop a rename or delete that would leave approvals or users
+ *      without a role
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { useEffect, useMemo, useState } from 'react'
@@ -16,9 +34,14 @@ import { useRoleUsage } from '../../../api/approvalHierarchy'
 import { useApiUsers, toUser } from '../../../api/users'
 import type { User } from '../users/usersData'
 
+// #region Constants, types and rules
+
+/** The card style of the page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The message shown at the top after an action. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
+/** Which dialog is open. */
 type DialogState = { kind: 'create' } | { kind: 'edit' | 'delete'; id: number } | null
 
 /** usedBy: the approval levels that ask for this role (required_role stores the role's name) */
@@ -41,8 +64,11 @@ function deleteBlockReason(r: Row): string | null {
   return null
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line of the details. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -52,6 +78,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading in the details. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -60,8 +87,11 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-/* ---------- role drawer ---------- */
+// #endregion
 
+// #region Role drawer
+
+/** What the role drawer needs from the page. */
 type DrawerProps = {
   row: Row
   members: User[]
@@ -69,6 +99,7 @@ type DrawerProps = {
   onDelete: (r: Row) => void
 }
 
+/** A role's details, members and permissions. */
 function RoleDrawerBody({ row: r, members, onEdit, onDelete }: DrawerProps) {
   const navigate = useNavigate()
   const blocked = deleteBlockReason(r)
@@ -223,8 +254,11 @@ function RoleDrawerBody({ row: r, members, onEdit, onDelete }: DrawerProps) {
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** Lists the roles with their users, permissions and approval levels. */
 export function RolesPage() {
   const [params, setParams] = useSearchParams()
 
@@ -341,7 +375,17 @@ export function RolesPage() {
       accessor: 'usedBy',
       header: 'Approval levels',
       sortable: false,
-      // the levels are listed on one line
+      // one level per line, so a role used by several levels grows down instead of stretching the table
+      render: (r) =>
+        r.usedBy.length > 0 ? (
+          <div className="space-y-0.5">
+            {r.usedBy.map((l) => (
+              <div key={l}>{l}</div>
+            ))}
+          </div>
+        ) : (
+          'None'
+        ),
       exportValue: (r) => (r.usedBy.length > 0 ? r.usedBy.join(', ') : 'None'),
     },
     {
@@ -493,3 +537,5 @@ export function RolesPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

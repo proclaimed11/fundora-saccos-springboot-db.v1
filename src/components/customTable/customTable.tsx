@@ -9,6 +9,8 @@
  *   2. {@link FilterButton}: the filter bar beside the search box, one button per filter ("Status: All")
  *   3. {@link CustomTable}: the rows are searched, filtered, sorted and split into pages
  *   4. {@link downloadCsv} / {@link printTable}: export or print what is showing (or what is selected)
+ *   6. Long text columns ({@link LONG_TEXT_COLUMNS}: details, description, message, reason, notes) wrap to a new line
+ *      after about 12 words ({@link LONG_TEXT_CLASS}) instead of stretching the table
  *   5. {@link useRefreshing}: while any save / create / delete runs, and until the lists it changed have loaded
  *      again, the rows turn into grey placeholder bars (skeleton); also while the page passes loading
  */
@@ -18,6 +20,7 @@
 // ==========================================================================================
 
 import { AppIcon } from '../appIcon'
+import { LONG_TEXT_CLASS, LONG_TEXT_COLUMNS } from './longText'
 import { useEffect, useId, useMemo, useState, type ReactNode } from 'react'
 import { useIsFetching, useIsMutating } from '@tanstack/react-query'
 import {
@@ -126,6 +129,7 @@ export type CustomTableProps<T extends object> = {
 
   /* data behaviour */
   pagination?: boolean
+  /** rows per page, 10 unless a page asks for another number */
   pageSize?: number
   pageSizeOptions?: number[]
   /** initial sort, pass null for no initial sorting (keeps your data order) */
@@ -440,8 +444,9 @@ const SORT_ICONS = { sorted: <SortTriangles active />, unsorted: <SortTriangles 
 // again for compact rows (first 6 / 10 / 14 / 18 / 22, then 4 / 7 / 10 / 13 / 16); px: the side padding,
 // one step smaller than before (was sm / md / md / lg / xl); md widened again from sm to lg so columns have room,
 // a table wider than the screen scrolls sideways instead
-// the cell text size of every table, whatever its size: the same 14px as the values pages draw with text-sm (src/index.css)
-const TABLE_TEXT = '14px'
+// the cell text size of every table, whatever its size: half a pixel under text-sm, the same 13.5px as
+// src/index.css gives text-sm inside a table
+const TABLE_TEXT = '13.5px'
 
 const SIZES = {
   xs: { fz: 'xs', text: TABLE_TEXT,   py: 3,  px: 'xs', head: 12, pagination: 'xs' },
@@ -492,7 +497,7 @@ export function CustomTable<T extends object>({
   size = 'xs',
 
   pagination = true,
-  pageSize: pageSizeProp = 8,
+  pageSize: pageSizeProp = 10,
   pageSizeOptions,
   defaultSort,
   onRowClick,
@@ -839,7 +844,12 @@ export function CustomTable<T extends object>({
           ) : (
           // a fixed pixel size: Mantine's size prop scales with the root font (15.1px), which drew this
           // smaller than the 15.5px other cells get from src/index.css
-          <Text style={{ fontSize: s.text }} className={col.nowrap === false ? undefined : 'whitespace-nowrap'}>
+          <Text
+            style={{ fontSize: s.text }}
+            className={
+              LONG_TEXT_COLUMNS.has(col.accessor) ? LONG_TEXT_CLASS : col.nowrap === false ? undefined : 'whitespace-nowrap'
+            }
+          >
             {cellText(row, col, dateFormat)}
           </Text>
           ),

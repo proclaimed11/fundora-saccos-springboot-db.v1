@@ -1,14 +1,46 @@
+/**
+ * ==========================================================================================
+ *  COLLECTION CASES PAGE: follow up overdue loans, from the first call until they pay or go to recovery
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link CollectionCasesPage}: loads the real cases, contact history, loans and users
+ *   2. {@link CaseRow}: each case is joined to its loan (overdue days, past due, class) and its contacts
+ *   3. {@link NeedRow}: overdue loans with no open case, listed under "Needs a case"
+ *   4. {@link OpenCaseDialog} / {@link LogActivityDialog} / {@link RemarksDialog}: the forms for each step;
+ *      each step calls the server (src/api/collections.ts) and a toast says how it went
+ *   5. {@link CaseDrawerBody}: the side panel with the next step, the contact history and the case details
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
-import { CURRENT_USER } from '../loans/disbursementDialog'
+import { PageState } from '../../components/pageState'
+import { useAuth } from '../../auth/authContext'
+import {
+  closeCollectionCase,
+  escalateCollectionCase,
+  logCollectionActivity,
+  openCollectionCase,
+  useCollectionActivities,
+  useCollectionCases,
+} from '../../api/collections'
+import { useLoanViews } from '../../api/loans'
+import { toUser, useApiUsers, useUserNames } from '../../api/users'
+import { errorText } from '../loans/recordPayment'
 import { NPL_STYLE, type LoanView } from '../loans/loanApplicationsData'
 import {
   LogActivityDialog,
@@ -18,15 +50,11 @@ import {
   type OpenCaseInput,
 } from './collectionDialogs'
 import {
-  ACTIVITY_ICON,
-  ACTIVITY_LABEL,
   CASE_STATUS,
-  LOAN_VIEWS,
-  OUTCOME,
-  SAMPLE_ACTIVITIES,
-  SAMPLE_CASES,
   STALE_AFTER_DAYS,
-  caseNoFor,
+  activityIcon,
+  activityLabel,
+  outcomeStyle,
   type CaseStatus,
   type CollectionActivity,
   type CollectionCase,
@@ -34,10 +62,15 @@ import {
 import { Can } from '../auth/requirePermission'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Types and constants
+
+/** The white card the table sits in. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The tabs above the table. */
 type TabKey = 'open' | 'needs' | 'closed' | 'all'
 
+/** One case joined to its loan and its contact history. */
 type CaseRow = CollectionCase & {
   loan: LoanView
   loanNo: string
@@ -52,7 +85,7 @@ type CaseRow = CollectionCase & {
   stale: boolean
 }
 
-// one row per overdue loan that has no open case
+/** One overdue loan that has no open case. */
 type NeedRow = {
   id: number
   loan: LoanView
@@ -66,13 +99,13 @@ type NeedRow = {
   outstanding: number
 }
 
-type Notice = { text: string; color: 'green' | 'blue'; viewId?: number; recovery?: boolean } | null
-
+/** Which form is open, and for which loan or case. */
 type DialogState =
   | { kind: 'open'; loanId: number | null }
   | { kind: 'activity' | 'close' | 'escalate'; caseId: number }
   | null
 
+/** The empty-table text of each tab. */
 const TAB_EMPTY: Record<TabKey, string> = {
   open: 'No cases are open',
   needs: 'Every overdue loan has an open case',
@@ -80,15 +113,24 @@ const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No collection cases yet',
 }
 
+/** The Status filter options. */
 const statusOptions = (Object.keys(CASE_STATUS) as CaseStatus[]).map((s) => ({
   value: s,
   label: CASE_STATUS[s].label,
 }))
 
+/** 0 -> "today", 1 -> "yesterday", 5 -> "5 days ago". */
 const ago = (n: number) => (n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 
-/* ---------- small pieces ---------- */
+/** A Collections toast, with the Collections hand-helping icon. */
+const notifyCollections = (o: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="hand-helping" size={18} />, ...o })
 
+// #endregion
+
+// #region Small pieces
+
+/** One label and value line in the case details. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -98,6 +140,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside the drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -106,10 +149,11 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-// one value per cell (see tables.md): the overdue days and the arrears class are two columns
+/** The Overdue cell text (the overdue days and the class are two columns). */
 const overdueText = (loan: LoanView) =>
   loan.state === 'CLOSED' ? 'Loan fully repaid' : loan.overdueDays === 0 ? 'Not overdue now' : `${loan.overdueDays} days`
 
+/** The Overdue cell, red when the loan is late. */
 function OverdueDays({ loan }: { loan: LoanView }) {
   const late = loan.state !== 'CLOSED' && loan.overdueDays > 0
   return (
@@ -119,6 +163,7 @@ function OverdueDays({ loan }: { loan: LoanView }) {
   )
 }
 
+/** The arrears class badge, with "NPL" in front for a non-performing loan. */
 function ClassBadge({ loan }: { loan: LoanView }) {
   return (
     <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
@@ -128,8 +173,10 @@ function ClassBadge({ loan }: { loan: LoanView }) {
   )
 }
 
+/** The class as plain text, for export. */
 const classText = (loan: LoanView) => `${loan.isNpl ? 'NPL ' : ''}${NPL_STYLE[loan.classification].label}`
 
+/** The contact history, newest first. */
 function Timeline({ list }: { list: CollectionActivity[] }) {
   if (list.length === 0) {
     return (
@@ -144,16 +191,16 @@ function Timeline({ list }: { list: CollectionActivity[] }) {
       {list.map((a) => (
         <li key={a.id} className="flex gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
-            <AppIcon name={ACTIVITY_ICON[a.type]} />
+            <AppIcon name={activityIcon(a.type)} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium text-gray-800">{ACTIVITY_LABEL[a.type]}</span>
+              <span className="text-sm font-medium text-gray-800">{activityLabel(a.type)}</span>
               <span className="shrink-0 text-xs text-gray-400">{dayjs(a.date).format('MMM D, YYYY')}</span>
             </div>
             <div className="mt-0.5">
-              <Badge variant="light" color={OUTCOME[a.outcome].color} radius="sm" size="sm">
-                {OUTCOME[a.outcome].label}
+              <Badge variant="light" color={outcomeStyle(a.outcome).color} radius="sm" size="sm">
+                {outcomeStyle(a.outcome).label}
               </Badge>
             </div>
             <div className="mt-1 text-xs text-gray-600">{a.description}</div>
@@ -165,6 +212,7 @@ function Timeline({ list }: { list: CollectionActivity[] }) {
   )
 }
 
+/** The advice shown in the drawer's Next step box. */
 function nextStep(r: CaseRow): string {
   if (!r.last) return 'No one has contacted the borrower yet. Make the first contact and log it.'
   if (r.stale) return `There has been no contact for ${r.idleDays} days. Log the next follow-up.`
@@ -174,7 +222,9 @@ function nextStep(r: CaseRow): string {
   return 'Log every call, SMS or visit so the history stays complete.'
 }
 
-/* ---------- case drawer ---------- */
+// #endregion
+
+// #region Case drawer
 
 type DrawerProps = {
   row: CaseRow
@@ -186,6 +236,7 @@ type DrawerProps = {
   onRecovery: () => void
 }
 
+/** The side panel of one case. */
 function CaseDrawerBody({ row: r, onLog, onClose, onEscalate, onOpenLoan, onOpenBorrower, onRecovery }: DrawerProps) {
   const isOpen = r.status === 'OPEN'
   const tiles = [
@@ -320,33 +371,62 @@ function CaseDrawerBody({ row: r, onLog, onClose, onEscalate, onOpenLoan, onOpen
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Collection Cases page. */
 export function CollectionCasesPage() {
   const navigate = useNavigate()
   const { canCreate, canEdit } = usePageAccess('collections', 'collection-cases')
   const [params, setParams] = useSearchParams()
 
-  // UI only: changes made in this session, nothing is saved yet
-  const [cases, setCases] = useState<CollectionCase[]>(SAMPLE_CASES)
-  const [activities, setActivities] = useState<CollectionActivity[]>(SAMPLE_ACTIVITIES)
+  const { user } = useAuth()
+  const casesQuery = useCollectionCases()
+  const activitiesQuery = useCollectionActivities()
+  const loans = useLoanViews()
+  const usersQuery = useApiUsers()
+  const userNames = useUserNames()
   const [tab, setTab] = useState<TabKey>('open')
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
 
-  const today = dayjs().format('YYYY-MM-DD')
-  const nextId = (list: { id: number }[]) => Math.max(0, ...list.map((x) => x.id)) + 1
+  const loading = casesQuery.isLoading || activitiesQuery.isLoading || loans.isLoading
+  const loadError = casesQuery.error ?? activitiesQuery.error ?? loans.error
+  const retry = () => void Promise.all([casesQuery.refetch(), activitiesQuery.refetch(), loans.refetch()])
 
+  // the server sends user ids; the page shows names
+  const cases = useMemo<CollectionCase[]>(() => {
+    const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
+    return (casesQuery.data ?? []).map((c) => ({ ...c, assignedTo: nameOf(c.assignedTo), closeRemarks: null }))
+  }, [casesQuery.data, userNames])
+  const activities = useMemo<CollectionActivity[]>(() => {
+    const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
+    return (activitiesQuery.data ?? []).map((a) => ({ ...a, performedBy: nameOf(a.performedBy) }))
+  }, [activitiesQuery.data, userNames])
+
+  // every active user can be assigned a case, sorted by name
+  const collectors = useMemo(
+    () =>
+      (usersQuery.data ?? [])
+        .map((raw) => toUser(raw, []))
+        .filter((u) => u.active && u.id)
+        .map((u) => ({ value: String(u.id), label: u.name !== 'Unknown' ? u.name : u.username }))
+        .sort((a, b) => a.label.localeCompare(b.label)),
+    [usersQuery.data],
+  )
+
+  // a case whose loan is not in the loan list (not loaded, or not disbursed) is left out
   const rows = useMemo<CaseRow[]>(
     () =>
-      cases.map((c) => {
-        const loan = LOAN_VIEWS.find((l) => l.id === c.loanId)!
+      cases.flatMap((c) => {
+        const loan = loans.views.find((l) => l.id === c.loanId)
+        if (!loan) return []
         const list = activities
           .filter((a) => a.caseId === c.id)
           .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
         const last = list[0] ?? null
         const idleDays = dayjs().diff(dayjs(last?.date ?? c.opened), 'day')
-        return {
+        return [{
           ...c,
           loan,
           loanNo: loan.loanNo,
@@ -357,16 +437,16 @@ export function CollectionCasesPage() {
           last,
           idleDays,
           stale: c.status === 'OPEN' && idleDays > STALE_AFTER_DAYS,
-        }
+        }]
       }),
-    [cases, activities],
+    [cases, activities, loans.views],
   )
 
   const openRows = rows.filter((r) => r.status === 'OPEN')
   const closedRows = rows.filter((r) => r.status !== 'OPEN')
 
   // overdue loans with no open case: the daily job normally catches these
-  const needs = LOAN_VIEWS.filter((l) => l.state === 'OVERDUE' && !cases.some((c) => c.loanId === l.id && c.status === 'OPEN'))
+  const needs = loans.views.filter((l) => l.state === 'OVERDUE' && !cases.some((c) => c.loanId === l.id && c.status === 'OPEN'))
   const needRows: NeedRow[] = needs.map((l) => ({
     id: l.id,
     loan: l,
@@ -400,84 +480,86 @@ export function CollectionCasesPage() {
 
   const dialogCase = dialog && 'caseId' in dialog ? rows.find((r) => r.id === dialog.caseId) : undefined
 
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
+  // #region Actions: each one calls the server, shows a toast, and returns whether it worked
 
-  /* ---------- actions ---------- */
-
-  const openCase = (input: OpenCaseInput) => {
-    const loan = LOAN_VIEWS.find((l) => l.id === input.loanId)!
-    // TODO: POST /api/collections-workflow/loans/{loanId}/open-case { assignedTo, remarks }
-    const id = nextId(cases)
-    setCases((list) => [
-      ...list,
-      {
-        id,
-        caseNo: caseNoFor(id),
-        loanId: loan.id,
-        status: 'OPEN',
-        assignedTo: input.assignedTo,
-        opened: today,
-        closed: null,
-        remarks: input.remarks,
-        closeRemarks: null,
-      },
-    ])
-    setNotice({ color: 'green', text: `Case ${caseNoFor(id)} opened for ${loan.applicantName}.`, viewId: id })
-    setTab('open')
-    setDialog(null)
+  /** A red toast with the server's reason; returns false so the form stays open with what was typed. */
+  const fail = (title: string, err: unknown) => {
+    notifyCollections({ color: 'red', title, message: errorText(err) })
+    return false
   }
 
-  const logActivity = (input: ActivityInput) => {
-    if (!dialogCase) return
-    // TODO: POST /api/collections-workflow/cases/{caseId}/activities { activityType, description, performedBy, outcome }
-    setActivities((list) => [
-      ...list,
-      {
-        id: nextId(list),
-        caseId: dialogCase.id,
-        type: input.type,
-        outcome: input.outcome,
+  /** Opens a case on an overdue loan. */
+  const openCase = async (input: OpenCaseInput) => {
+    const loan = loans.views.find((l) => l.id === input.loanId)
+    try {
+      const opened = await openCollectionCase(input.loanId, { assignedTo: input.assignedTo, remarks: input.remarks })
+      notifyCollections({
+        color: 'green',
+        title: 'Case opened',
+        message: `${opened.caseNo} was opened for ${loan?.applicantName ?? 'the borrower'}.`,
+      })
+      setTab('open')
+      setDialog(null)
+      return true
+    } catch (err) {
+      return fail('The case was not opened', err)
+    }
+  }
+
+  /** Logs a contact on the case in the open form, as the signed-in user. */
+  const logActivity = async (input: ActivityInput) => {
+    if (!dialogCase) return false
+    if (!user?.id) return fail('The contact was not logged', new Error('Sign in again, your user could not be found'))
+    try {
+      await logCollectionActivity(dialogCase.id, {
+        activityType: input.type,
         description: input.description,
-        performedBy: CURRENT_USER,
-        date: today,
-      },
-    ])
-    setNotice({ color: 'green', text: `Contact logged on ${dialogCase.caseNo}.`, viewId: dialogCase.id })
-    setDialog(null)
+        performedBy: user.id,
+        outcome: input.outcome,
+      })
+      notifyCollections({ color: 'green', title: 'Contact logged', message: `Logged on ${dialogCase.caseNo}.` })
+      setDialog(null)
+      return true
+    } catch (err) {
+      return fail('The contact was not logged', err)
+    }
   }
 
-  const closeCase = (remarks: string) => {
-    if (!dialogCase) return
-    // TODO: POST /api/collections-workflow/cases/{caseId}/close { remarks }
-    setCases((list) =>
-      list.map((c) => (c.id === dialogCase.id ? { ...c, status: 'CLOSED', closed: today, closeRemarks: remarks } : c)),
-    )
-    setNotice({ color: 'blue', text: `Case ${dialogCase.caseNo} is closed.` })
-    setDialog(null)
+  /** Closes the case in the open form. */
+  const closeCase = async (remarks: string) => {
+    if (!dialogCase) return false
+    try {
+      await closeCollectionCase(dialogCase.id, remarks)
+      notifyCollections({ color: 'blue', title: 'Case closed', message: `${dialogCase.caseNo} is closed.` })
+      setDialog(null)
+      return true
+    } catch (err) {
+      return fail('The case was not closed', err)
+    }
   }
 
-  const escalate = (remarks: string) => {
-    if (!dialogCase || !dialogCase.loan.isNpl) return
-    // TODO: POST /api/collections-workflow/cases/{caseId}/escalate-to-recovery { remarks }
-    //       needs Loan.isNpl and no other open recovery case for the loan
-    setCases((list) =>
-      list.map((c) => (c.id === dialogCase.id ? { ...c, status: 'ESCALATED', closed: today, closeRemarks: remarks } : c)),
-    )
-    setNotice({
-      color: 'green',
-      text: `${dialogCase.caseNo} was escalated and a recovery case is open for ${dialogCase.borrower}.`,
-      recovery: true,
-    })
-    setTab('closed')
-    setDialog(null)
+  /** Hands the case in the open form to recovery (the server checks the loan is NPL). */
+  const escalate = async (remarks: string) => {
+    if (!dialogCase || !dialogCase.loan.isNpl) return false
+    try {
+      await escalateCollectionCase(dialogCase.id, remarks)
+      notifyCollections({
+        color: 'green',
+        title: 'Escalated to recovery',
+        message: `${dialogCase.caseNo} was escalated and a recovery case is open for ${dialogCase.borrower}.`,
+      })
+      setTab('closed')
+      setDialog(null)
+      return true
+    } catch (err) {
+      return fail('The case was not escalated', err)
+    }
   }
 
-  /* ---------- columns ---------- */
+  // #endregion
+
+  // #region Columns
+
 
   const columns: CustomTableColumn<CaseRow>[] = [
     // one value per cell (see tables.md); status, arrears and last contact come early
@@ -525,18 +607,18 @@ export function CollectionCasesPage() {
         const late = r.last ? r.stale : r.status === 'OPEN'
         return (
           <Text size="sm" fw={late ? 500 : 400} c={late ? 'orange.7' : undefined}>
-            {r.last ? `${ACTIVITY_LABEL[r.last.type]} · ${ago(r.idleDays)}` : `No contact yet · opened ${ago(r.idleDays)}`}
+            {r.last ? `${activityLabel(r.last.type)} · ${ago(r.idleDays)}` : `No contact yet · opened ${ago(r.idleDays)}`}
           </Text>
         )
       },
-      exportValue: (r) => (r.last ? `${ACTIVITY_LABEL[r.last.type]} ${r.last.date}` : 'No contact'),
+      exportValue: (r) => (r.last ? `${activityLabel(r.last.type)} ${r.last.date}` : 'No contact'),
     },
     {
       // "last" is only the accessor, the column is not sortable
       accessor: 'last',
       header: 'Outcome',
       sortable: false,
-      exportValue: (r) => (r.last ? OUTCOME[r.last.outcome].label : '—'),
+      exportValue: (r) => (r.last ? outcomeStyle(r.last.outcome).label : '—'),
     },
     {
       // "activities" is only the accessor, the column is not sortable
@@ -667,6 +749,11 @@ export function CollectionCasesPage() {
     },
   ]
 
+  // #endregion
+
+  /** The tab label, without a count while the data is still loading. */
+  const tabLabel = (label: string, n: number) => (loading ? label : `${label} (${n})`)
+
   return (
     <DashboardLayout
       title="Collection Cases"
@@ -686,36 +773,6 @@ export function CollectionCasesPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.viewId && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    openView(notice.viewId!)
-                    setNotice(null)
-                  }}
-                >
-                  View case
-                </Button>
-              )}
-              {notice.recovery && (
-                <Button size="compact-xs" onClick={() => navigate('/recovery-cases')}>
-                  Recovery cases
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
         {needs.length > 0 && (
           <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -754,15 +811,20 @@ export function CollectionCasesPage() {
               value={tab}
               onChange={(value) => setTab(value as TabKey)}
               tabs={[
-                { value: 'open', label: `Open (${openRows.length})` },
-                { value: 'needs', label: `Needs a case (${needs.length})` },
-                { value: 'closed', label: `Closed (${closedRows.length})` },
-                { value: 'all', label: `All (${rows.length})` },
+                { value: 'open', label: tabLabel('Open', openRows.length) },
+                { value: 'needs', label: tabLabel('Needs a case', needs.length) },
+                { value: 'closed', label: tabLabel('Closed', closedRows.length) },
+                { value: 'all', label: tabLabel('All', rows.length) },
               ]}
             />
-            <TableTotals items={totals} />
+            {!loading && <TableTotals items={totals} />}
           </div>
 
+          <PageState
+            loading={loading}
+            error={loadError ? errorText(loadError) : null}
+            onRetry={retry}
+          >
           {tab === 'needs' ? (
             <CustomTable<NeedRow>
               size="md"
@@ -795,6 +857,7 @@ export function CollectionCasesPage() {
               printTitle="Collection Cases"
             />
           )}
+          </PageState>
         </div>
       </div>
 
@@ -817,6 +880,8 @@ export function CollectionCasesPage() {
         opened={dialog?.kind === 'open'}
         loans={needs}
         initialLoanId={dialog?.kind === 'open' ? dialog.loanId : null}
+        collectors={collectors}
+        defaultAssignee={user?.id ? String(user.id) : null}
         onClose={() => setDialog(null)}
         onSubmit={openCase}
       />
@@ -852,3 +917,5 @@ export function CollectionCasesPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

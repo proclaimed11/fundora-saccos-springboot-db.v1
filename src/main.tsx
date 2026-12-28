@@ -1,8 +1,8 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-// the app font: Source Sans 3 (was Inter, '@fontsource-variable/inter/index.css', and before that Geist;
-// both still installed to switch back)
-import '@fontsource-variable/source-sans-3/index.css'
+// the app font: Inter, clear figures for tables (as in the financeERP app). Source Sans 3 and Geist are still installed
+// to switch back: '@fontsource-variable/source-sans-3/index.css', '@fontsource-variable/geist/index.css'
+import '@fontsource-variable/inter/index.css'
 import './index.css'
 import '@mantine/core/styles.layer.css'
 import '@mantine/dates/styles.layer.css'

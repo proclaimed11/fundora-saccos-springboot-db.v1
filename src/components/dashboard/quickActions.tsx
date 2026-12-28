@@ -45,7 +45,7 @@ const ACTIONS: Action[] = [
   { key: 'approvals', group: 'To do', color: 'berry', label: 'Approvals', hint: 'Loans waiting at your level', icon: 'square-check', to: '/loan-approvals', area: 'loans', action: 'view', page: 'approvals', pinByDefault: true },
   { key: 'contracts', group: 'To do', color: 'purple', label: 'Contracts', hint: 'Generate, send and sign loan contracts', icon: 'pen-line', to: '/loan-contracts', area: 'loans', action: 'view', page: 'contracts' },
   { key: 'disbursements', group: 'To do', color: 'amber', label: 'Disbursements', hint: 'Pay out approved loans', icon: 'banknote', to: '/loan-disbursements', area: 'loans', action: 'view', page: 'disbursements' },
-  { key: 'collections', group: 'To do', color: 'coral', label: 'Collection cases', hint: 'Follow up overdue loans', icon: 'phone', to: '/collection-cases', area: 'collections', action: 'view', page: 'collection-cases' },
+  { key: 'collections', group: 'To do', color: 'coral', label: 'Collection cases', hint: 'Follow up overdue loans', icon: 'hand-helping', to: '/collection-cases', area: 'collections', action: 'view', page: 'collection-cases' },
   { key: 'recovery', group: 'To do', color: 'ink', label: 'Recovery cases', hint: 'Legal and recovery actions on defaulted loans', icon: 'undo-2', to: '/recovery-cases', area: 'collections', action: 'view', page: 'recovery-cases' },
   // Go to
   { key: 'payments', group: 'Go to', color: 'blue', label: 'Payments', hint: 'Record a loan repayment', icon: 'credit-card', to: '/payments', area: 'repayments', action: 'view', page: 'payments', pinByDefault: true },

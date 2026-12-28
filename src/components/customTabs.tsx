@@ -137,7 +137,7 @@ export function CustomTabs({
               aria-selected={selected}
               onClick={() => onChange(tab.value)}
               // above the sliding pill; selected = dark text, the others = grey text that darkens on hover (colours fade)
-              className={`relative z-[1] flex ${fill ? 'min-w-0 flex-1' : 'w-max flex-none'} items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-4 py-1 text-center text-[13px] font-medium leading-tight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+              className={`relative z-[1] flex cursor-pointer ${fill ? 'min-w-0 flex-1' : 'w-max flex-none'} items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-4 py-1 text-center text-[13px] font-medium leading-tight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 selected ? 'text-gray-900' : 'text-gray-500 hover:text-gray-800'
               }`}
             >

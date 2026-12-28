@@ -1,22 +1,42 @@
+/**
+ * ==========================================================================================
+ *  DISBURSEMENTS API: the loans waiting for payout, the approval chain each payout goes through, and the ledger
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link useDisbursementData}: loads the loans, the disbursement records, the ledger postings and the
+ *      borrowers' accounts, each as its own cached list
+ *   2. {@link requestDisbursement}: the officer asks for a payout; it waits as PENDING_APPROVAL, nothing is paid yet
+ *   3. {@link uploadDisbursementProof}: the proof of payment, which can be attached while the request waits
+ *   4. {@link useDisbursementApprovals}: the chain, level by level, with each decision made so far
+ *   5. {@link decideDisbursement}: an approver approves or rejects the current level; the last approval pays it out
+ *      (COMPLETED, loan ACTIVE, repayment schedule created), a rejection stops it (REJECTED, the loan keeps waiting)
+ *   6. {@link postDisbursementToLedger}: after the last approval, debit LOAN_RECEIVABLE and credit the account paid from
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useQuery } from '@tanstack/react-query'
 import { api } from './client'
 import { queryClient } from './queryClient'
 
-// Disbursements (API: "Disbursement & Repayment Schedule" and "GL Posting").
-//   list:      GET /api/loans, GET /api/disbursements, GET /api/gl-transactions, GET /api/member-accounts
-//   disburse:  POST /api/disbursement/loans/{loanId}/disburse
-//   ledger:    POST /api/gl-workflow/disbursements/{disbursementId}/post (refuses a second post for the same record)
-// The response shapes of the raw lists are not fully documented, so every field is read defensively.
+// #region Small readers
 
-/* ---------- small readers ---------- */
+/** Treats anything that is not a plain object as an empty one. */
 
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+/** The list itself, or the `data` list of a wrapped reply. */
 const list = (v: unknown): Record<string, unknown>[] => {
   const items = Array.isArray(v) ? v : Array.isArray(rec(v).data) ? (rec(v).data as unknown[]) : []
   return items.map(rec)
 }
+/** A string, or '' when the value is missing. */
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
+/** A number, or null when the value is missing. */
 const num = (v: unknown): number | null => {
   if (typeof v === 'number' && Number.isFinite(v)) return v
   if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
@@ -25,8 +45,11 @@ const num = (v: unknown): number | null => {
 // a link comes back as an id field or as a nested { id } object
 const idOf = (r: Record<string, unknown>, field: string) => num(r[`${field}Id`]) ?? num(rec(r[field]).id)
 
-/* ---------- loans ---------- */
+// #endregion
 
+// #region Loans
+
+/** One loan, as the Disbursements page needs it. */
 export type DisbursementLoan = {
   id: number
   loanNo: string
@@ -39,6 +62,7 @@ export type DisbursementLoan = {
   disbursementDate: string
 }
 
+/** Every loan (GET /api/loans). */
 async function getLoans(): Promise<DisbursementLoan[]> {
   return list(await api<unknown>('/api/loans'))
     .map((l) => ({
@@ -54,8 +78,14 @@ async function getLoans(): Promise<DisbursementLoan[]> {
     .filter((l) => l.id > 0)
 }
 
-/* ---------- disbursement records ---------- */
+// #endregion
 
+// #region Disbursement records
+
+/** The level a request is waiting on. */
+export type ApprovalStep = { levelNo: number; levelName: string; requiredRole: string }
+
+/** One disbursement record: a request waiting for approval, a rejected one, or a completed payout. */
 export type DisbursementRow = {
   id: number
   loanId: number
@@ -67,7 +97,14 @@ export type DisbursementRow = {
   referenceNumber: string
   approvedBy: number | null
   processedBy: number | null
+  /** PENDING_APPROVAL (waiting), COMPLETED (paid out) or REJECTED */
   status: string
+  /** the level it is waiting on; null unless PENDING_APPROVAL */
+  currentLevel: ApprovalStep | null
+  /** how many levels the chain has (0 on records made before the chain existed) */
+  totalLevels: number
+  /** when it was created, to tell the newest request of a loan */
+  createdAt: string
   /** the day the money was sent (disbursementDate, or when it was recorded on older rows) */
   date: string
   /** the company money account it left (chart-of-accounts code); empty on older rows, which count as CASH */
@@ -75,8 +112,18 @@ export type DisbursementRow = {
   notes: string
   /** true when a proof of payment is stored (GET /api/disbursements/{id}/file) */
   hasFile: boolean
+  /** the stored proof's file name, '' when none or not sent */
+  fileName: string
 }
 
+/** The level object the server sends, or null. */
+const stepOf = (v: unknown): ApprovalStep | null => {
+  const r = rec(v)
+  const levelNo = num(r.levelNo)
+  return levelNo === null ? null : { levelNo, levelName: str(r.levelName), requiredRole: str(r.requiredRole) }
+}
+
+/** Every disbursement record (GET /api/disbursements). */
 async function getDisbursements(): Promise<DisbursementRow[]> {
   return list(await api<unknown>('/api/disbursements'))
     .map((d) => ({
@@ -89,16 +136,23 @@ async function getDisbursements(): Promise<DisbursementRow[]> {
       approvedBy: num(d.approvedBy) ?? idOf(d, 'approvedBy'),
       processedBy: num(d.processedBy) ?? idOf(d, 'processedBy'),
       status: str(d.status).toUpperCase(),
+      currentLevel: stepOf(d.currentLevel),
+      totalLevels: num(d.totalLevels) ?? 0,
+      createdAt: str(d.createdAt) || str(d.disbursedAt) || str(d.disbursementDate),
       date: str(d.disbursementDate) || str(d.disbursedAt) || str(d.createdAt),
       sourceAccountCode: str(d.sourceAccountCode).toUpperCase(),
       notes: str(d.notes),
       hasFile: d.hasFileData === true || d.hasFile === true,
+      fileName: str(d.fileName),
     }))
     .filter((d) => d.id > 0 && d.loanId > 0)
 }
 
-/* ---------- ledger: which loans already have their disbursement posted ---------- */
+// #endregion
 
+// #region Ledger and borrower accounts
+
+/** The loans whose disbursement is already in the ledger (GET /api/gl-transactions). */
 async function getPostedDisbursementLoans(): Promise<number[]> {
   return list(await api<unknown>('/api/gl-transactions'))
     .filter((t) => str(t.transactionType).toUpperCase() === 'DISBURSEMENT')
@@ -106,8 +160,7 @@ async function getPostedDisbursementLoans(): Promise<number[]> {
     .filter((id): id is number => id !== null)
 }
 
-/* ---------- the borrowers' accounts (all of them, to name the "paid to" account) ---------- */
-
+/** One borrower account, to name the "paid to" account. */
 export type BorrowerAccount = {
   id: number
   applicantId: number
@@ -117,6 +170,7 @@ export type BorrowerAccount = {
   status: string
 }
 
+/** Every borrower account (GET /api/member-accounts). */
 async function getBorrowerAccounts(): Promise<BorrowerAccount[]> {
   return list(await api<unknown>('/api/member-accounts'))
     .map((a) => {
@@ -137,7 +191,9 @@ async function getBorrowerAccounts(): Promise<BorrowerAccount[]> {
 export const accountLabel = (a: BorrowerAccount) =>
   `${a.provider || (a.method === 'BANK_TRANSFER' ? 'Bank account' : 'Mobile money')} · ${a.number || '—'}`
 
-/* ---------- hooks: one cached list each; everything under 'disbursement-view' and 'loans' ---------- */
+// #endregion
+
+// #region Hooks: one cached list each; everything under 'disbursement-view' and 'loans'
 
 // own keys, so these lists never mix with other pages' caches of the same addresses
 const loansKey = ['loans', 'disbursement-view'] as const
@@ -145,6 +201,7 @@ const recordsKey = ['disbursement-view', 'records'] as const
 const postedKey = ['disbursement-view', 'gl-posted'] as const
 const accountsKey = ['disbursement-view', 'member-accounts'] as const
 
+/** Everything the Disbursements page lists. */
 export function useDisbursementData() {
   const loans = useQuery({ queryKey: loansKey, queryFn: getLoans })
   const records = useQuery({ queryKey: recordsKey, queryFn: getDisbursements })
@@ -165,6 +222,7 @@ export function useDisbursementData() {
   }
 }
 
+/** Reloads every list a disbursement step can change. */
 const refreshAll = () =>
   Promise.all([
     // 'loans' covers this page's list and the other pages' loan lists
@@ -176,36 +234,109 @@ const refreshAll = () =>
     queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] }),
   ])
 
-/* ---------- actions ---------- */
+// #endregion
 
-export type DisburseBody = {
+// #region Request, approve, reject
+
+/** The body of a disbursement request: the payout details, checked by the chain before anything is paid. */
+export type RequestBody = {
   /** the borrower's member account the money goes to */
   accountId: number
   amount: number
   paymentMethod: string
   referenceNumber: string
-  approvedBy: number
+  /** the signed-in user who asks for the payout */
   processedBy: number
-  /** the company money account the money left (an ASSET account with a payment method); the ledger credits it */
+  /** the company money account the money leaves (an ASSET account with a payment method); the ledger credits it */
   sourceAccountCode: string
-  /** the day the money was sent, YYYY-MM-DD, not in the future; the repayment schedule starts from it */
+  /** the day the money is sent, YYYY-MM-DD, not in the future; the repayment schedule starts from it */
   disbursementDate: string
   /** up to 500 characters */
   notes?: string
+  /** the approval chain to use; left out, the server uses the loan application's chain, else the default */
+  approvalHierarchyId?: number
 }
 
-// POST /api/disbursement/loans/{loanId}/disburse: the loan becomes ACTIVE and its repayment schedule is created.
-// Answers the new disbursement record; its id is what the ledger posting needs
-export async function disburseLoan(loanId: number, body: DisburseBody): Promise<{ id: number | null }> {
+/** What a request or a decision answers: where the payout stands now. */
+export type ChainState = {
+  id: number | null
+  /** PENDING_APPROVAL, COMPLETED or REJECTED */
+  status: string
+  /** the level it waits on next; null once COMPLETED or REJECTED */
+  currentLevel: ApprovalStep | null
+  totalLevels: number
+}
+
+/** Reads a request or decision reply. */
+const chainStateOf = (res: unknown): ChainState => {
+  const d = rec(rec(res).data ?? res)
+  return {
+    id: num(d.id),
+    status: str(d.status).toUpperCase(),
+    currentLevel: stepOf(d.currentLevel),
+    totalLevels: num(d.totalLevels) ?? 0,
+  }
+}
+
+/** POST /api/disbursement/loans/{loanId}/request: the chosen chain (else the loan's own); level 1 is notified. */
+export async function requestDisbursement(loanId: number, body: RequestBody): Promise<ChainState> {
   try {
-    const res = rec(await api<unknown>(`/api/disbursement/loans/${loanId}/disburse`, { method: 'POST', body }))
-    return { id: num(rec(res.data).id) ?? num(res.id) }
+    return chainStateOf(await api<unknown>(`/api/disbursement/loans/${loanId}/request`, { method: 'POST', body }))
   } finally {
     await refreshAll()
   }
 }
 
-// POST /api/disbursements/{id}/file (multipart, part: file, max 10MB): the proof of payment (bank slip, M-Pesa message)
+/** POST /api/disbursements/{id}/approve or /reject: the server checks the approver's role against the level. */
+export async function decideDisbursement(
+  id: number,
+  decision: 'approve' | 'reject',
+  body: { approverId: number; comments: string },
+): Promise<ChainState> {
+  try {
+    return chainStateOf(await api<unknown>(`/api/disbursements/${id}/${decision}`, { method: 'POST', body }))
+  } finally {
+    await Promise.all([refreshAll(), queryClient.invalidateQueries({ queryKey: approvalsKey(id) })])
+  }
+}
+
+/** One line of the chain: a level and its decision so far. */
+export type ChainDecision = {
+  levelNo: number
+  levelName: string
+  approverId: number | null
+  /** APPROVED, REJECTED or PENDING (not decided yet) */
+  decision: string
+  comments: string
+  decidedAt: string
+}
+
+/** The cache key of one record's decisions. */
+const approvalsKey = (id: number) => ['disbursement-view', 'approvals', id] as const
+
+/** GET /api/disbursements/{id}/approvals: every level in order; off while id is null. */
+export const useDisbursementApprovals = (id: number | null) =>
+  useQuery({
+    queryKey: approvalsKey(id ?? 0),
+    enabled: id !== null,
+    queryFn: async (): Promise<ChainDecision[]> =>
+      list(await api<unknown>(`/api/disbursements/${id}/approvals`))
+        .map((a) => ({
+          levelNo: num(a.levelNo) ?? 0,
+          levelName: str(a.levelName),
+          approverId: num(a.approverId),
+          decision: str(a.decision).toUpperCase() || 'PENDING',
+          comments: str(a.comments),
+          decidedAt: str(a.decidedAt),
+        }))
+        .sort((x, y) => x.levelNo - y.levelNo),
+  })
+
+// #endregion
+
+// #region Proof of payment and ledger
+
+/** POST /api/disbursements/{id}/file (multipart, max 10MB): the proof of payment; allowed while the request waits. */
 export async function uploadDisbursementProof(disbursementId: number, file: File): Promise<void> {
   const form = new FormData()
   form.append('file', file)
@@ -216,9 +347,7 @@ export async function uploadDisbursementProof(disbursementId: number, file: File
   }
 }
 
-// POST /api/gl-workflow/disbursements/{id}/post: debit LOAN_RECEIVABLE, credit the disbursement's sourceAccountCode
-// (CASH when it was not recorded).
-// A second post for the same record is refused, so "already posted" counts as done
+/** POST /api/gl-workflow/disbursements/{id}/post: only after the last approval; "already posted" counts as done. */
 export async function postDisbursementToLedger(disbursementId: number): Promise<'posted' | 'already'> {
   try {
     await api<unknown>(`/api/gl-workflow/disbursements/${disbursementId}/post`, { method: 'POST' })
@@ -230,3 +359,5 @@ export async function postDisbursementToLedger(disbursementId: number): Promise<
     await refreshAll()
   }
 }
+
+// #endregion

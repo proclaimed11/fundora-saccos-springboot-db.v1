@@ -160,7 +160,7 @@ export function Dashboard() {
     { widget: 'loan-book', label: 'Total Outstanding', value: formatTzs(n.totalOutstanding), miniLabel: 'TZS', icon: 'scale', color: '#8e44ad', change: n.outstandingChange, changeLabel: 'vs 30 days ago' },
     { widget: 'cash', label: 'Cash Available', value: formatTzs(cashAvailable), miniLabel: 'TZS', icon: 'landmark', color: '#45bdfc' },
     { widget: 'collections', label: 'Due This Week', value: formatTzs(n.dueThisWeek), miniLabel: 'TZS', icon: 'calendar-days', color: '#e08a1e', change: n.dueChange, changeLabel: 'vs the last 7 days' },
-    { widget: 'collections', label: 'Collected Today', value: formatTzs(n.collectedToday), miniLabel: 'TZS', icon: 'banknote', color: 'var(--app-brand)', change: n.collectedChange, changeLabel: 'vs yesterday' },
+    { widget: 'collections', label: 'Collected Today', value: formatTzs(n.collectedToday), miniLabel: 'TZS', icon: 'hand-helping', color: 'var(--app-brand)', change: n.collectedChange, changeLabel: 'vs yesterday' },
     { widget: 'loan-book', label: 'Portfolio At Risk', value: `${n.parPercent.toFixed(1)}%`, icon: 'triangle-alert', color: '#ef4444', trend: 'up-bad' },
   ]
 

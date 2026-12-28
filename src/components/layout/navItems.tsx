@@ -43,22 +43,22 @@ export const navSections: NavSection[] = [
     ],
   },
   {
-    label: 'Collections', group: 'Operations', icon: 'phone',
+    label: 'Collections', group: 'Operations', icon: 'hand-helping',
     items: [
-      { key: 'collection-cases', label: 'Collection Cases', icon: 'phone', path: '/collection-cases', area: 'collections', page: 'collection-cases' },
+      { key: 'collection-cases', label: 'Collection Cases', icon: 'hand-helping', path: '/collection-cases', area: 'collections', page: 'collection-cases' },
       { key: 'recovery-cases', label: 'Recovery Cases', icon: 'undo-2', path: '/recovery-cases', area: 'collections', page: 'recovery-cases' },
       { key: 'npl', label: 'NPL & Write-offs', icon: 'triangle-alert', path: '/npl', area: 'collections', page: 'npl' },
     ],
   },
   {
-    label: 'Accounting', group: 'Finance & Insights', icon: 'calculator',
+    label: 'Accounting', group: 'Accounting & Reports', icon: 'calculator',
     items: [
       { key: 'chart-of-accounts', label: 'Chart of Accounts', icon: 'list-ordered', path: '/chart-of-accounts', area: 'accounting', page: 'chart-of-accounts' },
       { key: 'gl-transactions', label: 'GL Transactions', icon: 'book', path: '/gl-transactions', area: 'accounting', page: 'gl-transactions' },
     ],
   },
   {
-    label: 'Reports', group: 'Finance & Insights', icon: 'file-chart-column',
+    label: 'Reports', group: 'Accounting & Reports', icon: 'file-chart-column',
     // one page only, so no page key
     items: [{ key: 'reports', label: 'Reports', icon: 'file-chart-column', path: '/reports', area: 'reports' }],
   },

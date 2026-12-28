@@ -1,3 +1,23 @@
+/**
+ * ==========================================================================================
+ *  COLLECTION DIALOGS: the pop-up forms used on the Collection Cases, Recovery and NPL pages
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link OpenCaseDialog}: picks an overdue loan and a collector, and opens a case
+ *   2. {@link LogActivityDialog}: logs a call, SMS, visit or email on an open case
+ *   3. {@link RemarksDialog}: asks for a short note before closing or escalating something
+ *   4. {@link LogRecoveryActionDialog}: logs a legal notice, seizure or settlement on a recovery case
+ *   5. {@link WriteOffDialog}: writes off a non-performing loan
+ *   A form whose onSubmit returns a promise waits for it: it shows a spinner, and only clears and closes when it
+ *   resolves to true, so a failed save keeps what the user typed.
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import {
@@ -19,7 +39,6 @@ import { CURRENT_USER, JournalPreview } from '../loans/disbursementDialog'
 import { APPROVERS, NPL_STYLE, type JournalLine, type LoanView } from '../loans/loanApplicationsData'
 import {
   ACTIVITY_LABEL,
-  COLLECTORS,
   OUTCOME,
   RECOVERY_ACTION_LABEL,
   type ActivityOutcome,
@@ -27,18 +46,28 @@ import {
   type RecoveryActionType,
 } from './collectionsData'
 
+// #region Shared options
+
+/** The contact types for the Type of contact select. */
 const TYPE_OPTIONS = (Object.keys(ACTIVITY_LABEL) as ActivityType[]).map((k) => ({
   value: k,
   label: ACTIVITY_LABEL[k],
 }))
 
+/** The outcomes for the Outcome select. */
 const OUTCOME_OPTIONS = (Object.keys(OUTCOME) as ActivityOutcome[]).map((k) => ({
   value: k,
   label: OUTCOME[k].label,
 }))
 
-/* ---------- log an activity ---------- */
+/** What a form's onSubmit may return: nothing (done at once), or a promise of whether it worked. */
+type SubmitResult = void | Promise<boolean>
 
+// #endregion
+
+// #region Log an activity
+
+/** What the Log activity form sends back. */
 export type ActivityInput = { type: ActivityType; outcome: ActivityOutcome; description: string }
 
 type LogProps = {
@@ -46,18 +75,18 @@ type LogProps = {
   caseNo: string
   borrower: string
   onClose: () => void
-  onSubmit: (input: ActivityInput) => void
+  onSubmit: (input: ActivityInput) => SubmitResult
 }
 
 type LogErrors = Partial<Record<'outcome' | 'description', string>>
 
-//const defaultAssignee = () => (COLLECTORS.includes(CURRENT_USER) ? CURRENT_USER : null)
-
+/** The Log activity form. */
 export function LogActivityDialog({ opened, caseNo, borrower, onClose, onSubmit }: LogProps) {
   const [type, setType] = useState<ActivityType>('PHONE_CALL')
   const [outcome, setOutcome] = useState<ActivityOutcome | null>(null)
   const [description, setDescription] = useState('')
   const [errors, setErrors] = useState<LogErrors>({})
+  const [busy, setBusy] = useState(false)
 
   const reset = () => {
     setType('PHONE_CALL')
@@ -71,20 +100,21 @@ export function LogActivityDialog({ opened, caseNo, borrower, onClose, onSubmit 
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: LogErrors = {}
     if (!outcome) found.outcome = 'Select how the contact went'
     if (!description.trim()) found.description = 'Write what was said or done'
     setErrors(found)
     if (Object.keys(found).length > 0 || !outcome) return
 
-    // TODO: POST /api/collections-workflow/cases/{caseId}/activities { activityType, description, performedBy, outcome }
-    onSubmit({ type, outcome, description: description.trim() })
-    reset()
+    setBusy(true)
+    const ok = await onSubmit({ type, outcome, description: description.trim() })
+    setBusy(false)
+    if (ok !== false) reset()
   }
 
   return (
-    <Modal opened={opened} onClose={close} title="Log activity" centered>
+    <Modal opened={opened} onClose={busy ? () => {} : close} title="Log activity" centered>
       <div className="space-y-4">
         <Text size="sm">
           Record the contact you made with {borrower} on case <span className="font-medium">{caseNo}</span>.
@@ -140,10 +170,10 @@ export function LogActivityDialog({ opened, caseNo, borrower, onClose, onSubmit 
         )}
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button size="xs" leftSection={<AppIcon name="check" />} onClick={submit}>
+          <Button size="xs" leftSection={<AppIcon name="check" />} loading={busy} onClick={submit}>
             Log activity
           </Button>
         </div>
@@ -152,7 +182,9 @@ export function LogActivityDialog({ opened, caseNo, borrower, onClose, onSubmit 
   )
 }
 
-/* ---------- close or escalate (a note is needed) ---------- */
+// #endregion
+
+// #region Close or escalate (a note is needed)
 
 type RemarksProps = {
   opened: boolean
@@ -162,12 +194,14 @@ type RemarksProps = {
   color?: string
   placeholder?: string
   onClose: () => void
-  onSubmit: (remarks: string) => void
+  onSubmit: (remarks: string) => SubmitResult
 }
 
+/** A small form that asks for a note before an action. */
 export function RemarksDialog({ opened, title, message, confirmLabel, color, placeholder, onClose, onSubmit }: RemarksProps) {
   const [remarks, setRemarks] = useState('')
   const [error, setError] = useState<string>()
+  const [busy, setBusy] = useState(false)
 
   const close = () => {
     setRemarks('')
@@ -175,18 +209,21 @@ export function RemarksDialog({ opened, title, message, confirmLabel, color, pla
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     if (!remarks.trim()) {
       setError('Add a short note')
       return
     }
-    onSubmit(remarks.trim())
+    setBusy(true)
+    const ok = await onSubmit(remarks.trim())
+    setBusy(false)
+    if (ok === false) return
     setRemarks('')
     setError(undefined)
   }
 
   return (
-    <Modal opened={opened} onClose={close} title={title} centered>
+    <Modal opened={opened} onClose={busy ? () => {} : close} title={title} centered>
       <div className="space-y-4">
         <Text size="sm">{message}</Text>
         <Textarea
@@ -203,10 +240,10 @@ export function RemarksDialog({ opened, title, message, confirmLabel, color, pla
           error={error}
         />
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button size="xs" color={color} onClick={submit}>
+          <Button size="xs" color={color} loading={busy} onClick={submit}>
             {confirmLabel}
           </Button>
         </div>
@@ -215,37 +252,49 @@ export function RemarksDialog({ opened, title, message, confirmLabel, color, pla
   )
 }
 
-/* ---------- open a case by hand ---------- */
+// #endregion
 
-export type OpenCaseInput = { loanId: number; assignedTo: string; remarks: string }
+// #region Open a case by hand
+
+/** What the Open case form sends back: assignedTo is the collector's user id. */
+export type OpenCaseInput = { loanId: number; assignedTo: number; remarks: string }
 
 type OpenProps = {
   opened: boolean
   /** loans that are overdue and have no open case */
   loans: LoanView[]
   initialLoanId: number | null
+  /** the people a case can be assigned to: value = user id */
+  collectors: { value: string; label: string }[]
+  /** the signed-in user's id, picked first when they are in the list */
+  defaultAssignee: string | null
   onClose: () => void
-  onSubmit: (input: OpenCaseInput) => void
+  onSubmit: (input: OpenCaseInput) => SubmitResult
 }
 
 type OpenErrors = Partial<Record<'loan' | 'assignee', string>>
 
-export function OpenCaseDialog({ opened, loans, initialLoanId, onClose, onSubmit }: OpenProps) {
+/** The Open collection case form. */
+export function OpenCaseDialog({ opened, loans, initialLoanId, collectors, defaultAssignee, onClose, onSubmit }: OpenProps) {
+  const firstAssignee = () => (collectors.some((c) => c.value === defaultAssignee) ? defaultAssignee : null)
   const [loanId, setLoanId] = useState<string | null>(null)
-  const [assignee, setAssignee] = useState<string | null>(CURRENT_USER)
+  const [assignee, setAssignee] = useState<string | null>(null)
   const [remarks, setRemarks] = useState('')
   const [errors, setErrors] = useState<OpenErrors>({})
+  const [busy, setBusy] = useState(false)
 
   // coming from a row starts with that loan already chosen
   useEffect(() => {
-    if (opened) setLoanId(initialLoanId ? String(initialLoanId) : null)
-  }, [opened, initialLoanId])
+    if (!opened) return
+    setLoanId(initialLoanId ? String(initialLoanId) : null)
+    setAssignee((a) => a ?? (collectors.some((c) => c.value === defaultAssignee) ? defaultAssignee : null))
+  }, [opened, initialLoanId, collectors, defaultAssignee])
 
   const loan = loans.find((l) => String(l.id) === loanId)
 
   const reset = () => {
     setLoanId(null)
-    setAssignee(CURRENT_USER)
+    setAssignee(firstAssignee())
     setRemarks('')
     setErrors({})
   }
@@ -255,20 +304,21 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, onClose, onSubmit
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: OpenErrors = {}
     if (!loan) found.loan = 'Select the overdue loan'
     if (!assignee) found.assignee = 'Select who will follow it up'
     setErrors(found)
     if (Object.keys(found).length > 0 || !loan || !assignee) return
 
-    // TODO: POST /api/collections-workflow/loans/{loanId}/open-case { assignedTo, remarks }
-    onSubmit({ loanId: loan.id, assignedTo: assignee, remarks: remarks.trim() })
-    reset()
+    setBusy(true)
+    const ok = await onSubmit({ loanId: loan.id, assignedTo: Number(assignee), remarks: remarks.trim() })
+    setBusy(false)
+    if (ok !== false) reset()
   }
 
   return (
-    <Modal opened={opened} onClose={close} title="Open collection case" centered>
+    <Modal opened={opened} onClose={busy ? () => {} : close} title="Open collection case" centered>
       <div className="space-y-4">
         <Select
           label="Loan"
@@ -313,8 +363,11 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, onClose, onSubmit
         <Select
           label="Assigned to"
           description="The collector who follows this case up"
+          placeholder="Search by name"
           size="sm"
-          data={COLLECTORS}
+          searchable
+          nothingFoundMessage="No active user by that name"
+          data={collectors}
           allowDeselect={false}
           value={assignee}
           onChange={(v) => {
@@ -342,10 +395,10 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, onClose, onSubmit
         </Alert>
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button size="xs" leftSection={<AppIcon name="check" />} onClick={submit}>
+          <Button size="xs" leftSection={<AppIcon name="check" />} loading={busy} onClick={submit}>
             Open case
           </Button>
         </div>
@@ -354,7 +407,9 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, onClose, onSubmit
   )
 }
 
-/* ---------- log a recovery action ---------- */
+// #endregion
+
+// #region Log a recovery action
 
 const RECOVERY_TYPE_OPTIONS = (Object.keys(RECOVERY_ACTION_LABEL) as RecoveryActionType[]).map((k) => ({
   value: k,
@@ -501,7 +556,9 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
   )
 }
 
-/* ---------- write off a loan ---------- */
+// #endregion
+
+// #region Write off a loan
 
 export type WriteOffInput = { reason: string; approvedBy: string }
 
@@ -658,3 +715,5 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
     </Modal>
   )
 }
+
+// #endregion

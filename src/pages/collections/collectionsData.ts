@@ -1,29 +1,57 @@
+/**
+ * ==========================================================================================
+ *  COLLECTIONS DATA: the labels, colours, types and rules the Collections pages share
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link CASE_STATUS}: how each collection case state is shown (Open, Closed, Escalated)
+ *   2. {@link activityLabel} / {@link activityIcon} / {@link outcomeStyle}: how a logged contact is shown,
+ *      with a safe fallback for any value the server sends that is not listed here
+ *   3. {@link STALE_AFTER_DAYS}: when an open case counts as "no contact for too long"
+ *   4. {@link RECOVERY_STATUS} / {@link RECOVERY_ACTION_LABEL}: the same for recovery cases
+ *   5. {@link WriteOffEntry}: one written-off loan in the write-off history
+ *   6. {@link SAMPLE_CASES} / {@link SAMPLE_RECOVERY_CASES} / {@link SAMPLE_WRITE_OFFS}: sample rows still used by the
+ *      NPL and Recovery pages until they move to the real API (Collection Cases already reads the real API)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { LOANS, SAMPLE_PAYMENTS, SAMPLE_PENALTIES, viewOf, type NplClass } from '../loans/loanApplicationsData'
 
+// #region Collection cases
 
+/** The states a collection case can be in. */
 export type CaseStatus = 'OPEN' | 'CLOSED' | 'ESCALATED'
 
+/** The label and badge colour of each case state. */
 export const CASE_STATUS: Record<CaseStatus, { label: string; color: string }> = {
   OPEN: { label: 'Open', color: 'blue' },
   CLOSED: { label: 'Closed', color: 'gray' },
   ESCALATED: { label: 'Escalated', color: 'orange' },
 }
 
+/** One collection case, with the collector's name already looked up. */
 export type CollectionCase = {
   id: number
   caseNo: string
   loanId: number
   status: CaseStatus
-  assignedTo: string // the API takes a user id, joined to a name later
-  opened: string // ISO date
+  /** the collector's name */
+  assignedTo: string
+  /** ISO date */
+  opened: string
   closed: string | null
   remarks: string
   closeRemarks: string | null
 }
 
-// the API example only shows PHONE_CALL and PROMISED_TO_PAY, the other options are our assumption
+/** The contact types offered in the Log activity form (the API example only shows PHONE_CALL). */
 export type ActivityType = 'PHONE_CALL' | 'SMS' | 'VISIT' | 'EMAIL'
 
+/** The label of each contact type. */
 export const ACTIVITY_LABEL: Record<ActivityType, string> = {
   PHONE_CALL: 'Phone call',
   SMS: 'SMS',
@@ -31,6 +59,7 @@ export const ACTIVITY_LABEL: Record<ActivityType, string> = {
   EMAIL: 'Email',
 }
 
+/** The icon of each contact type. */
 export const ACTIVITY_ICON: Record<ActivityType, string> = {
   PHONE_CALL: 'phone',
   SMS: 'send',
@@ -38,8 +67,10 @@ export const ACTIVITY_ICON: Record<ActivityType, string> = {
   EMAIL: 'mail',
 }
 
+/** The outcomes offered in the Log activity form (the API example only shows PROMISED_TO_PAY). */
 export type ActivityOutcome = 'PROMISED_TO_PAY' | 'NO_RESPONSE' | 'REFUSED' | 'EXTENSION_REQUESTED' | 'PAID'
 
+/** The label and badge colour of each outcome. */
 export const OUTCOME: Record<ActivityOutcome, { label: string; color: string }> = {
   PROMISED_TO_PAY: { label: 'Promised to pay', color: 'blue' },
   NO_RESPONSE: { label: 'No response', color: 'gray' },
@@ -48,49 +79,49 @@ export const OUTCOME: Record<ActivityOutcome, { label: string; color: string }> 
   PAID: { label: 'Says it was paid', color: 'green' },
 }
 
+/** Turns an unknown server value like "FOLLOW_UP" into "Follow up". */
+const readable = (v: string) => (v ? v.charAt(0) + v.slice(1).toLowerCase().replace(/_/g, ' ') : '—')
+
+/** The label of a contact type, even one not listed above. */
+export const activityLabel = (t: string) => ACTIVITY_LABEL[t as ActivityType] ?? readable(t)
+
+/** The icon of a contact type, even one not listed above. */
+export const activityIcon = (t: string) => ACTIVITY_ICON[t as ActivityType] ?? 'clipboard'
+
+/** The label and colour of an outcome, even one not listed above. */
+export const outcomeStyle = (o: string) => OUTCOME[o as ActivityOutcome] ?? { label: readable(o), color: 'gray' }
+
+/** One logged contact, with the name of whoever logged it already looked up. */
 export type CollectionActivity = {
   id: number
   caseId: number
-  type: ActivityType
+  type: string
   description: string
-  outcome: ActivityOutcome
+  outcome: string
   performedBy: string
-  date: string // ISO date
+  /** ISO date */
+  date: string
 }
 
-// SAMPLE ONLY: collectors come from the users API later
-export const COLLECTORS = ['Asha Mrema', 'Juma Bakari']
-
-// our own rule, the API has no deadline: an open case with no contact for this long is flagged
+/** Our own rule (the API has no deadline): an open case with no contact for this long is flagged. */
 export const STALE_AFTER_DAYS = 7
 
+/** The case number shown for a sample case. */
 export const caseNoFor = (id: number) => `CC-${String(id).padStart(4, '0')}`
 
-// SAMPLE ONLY: replaced by GET /api/loans and the balance endpoint later
+/** SAMPLE ONLY: the sample loans, still used by the NPL and Recovery pages. */
 export const LOAN_VIEWS = LOANS.map((l) => viewOf(l, SAMPLE_PAYMENTS, SAMPLE_PENALTIES))
 
-// SAMPLE ONLY: replaced with database data later.
-// LN-0006 is overdue with no open case on purpose, so the Open case step can be tried
-// (the daily job at 07:15 UTC normally opens it on its own).
+/** SAMPLE ONLY: still read by the NPL page (which loans have an open case); remove when NPL moves to the real API. */
 export const SAMPLE_CASES: CollectionCase[] = [
   { id: 1, caseNo: caseNoFor(1), loanId: 5, status: 'OPEN', assignedTo: 'Juma Bakari', opened: '2026-07-06', closed: null, remarks: 'Opened by the daily job', closeRemarks: null },
   { id: 2, caseNo: caseNoFor(2), loanId: 7, status: 'OPEN', assignedTo: 'Asha Mrema', opened: '2026-10-09', closed: null, remarks: 'Opened by the daily job', closeRemarks: null },
   { id: 3, caseNo: caseNoFor(3), loanId: 5, status: 'CLOSED', assignedTo: 'Juma Bakari', opened: '2026-05-06', closed: '2026-05-06', remarks: 'Opened by the daily job', closeRemarks: 'Borrower paid the same day' },
 ]
 
-export const SAMPLE_ACTIVITIES: CollectionActivity[] = [
-  { id: 1, caseId: 1, type: 'PHONE_CALL', outcome: 'NO_RESPONSE', description: 'Called twice, no answer', performedBy: 'Juma Bakari', date: '2026-07-07' },
-  { id: 2, caseId: 1, type: 'SMS', outcome: 'NO_RESPONSE', description: 'Reminder sent about the overdue installment', performedBy: 'Juma Bakari', date: '2026-07-09' },
-  { id: 3, caseId: 1, type: 'VISIT', outcome: 'NO_RESPONSE', description: 'Visited the home, the borrower was travelling', performedBy: 'Juma Bakari', date: '2026-07-15' },
-  { id: 4, caseId: 1, type: 'PHONE_CALL', outcome: 'PROMISED_TO_PAY', description: 'Promised to pay by the end of the month', performedBy: 'Juma Bakari', date: '2026-08-03' },
-  { id: 5, caseId: 1, type: 'PHONE_CALL', outcome: 'NO_RESPONSE', description: 'The promise was missed and the phone was off', performedBy: 'Juma Bakari', date: '2026-09-02' },
-  { id: 6, caseId: 1, type: 'VISIT', outcome: 'REFUSED', description: 'Says the business is closed and cannot pay now', performedBy: 'Juma Bakari', date: '2026-09-24' },
-  { id: 7, caseId: 2, type: 'SMS', outcome: 'NO_RESPONSE', description: 'Reminder sent', performedBy: 'Asha Mrema', date: '2026-10-10' },
-  { id: 8, caseId: 2, type: 'PHONE_CALL', outcome: 'PROMISED_TO_PAY', description: 'Salary was delayed, will pay by 25 October', performedBy: 'Asha Mrema', date: '2026-10-20' },
-  { id: 9, caseId: 3, type: 'PHONE_CALL', outcome: 'PAID', description: 'Borrower paid after the reminder call', performedBy: 'Juma Bakari', date: '2026-05-06' },
-]
+// #endregion
 
-/* ---------- recovery cases ---------- */
+// #region Recovery cases
 
 export type RecoveryStatus = 'OPEN' | 'CLOSED'
 
@@ -175,7 +206,9 @@ export const SAMPLE_RECOVERY_ACTIONS: RecoveryAction[] = [
   { id: 2, recoveryCaseId: 1, type: 'NEGOTIATED_SETTLEMENT', description: 'Borrower offered to settle in two parts, nothing received yet', amount: 1200000, documentName: null, performedBy: 'Juma Bakari', date: '2026-10-15' },
 ]
 
-/* ---------- NPL and write-offs ---------- */
+// #endregion
+
+// #region NPL and write-offs
 
 // one written-off loan, as shown in the write-off history
 export type WriteOffEntry = {
@@ -200,3 +233,5 @@ export const SAMPLE_WRITE_OFFS: WriteOffEntry[] = [
   { id: 1, loanId: null, applicantId: 4, loanNo: 'LN-0002', borrower: 'Grace Mushi', principal: 620000, interest: 180000, penalty: 50000, amount: 850000, overdueDays: 214, classification: 'LOSS', reason: 'Borrower untraceable after 200 days overdue', approvedBy: 'Admin User', date: '2026-08-20' },
   { id: 2, loanId: null, applicantId: 3, loanNo: 'LN-0004', borrower: 'Peter Mwakyusa', principal: 1000000, interest: 330000, penalty: 70000, amount: 1400000, overdueDays: 150, classification: 'DOUBTFUL', reason: 'Business closed and there are no assets to recover', approvedBy: 'Juma Bakari', date: '2026-09-12' },
 ]
+
+// #endregion

@@ -25,9 +25,9 @@ import type {
 const PALETTE_STORAGE_KEY = 'project-tracker-theme'
 const COLORS_STORAGE_KEY = 'project-tracker-theme-colors'
 const SIDEBAR_APPEARANCE_STORAGE_KEY = 'project-tracker-sidebar-appearance'
-// the same font as src/main.tsx loads and src/index.css names: Source Sans 3 (was Inter, and before that Geist)
-const BODY_FONT = "'Source Sans 3 Variable', sans-serif"
-const HEADING_FONT = "'Source Sans 3 Variable', sans-serif"
+// the app font: Inter, for text, tables and headings (main.tsx loads it; was Source Sans 3)
+const BODY_FONT = "'Inter Variable', sans-serif"
+const HEADING_FONT = "'Inter Variable', sans-serif"
 const HEADER_STYLE_STORAGE_KEY = 'project-tracker-header-style'
 
 type ThemeVariables = CSSProperties & {
@@ -214,6 +214,8 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
         defaultRadius: 'md',
         fontFamily: BODY_FONT,
         headings: { fontFamily: HEADING_FONT },
+        // a hand pointer on switches, checkboxes and radios too (as in the financeERP app)
+        cursorType: 'pointer',
       }),
     [brandShades],
   )
@@ -227,7 +229,8 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
       '--app-brand-subtle': '#fafcfb',
       '--app-sidebar-indicator': surfaceColors.sidebarIndicator,
       '--app-sidebar-highlight': surfaceColors.sidebarHighlight,
-      '--app-sidebar-background': sidebarAppearance === 'dark' ? '#2c374a' : '#ffffff',
+      // dark sidebar slightly darker, as in the financeERP app (was #2c374a)
+      '--app-sidebar-background': sidebarAppearance === 'dark' ? '#263042' : '#ffffff',
       // light sidebar: one step darker than before (was #4b5563 / #9ca3af) so the text reads sharper
       '--app-sidebar-text': sidebarAppearance === 'dark' ? '#e5e7eb' : '#374151',
       // sidebar link weight, as in the Finance ERP template: thin on the dark sidebar, just under normal on the light one

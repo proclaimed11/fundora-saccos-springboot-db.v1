@@ -1,10 +1,32 @@
+/**
+ * ==========================================================================================
+ *  DISBURSEMENTS PAGE: ask for each created loan's payout, take it through its approval chain, post it to the ledger
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link DisbursementsPage}: builds one row per created loan: Pending (not asked for yet, or the last
+ *      request was rejected), Waiting for approval, or Disbursed
+ *   2. {@link DisbursementDialog}: the officer fills the payout details and picks the approval chain (the loan's own
+ *      by default); the page sends the request and the proof
+ *   3. {@link DrawerBody}: the row's details; while it waits, the {@link ApprovalChain} and the {@link DecisionForm};
+ *      the proof of payment can be added or replaced from here at any time
+ *   4. {@link DisbursementsPage}: the last approval pays the loan out, then the page posts it to the ledger
+ *      ("Post to ledger" on the row retries a posting that failed)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Drawer, FileButton, Menu, Text } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
+import { PageState } from '../../components/pageState'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
@@ -24,15 +46,20 @@ import {
 import { notifications } from '@mantine/notifications'
 import {
   accountLabel,
-  disburseLoan,
+  decideDisbursement,
+  requestDisbursement,
   uploadDisbursementProof,
   postDisbursementToLedger,
   useDisbursementData,
   type BorrowerAccount,
+  type DisbursementLoan,
+  type DisbursementRow,
 } from '../../api/disbursements'
+import { ApprovalChain, DecisionForm } from './disbursementApproval'
 import { useLoanApplications } from '../../api/loanApplications'
 import { useApplicants } from '../../api/applicants'
-import { toUser, useApiUsers, useUserNames } from '../../api/users'
+import { useUserNames } from '../../api/users'
+import { useApprovalChains, useServerHierarchies } from '../../api/approvalHierarchy'
 import { useAuth } from '../../auth/authContext'
 import { useChartOfAccounts } from '../../api/chartOfAccounts'
 import { printVoucher } from './printDocs'
@@ -40,20 +67,32 @@ import { DocumentViewer, type ViewableDocument } from '../../components/document
 import { Can } from '../auth/requirePermission'
 import { usePageAccess } from '../auth/usePageAccess'
 
-// our own rule, the API has no deadline: warn when a created loan waits longer than this
+// #region Constants and types
+
+/** Our own rule, the API has no deadline: warn when a created loan waits longer than this. */
 const LATE_AFTER_DAYS = 3
 
+/** The card style of the table. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-type Stage = 'PENDING' | 'DISBURSED'
-type TabKey = 'pending' | 'disbursed' | 'gl' | 'all'
+/** Where a loan stands: not asked for yet, waiting on its approval chain, or paid out. */
+type Stage = 'PENDING' | 'AWAITING' | 'DISBURSED'
+/** The tabs above the table. */
+type TabKey = 'pending' | 'approval' | 'disbursed' | 'gl' | 'all'
+
+/** Shows every toast of this page with the disbursement icon. */
+const notify = (color: string, title: string, message: string) =>
+  notifications.show({ icon: <AppIcon name="banknote" size={18} />, color, title, message })
+
+/** The server's message, or a fallback. */
+const errorText = (err: unknown, fallback: string) => (err instanceof Error && err.message ? err.message : fallback)
 
 // the account the money left: the one saved on the disbursement (sourceAccountId), else CASH, which is what the
 // ledger credits on older disbursements that have no source account (POST /api/gl-workflow/disbursements/{id}/post)
 const paidFrom = (accounts: CompanyAccount[], sourceAccountId: number) =>
   accounts.find((x) => x.id === sourceAccountId) ?? accounts.find((x) => x.code === 'CASH')
 
-// a real borrower account in the shape the voucher printout reads
+/** A real borrower account in the shape the voucher printout reads. */
 const asMember = (a: BorrowerAccount | undefined): MemberAccount | undefined =>
   a && {
     id: a.id,
@@ -63,26 +102,42 @@ const asMember = (a: BorrowerAccount | undefined): MemberAccount | undefined =>
     detail: a.number,
   }
 
+/** One table row: a created loan and where its payout stands. */
 type Row = LoanApplication & {
-  /** the loan on the server (GET /api/loans), the disburse call needs it */
+  /** the loan on the server (GET /api/loans), the request call needs it */
   loanId: number
   loanNo: string
   stage: Stage
-  /** the real disbursement record (GET /api/disbursements), null while pending */
+  /** the completed payout (GET /api/disbursements), null until the last approval */
   record: DisbursementRecord | null
+  /** the request waiting for approval, null otherwise */
+  request: DisbursementRow | null
+  /** the same request in the shape the details read, null otherwise */
+  requestRecord: DisbursementRecord | null
+  /** the newest rejected request, shown while the loan is pending again */
+  rejected: DisbursementRow | null
+  /** how many levels the completed payout went through (0 on payouts made before the chain) */
+  chainLevels: number
+  /** the approval chain its application named (approvePolicyId), null when none */
+  policyId: number | null
   /** days since the loan was created */
   waiting: number
 }
 
+/** The message of each tab when it has no rows. */
 const TAB_EMPTY: Record<TabKey, string> = {
   pending: 'No loans are waiting for disbursement',
+  approval: 'No disbursement is waiting for approval',
   disbursed: 'Nothing has been disbursed yet',
   gl: 'Every disbursement is posted to the ledger',
   all: 'No loans have been created yet',
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line of the details. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -92,6 +147,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading in the details. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -100,7 +156,22 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The words of a row's stage, also used for the CSV export. */
+const stageText = (r: Row) => {
+  if (r.stage === 'PENDING') return 'Pending disbursement'
+  if (r.stage === 'DISBURSED') return 'Disbursed'
+  const lvl = r.request?.currentLevel
+  return lvl ? `Awaiting approval · level ${lvl.levelNo} of ${r.request?.totalLevels || lvl.levelNo}` : 'Awaiting approval'
+}
+
+/** The badge of a row's stage. */
 function StageBadge({ row }: { row: Row }) {
+  if (row.stage === 'AWAITING')
+    return (
+      <Badge variant="light" color="blue" radius="sm" size="sm">
+        {stageText(row)}
+      </Badge>
+    )
   return row.stage === 'PENDING' ? (
     <Badge variant="light" color="yellow" radius="sm" size="sm">
       Pending disbursement
@@ -112,6 +183,7 @@ function StageBadge({ row }: { row: Row }) {
   )
 }
 
+/** Whether a completed payout is in the ledger yet. */
 function GlBadge({ record }: { record: DisbursementRecord }) {
   return record.glStatus === 'POSTED' ? (
     <Badge variant="outline" color="gray" radius="sm" size="sm">
@@ -124,8 +196,11 @@ function GlBadge({ record }: { record: DisbursementRecord }) {
   )
 }
 
-/* ---------- details drawer ---------- */
+// #endregion
 
+// #region Details drawer
+
+/** What the details drawer needs from the page. */
 type DrawerProps = {
   row: Row
   borrowerAccounts: BorrowerAccount[]
@@ -134,11 +209,20 @@ type DrawerProps = {
   onDisburse: (r: Row) => void
   onPostGl: (r: Row) => void
   onOpenApplication: (r: Row) => void
+  /** approve or reject the level the request waits on; false when it failed */
+  onDecide: (r: Row, decision: 'approve' | 'reject', comments: string) => Promise<boolean>
+  /** your role, so the form can say early when a level needs another one */
+  myRole: string | null
+  /** add or replace the proof of payment; false when it failed */
+  onUploadProof: (r: Row, file: File) => Promise<boolean>
 }
 
-function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, onOpenApplication }: DrawerProps) {
+/** The details of one row: next step, approval chain, amounts, payment details and documents. */
+function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, onOpenApplication, onDecide, myRole, onUploadProof }: DrawerProps) {
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
-  const record = r.record
+  const [uploading, setUploading] = useState(false)
+  // while it waits, the details come from the request; once paid out, from the payout
+  const record = r.record ?? r.requestRecord
   const source = record ? paidFrom(accounts, record.sourceAccountId) : undefined
   const paidTo = record ? borrowerAccounts.find((x) => x.id === record.memberAccountId) : undefined
   const member = asMember(paidTo)
@@ -156,27 +240,50 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
       </div>
 
       {/* next step */}
-      {r.stage === 'PENDING' ? (
+      {r.stage === 'PENDING' && (
         <div className="rounded-md border border-brand/20 bg-brand-subtle p-4">
           <div className="text-xs font-semibold uppercase tracking-wide text-brand-dark">Next step</div>
           <p className="mt-1 text-sm text-gray-700">
-            The loan is created and waiting. Send {formatTzs(r.requestedAmount)} to {r.applicantName}, then record
-            where it was paid from and where it went.
+            {r.rejected
+              ? `The last request was rejected (see below). Fix what the approver asked for and request the payout of ${formatTzs(r.requestedAmount)} again.`
+              : `The loan is created and waiting. Request the payout of ${formatTzs(r.requestedAmount)} to ${r.applicantName}; it goes to the loan's approval chain.`}
           </p>
           <div className="mt-3">
             <Can area="loans" page="disbursements" action="create">
-              <Button
-                size="xs"
-                leftSection={<AppIcon name="banknote" />}
-                onClick={() => onDisburse(r)}
-              >
-                Record disbursement
+              <Button size="xs" leftSection={<AppIcon name="send" />} onClick={() => onDisburse(r)}>
+                {r.rejected ? 'Request again' : 'Request disbursement'}
               </Button>
             </Can>
           </div>
         </div>
-      ) : (
-        record?.glStatus === 'PENDING' && (
+      )}
+
+      {/* waiting: the chain so far, and the decision on the current level */}
+      {r.stage === 'AWAITING' && r.request && (
+        <div className="space-y-3">
+          <SectionTitle>Approval chain</SectionTitle>
+          <ApprovalChain disbursementId={r.request.id} current={r.request.currentLevel} />
+          {r.request.currentLevel && (
+            <DecisionForm
+              key={r.request.id}
+              current={r.request.currentLevel}
+              myRole={myRole}
+              onDecide={(decision, comments) => onDecide(r, decision, comments)}
+            />
+          )}
+        </div>
+      )}
+
+      {/* pending again: why the last request was rejected */}
+      {r.stage === 'PENDING' && r.rejected && (
+        <div>
+          <SectionTitle>Last request (rejected)</SectionTitle>
+          <ApprovalChain disbursementId={r.rejected.id} current={null} />
+        </div>
+      )}
+
+      {r.stage === 'DISBURSED' && (
+        r.record?.glStatus === 'PENDING' && (
           <Alert color="orange" variant="light" icon={<AppIcon name="triangle-alert" />}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Text size="sm">The loan is disbursed, but the ledger entry has not been posted yet.</Text>
@@ -216,14 +323,34 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
             <Field label="Paid to" value={paidTo ? accountLabel(paidTo) : '—'} />
             <Field label="Method" value={METHOD_LABEL[record.method]} />
             <Field label="Reference" value={record.reference || 'None (cash)'} />
-            <Field label="Date sent" value={record.date ? dayjs(record.date).format('MMM D, YYYY') : '—'} />
-            <Field label="Processed by" value={record.processedBy} />
-            <Field label="Approved by" value={record.approvedBy} />
+            <Field label="Payout date" value={record.date ? dayjs(record.date).format('MMM D, YYYY') : '—'} />
+            <Field label="Requested by" value={record.processedBy} />
+            {r.record && r.record.approvedBy !== '—' && <Field label="Approved by" value={record.approvedBy} />}
             {record.notes && <Field label="Notes" value={record.notes} />}
           </div>
 
           <div>
-            <SectionTitle>Documents</SectionTitle>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <SectionTitle>Documents</SectionTitle>
+              {/* POST /api/disbursements/{id}/file: add the proof while it waits or after, or replace it */}
+              <Can area="loans" page="disbursements" action="create">
+                <FileButton
+                  accept="application/pdf,image/*"
+                  onChange={async (file) => {
+                    if (!file) return
+                    setUploading(true)
+                    await onUploadProof(r, file)
+                    setUploading(false)
+                  }}
+                >
+                  {(props) => (
+                    <Button {...props} size="compact-xs" variant="subtle" color="brand" loading={uploading} leftSection={<AppIcon name="upload" />}>
+                      {record.proofName ? 'Replace proof' : 'Upload proof'}
+                    </Button>
+                  )}
+                </FileButton>
+              </Can>
+            </div>
             <ul className="mt-2 space-y-2">
               {record.proofName ? (
                 <li className="flex items-center gap-3 rounded-md border border-gray-200 px-3 py-2.5">
@@ -254,6 +381,7 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
                   No proof of payment uploaded
                 </li>
               )}
+              {r.record && (
               <li className="flex items-center gap-3 rounded-md border border-gray-200 px-3 py-2.5">
                 <AppIcon name="file-text" className="text-xl text-gray-400"  size={20} />
                 <div className="min-w-0 flex-1">
@@ -271,8 +399,16 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
                 Print
               </Button>
               </li>
+              )}
             </ul>
           </div>
+
+          {r.stage === 'DISBURSED' && r.chainLevels > 0 && (
+            <div>
+              <SectionTitle>Approval chain</SectionTitle>
+              <ApprovalChain disbursementId={record.id} current={null} />
+            </div>
+          )}
         </>
       ) : (
         <div>
@@ -299,9 +435,11 @@ function DrawerBody({ row: r, borrowerAccounts, accounts, onDisburse, onPostGl, 
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
 
+/** Lists every created loan by payout stage, with the request, approval and ledger actions. */
 export function DisbursementsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -312,18 +450,9 @@ export function DisbursementsPage() {
   const applicationsQuery = useLoanApplications()
   const { data: applicantList = [] } = useApplicants()
   const userNames = useUserNames()
-  const { data: rawUsers } = useApiUsers()
-  // who can approve a payout: active users other than you (the backend refuses the same person, maker-checker)
-  const approvers = useMemo(
-    () =>
-      (rawUsers ?? [])
-        .map((raw) => toUser(raw, []))
-        .filter((u) => u.id && u.active && u.id !== user?.id)
-        .map((u) => ({ value: String(u.id), label: u.name !== 'Unknown' ? u.name : u.username }))
-        .sort((x, y) => x.label.localeCompare(y.label)),
-    [rawUsers, user?.id],
-  )
-  const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
+  // a role that cannot read the users list still sees its own name
+  const nameOf = (id: number | null) =>
+    id ? (userNames.get(id) ?? (user && id === user.id ? user.name : `User #${id}`)) : '—'
 
   // "Paid from": the money accounts in the chart of accounts (GET /api/chart-of-accounts, the ones with a payment
   // method: CASH, BANK_..., MPESA...), with their real balances. The one picked is saved as sourceAccountCode
@@ -335,49 +464,67 @@ export function DisbursementsPage() {
         .map((a) => ({ id: a.id, code: a.accountCode, name: a.accountName, method: a.paymentMethod!, balance: a.currentBalance })),
     [chart.data],
   )
+  // the active approval chains, each with its roles in order ("Normal Loans · Admin → Approver")
+  const { data: hierarchyList } = useServerHierarchies()
+  const approvalChains = useApprovalChains()
+  const chainOptions = useMemo(
+    () =>
+      (hierarchyList ?? [])
+        .filter((h) => h.isActive)
+        .map((h) => {
+          const roles = approvalChains.chainOf(h.id).map((l) => l.requiredRole)
+          return { value: String(h.id), label: roles.length ? `${h.name} · ${roles.join(' → ')}` : h.name }
+        }),
+    // chainOf only reads the levels
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [hierarchyList, approvalChains.levels],
+  )
   const [busy, setBusy] = useState(false)
   // a ledger posting that failed right after a disbursement in this session (retry from the row)
   const [ledgerFailed, setLedgerFailed] = useState<Set<number>>(() => new Set())
   const [tab, setTab] = useState<TabKey>('pending')
 
-  // one row per loan that is waiting for disbursement or has been disbursed; keyed by application id
+  // one row per loan that is waiting for disbursement, waiting for approval, or disbursed; keyed by application id
   const rows: Row[] = useMemo(() => {
     const drafts = applicationsQuery.data ?? []
+    // a disbursement record in the shape the details and the voucher read
+    const toRecord = (found: DisbursementRow, loan: DisbursementLoan, applicationId: number): DisbursementRecord => ({
+      id: found.id,
+      applicationId,
+      amount: found.amount || loan.principal,
+      // saved as a chart-of-accounts code; older disbursements have none (the ledger credited CASH)
+      sourceAccountId: accounts.find((x) => x.code === (found.sourceAccountCode || 'CASH'))?.id ?? 0,
+      memberAccountId: found.accountId ?? 0,
+      method: (['BANK_TRANSFER', 'MOBILE_MONEY', 'CASH'].includes(found.paymentMethod)
+        ? found.paymentMethod
+        : 'BANK_TRANSFER') as PaymentMethod,
+      reference: found.referenceNumber,
+      date: (found.date || loan.disbursementDate).slice(0, 10),
+      processedBy: nameOf(found.processedBy),
+      approvedBy: nameOf(found.approvedBy),
+      // the API only says whether a file is stored, not its name
+      proofName: found.hasFile ? found.fileName || 'Proof of payment' : null,
+      notes: found.notes,
+      // posted when the ledger shows it; unknown ledger counts as posted unless it failed here
+      glStatus: data.postedLoanIds.has(loan.id) || (!data.ledgerKnown && !ledgerFailed.has(found.id)) ? 'POSTED' : 'PENDING',
+    })
     return data.loans
       .filter((l) => l.applicationId !== null)
       .flatMap((loan) => {
         const d = drafts.find((x) => x.id === loan.applicationId)
         if (!d) return []
-        const found = data.records.find((x) => x.loanId === loan.id)
-        if (!found && loan.status !== 'PENDING_DISBURSEMENT') return []
+        const mine = data.records.filter((x) => x.loanId === loan.id)
+        // a payout is done unless it is waiting or rejected (older payouts have no chain status)
+        const done = mine.find((x) => x.status !== 'PENDING_APPROVAL' && x.status !== 'REJECTED')
+        const request = done ? undefined : mine.find((x) => x.status === 'PENDING_APPROVAL')
+        const rejected = mine.filter((x) => x.status === 'REJECTED').sort((x, y) => y.id - x.id)[0]
+        if (!done && !request && loan.status !== 'PENDING_DISBURSEMENT') return []
         const app = applicationFromDraft(
           d,
           applicantList.find((x) => x.id === d.applicantId)?.name ?? `Applicant #${d.applicantId}`,
           d.loanOfficerId ? (userNames.get(d.loanOfficerId) ?? `User #${d.loanOfficerId}`) : '—',
         )
-        const posted = data.postedLoanIds.has(loan.id)
-        const record: DisbursementRecord | null = found
-          ? {
-              id: found.id,
-              applicationId: app.id,
-              amount: found.amount || loan.principal,
-              // saved as a chart-of-accounts code; older disbursements have none (the ledger credited CASH)
-              sourceAccountId: accounts.find((x) => x.code === (found.sourceAccountCode || 'CASH'))?.id ?? 0,
-              memberAccountId: found.accountId ?? 0,
-              method: (['BANK_TRANSFER', 'MOBILE_MONEY', 'CASH'].includes(found.paymentMethod)
-                ? found.paymentMethod
-                : 'BANK_TRANSFER') as PaymentMethod,
-              reference: found.referenceNumber,
-              date: (found.date || loan.disbursementDate).slice(0, 10),
-              processedBy: nameOf(found.processedBy),
-              approvedBy: nameOf(found.approvedBy),
-              // the API only says whether a file is stored, not its name
-              proofName: found.hasFile ? 'Proof of payment' : null,
-              notes: found.notes,
-              // posted when the ledger shows it; unknown ledger counts as posted unless it failed here
-              glStatus: posted || (!data.ledgerKnown && !ledgerFailed.has(found.id)) ? 'POSTED' : 'PENDING',
-            }
-          : null
+        const stage: Stage = done ? 'DISBURSED' : request ? 'AWAITING' : 'PENDING'
         return [
           {
             ...app,
@@ -385,8 +532,13 @@ export function DisbursementsPage() {
             requestedAmount: loan.principal || app.requestedAmount,
             loanId: loan.id,
             loanNo: loan.loanNo,
-            record,
-            stage: record ? ('DISBURSED' as const) : ('PENDING' as const),
+            stage,
+            record: done ? toRecord(done, loan, app.id) : null,
+            request: request ?? null,
+            requestRecord: request ? toRecord(request, loan, app.id) : null,
+            rejected: stage === 'PENDING' ? (rejected ?? null) : null,
+            chainLevels: done?.totalLevels ?? 0,
+            policyId: d.approvePolicyId,
             waiting: dayjs().diff(dayjs(loan.createdAt || app.created), 'day'),
           },
         ]
@@ -401,20 +553,25 @@ export function DisbursementsPage() {
     return id > 0 ? id : null
   })
 
+  const loading = data.isLoading || applicationsQuery.isLoading
+  // a failed list shows an error with a retry, never a false "nothing here"
+  const loadError = data.error ?? applicationsQuery.error
   const pending = rows.filter((r) => r.stage === 'PENDING')
+  const awaiting = rows.filter((r) => r.stage === 'AWAITING')
   const disbursed = rows.filter((r) => r.stage === 'DISBURSED')
   const glPending = disbursed.filter((r) => r.record?.glStatus === 'PENDING')
   const today = dayjs().format('YYYY-MM-DD')
   const todayRows = disbursed.filter((r) => r.record?.date === today)
   const late = pending.filter((r) => r.waiting > LATE_AFTER_DAYS)
 
-  const tabData: Record<TabKey, Row[]> = { pending, disbursed, gl: glPending, all: rows }
+  const tabData: Record<TabKey, Row[]> = { pending, approval: awaiting, disbursed, gl: glPending, all: rows }
 
   const sum = (list: Row[]) => list.reduce((s, r) => s + r.requestedAmount, 0)
 
   // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
   const totals: TableTotal[] = [
     { label: 'To disburse', value: sum(pending), money: true, tone: 'pending' },
+    { label: 'Awaiting approval', value: sum(awaiting), money: true, tone: 'pending' },
     { label: 'Disbursed today', value: sum(todayRows), money: true, tone: 'good' },
     { label: `Waiting over ${LATE_AFTER_DAYS} days`, value: late.length, tone: 'bad' },
   ]
@@ -425,98 +582,123 @@ export function DisbursementsPage() {
   const openView = (id: number) => setParams({ view: String(id) }, { replace: true })
   const closeView = () => setParams({}, { replace: true })
 
-  const dialogRow = dialogId ? rows.find((r) => r.id === dialogId) : undefined
+  const dialogRow = dialogId ? rows.find((r) => r.id === dialogId && r.stage === 'PENDING') : undefined
 
+  // only a loan with no request waiting can be requested
   const openDialog = (r: Row) => {
-    if (!canCreate) return
+    if (!canCreate || r.stage !== 'PENDING') return
     setDialogId(r.id)
-  } 
+  }
   const closeDialog = () => {
     setDialogId(null)
     if (params.get('disburse')) setParams({}, { replace: true })
   }
 
-  // POST /api/disbursement/loans/{loanId}/disburse, then straight on to the ledger posting
-  const record = async (input: DisbursementInput, approverId: number, proof: File | null): Promise<boolean> => {
+  // POST /api/disbursement/loans/{loanId}/request (the loan's own chain), then the proof on the waiting request
+  const record = async (input: DisbursementInput, proof: File | null, chainId: number | null): Promise<boolean> => {
     if (!dialogRow || !user) return false
     const row = dialogRow
     setBusy(true)
-    let disbursementId: number | null = null
+    let state
     try {
-      const res = await disburseLoan(row.loanId, {
+      state = await requestDisbursement(row.loanId, {
         accountId: input.memberAccountId,
         amount: input.amount,
         paymentMethod: input.method,
         referenceNumber: input.reference,
-        // maker-checker: someone else approves, you process
-        approvedBy: approverId,
         processedBy: user.id,
-        // the ledger credits this account (CASH if it could not be found)
+        // the ledger credits this account once approved (CASH if it could not be found)
         sourceAccountCode: accounts.find((x) => x.id === input.sourceAccountId)?.code ?? 'CASH',
         disbursementDate: input.date,
         notes: input.notes || undefined,
+        approvalHierarchyId: chainId ?? undefined,
       })
-      disbursementId = res.id
     } catch (err) {
       setBusy(false)
-      notifications.show({
-        icon: <AppIcon name="banknote" size={18} />,
-        color: 'red',
-        title: 'Not disbursed',
-        message: err instanceof Error ? err.message : 'Could not record the disbursement. Please try again.',
-      })
+      notify('red', 'Not requested', errorText(err, 'Could not send the disbursement request. Please try again.'))
       return false
     }
 
-    // POST /api/disbursements/{id}/file: the proof of payment. The disbursement is saved already, so a failed
-    // upload only warns
-    if (disbursementId && proof) {
+    // POST /api/disbursements/{id}/file: the request is saved already, so a failed upload only warns
+    if (state.id && proof) {
       try {
-        await uploadDisbursementProof(disbursementId, proof)
+        await uploadDisbursementProof(state.id, proof)
       } catch (err) {
-        notifications.show({
-          icon: <AppIcon name="banknote" size={18} />,
-          color: 'orange',
-          title: 'Disbursed, proof not uploaded',
-          message: `${err instanceof Error ? err.message : 'The proof of payment could not be uploaded.'} The disbursement itself is saved.`,
-        })
-      }
-    }
-
-    // the loan is disbursed now; a failed ledger post is retried from the row ("Post to ledger")
-    let ledgerOk = true
-    if (disbursementId) {
-      try {
-        await postDisbursementToLedger(disbursementId)
-      } catch (err) {
-        ledgerOk = false
-        setLedgerFailed((all) => new Set(all).add(disbursementId!))
-        notifications.show({
-          icon: <AppIcon name="banknote" size={18} />,
-          color: 'orange',
-          title: 'Disbursed, ledger not posted',
-          message: `${err instanceof Error ? err.message : 'The ledger entry failed.'} Use "Post to ledger" on the row to try again.`,
-        })
+        notify('orange', 'Requested, proof not uploaded', `${errorText(err, 'The proof of payment could not be uploaded.')} The request itself is saved.`)
       }
     }
     setBusy(false)
 
-    if (ledgerOk) {
-      notifications.show({
-        icon: <AppIcon name="banknote" size={18} />,
-        color: 'green',
-        title: 'Loan disbursed',
-        message: `${formatTzs(input.amount)} recorded for ${row.applicantName}. The loan is active and its repayment schedule is created.`,
-      })
-    }
-    setTab('disbursed')
+    const lvl = state.currentLevel
+    notify(
+      'green',
+      'Sent for approval',
+      `${formatTzs(input.amount)} · ${row.applicantName} · ${
+        lvl ? `Level ${lvl.levelNo} of ${state.totalLevels || lvl.levelNo}${lvl.requiredRole ? ` (${lvl.requiredRole})` : ''}` : 'Awaiting approval'
+      }`,
+    )
+    setTab('approval')
     closeDialog()
     return true
   }
 
-  // POST /api/gl-workflow/disbursements/{id}/post; "already posted" counts as done
+  // POST /api/disbursements/{id}/approve or /reject; the last approval pays the loan out, then it goes to the ledger
+  const decide = async (r: Row, decision: 'approve' | 'reject', comments: string): Promise<boolean> => {
+    if (!r.request || !user) return false
+    const id = r.request.id
+    let state
+    try {
+      state = await decideDisbursement(id, decision, { approverId: user.id, comments })
+    } catch (err) {
+      notify('red', decision === 'approve' ? 'Not approved' : 'Not rejected', errorText(err, 'Could not save your decision. Please try again.'))
+      return false
+    }
+
+    if (state.status === 'REJECTED') {
+      notify('orange', 'Disbursement rejected', `${r.applicantName} · Back in Pending`)
+      closeView()
+      setTab('pending')
+      return true
+    }
+    if (state.status !== 'COMPLETED') {
+      const lvl = state.currentLevel
+      notify(
+        'green',
+        'Level approved',
+        `Now waiting on ${lvl ? `level ${lvl.levelNo} of ${state.totalLevels || lvl.levelNo}${lvl.requiredRole ? ` (${lvl.requiredRole})` : ''}` : 'the next level'}.`,
+      )
+      return true
+    }
+
+    // fully approved: the loan is active, so now (and only now) it goes to the ledger
+    try {
+      await postDisbursementToLedger(id)
+      notify('green', 'Loan disbursed', `${formatTzs(r.requestedAmount)} · ${r.applicantName} · Posted to ledger`)
+    } catch (err) {
+      setLedgerFailed((all) => new Set(all).add(id))
+      notify('orange', 'Disbursed, ledger not posted', `${errorText(err, 'The ledger entry failed.')} Use "Post to ledger" on the row to try again.`)
+    }
+    setTab('disbursed')
+    return true
+  }
+
+  // POST /api/disbursements/{id}/file from the details: the request's or the payout's proof
+  const uploadProof = async (r: Row, file: File): Promise<boolean> => {
+    const target = r.record ?? r.requestRecord
+    if (!target) return false
+    try {
+      await uploadDisbursementProof(target.id, file)
+      notify('green', 'Proof uploaded', `${file.name} · ${r.applicantName}`)
+      return true
+    } catch (err) {
+      notify('red', 'Proof not uploaded', errorText(err, 'Could not upload the file. Please try again.'))
+      return false
+    }
+  }
+
+  // POST /api/gl-workflow/disbursements/{id}/post; only for a completed payout; "already posted" counts as done
   const postGl = async (r: Row) => {
-    if (!r.record) return
+    if (!r.record || r.stage !== 'DISBURSED') return
     const id = r.record.id
     try {
       const result = await postDisbursementToLedger(id)
@@ -525,27 +707,21 @@ export function DisbursementsPage() {
         next.delete(id)
         return next
       })
-      notifications.show({
-        icon: <AppIcon name="banknote" size={18} />,
-        color: 'green',
-        title: result === 'already' ? 'Already posted' : 'Posted to ledger',
-        message: `The ledger entry for ${r.applicantName} is posted.`,
-      })
+      notify('green', result === 'already' ? 'Already posted' : 'Posted to ledger', `The ledger entry for ${r.applicantName} is posted.`)
     } catch (err) {
-      notifications.show({
-        icon: <AppIcon name="banknote" size={18} />,
-        color: 'red',
-        title: 'Ledger not posted',
-        message: err instanceof Error ? err.message : 'Could not post the ledger entry. Please try again.',
-      })
+      notify('red', 'Ledger not posted', errorText(err, 'Could not post the ledger entry. Please try again.'))
     }
   }
 
-  // a reference can only be used once: every reference already on a real disbursement
-  const usedReferences = data.records.map((r) => r.referenceNumber).filter(Boolean)
+  // a reference can only be used once: every reference on a payout or a waiting request (a rejected one is free again)
+  const usedReferences = data.records.filter((r) => r.status !== 'REJECTED').map((r) => r.referenceNumber).filter(Boolean)
+
+  // the payout's details, or the waiting request's
+  const detail = (r: Row) => r.record ?? r.requestRecord
 
   const paidToLabel = (r: Row) => {
-    const to = r.record ? data.accounts.find((x) => x.id === r.record!.memberAccountId) : undefined
+    const d = detail(r)
+    const to = d ? data.accounts.find((x) => x.id === d.memberAccountId) : undefined
     return to ? accountLabel(to) : '—'
   }
 
@@ -566,7 +742,7 @@ export function DisbursementsPage() {
       accessor: 'stage',
       header: 'Status',
       render: (r) => <StageBadge row={r} />,
-      exportValue: (r) => (r.stage === 'PENDING' ? 'Pending disbursement' : 'Disbursed'),
+      exportValue: stageText,
     },
     {
       accessor: 'loanId',
@@ -599,13 +775,16 @@ export function DisbursementsPage() {
       accessor: 'currentStage',
       header: 'Paid to',
       sortable: false,
-      exportValue: (r) => (r.record ? paidToLabel(r) : 'Not recorded yet'),
+      exportValue: (r) => (detail(r) ? paidToLabel(r) : 'Not requested yet'),
     },
     {
       accessor: 'record',
       header: 'Method',
       sortable: false,
-      exportValue: (r) => (r.record ? METHOD_LABEL[r.record.method] : '—'),
+      exportValue: (r) => {
+        const d = detail(r)
+        return d ? METHOD_LABEL[d.method] : '—'
+      },
     },
     {
       accessor: 'status',
@@ -617,7 +796,10 @@ export function DisbursementsPage() {
       accessor: 'interestRate',
       header: 'Reference',
       sortable: false,
-      exportValue: (r) => (r.record ? r.record.reference || 'Cash' : '—'),
+      exportValue: (r) => {
+        const d = detail(r)
+        return d ? d.reference || 'Cash' : '—'
+      },
     },
     {
       accessor: 'tenure',
@@ -665,10 +847,21 @@ export function DisbursementsPage() {
             {r.stage === 'PENDING' && canCreate && (
                 <Menu.Item
                 fw={500}
-                leftSection={<AppIcon name="banknote" />}
+                leftSection={<AppIcon name="send" />}
                 onClick={() => openDialog(r)}
                 >
-                Disburse
+                {r.rejected ? 'Request again' : 'Request disbursement'}
+                </Menu.Item>
+            )}
+
+            {/* waiting: open the details to see the chain and approve or reject */}
+            {r.stage === 'AWAITING' && (
+                <Menu.Item
+                fw={500}
+                leftSection={<AppIcon name="square-check" />}
+                onClick={() => openView(r.id)}
+                >
+                Review approval
                 </Menu.Item>
             )}
 
@@ -684,7 +877,7 @@ export function DisbursementsPage() {
             )}
 
             {/* the divider only shows when there is a main action above it */}
-            {(canCreate && (r.stage === 'PENDING' || r.record?.glStatus === 'PENDING')) && <Menu.Divider />}
+            {((canCreate && (r.stage === 'PENDING' || r.record?.glStatus === 'PENDING')) || r.stage === 'AWAITING') && <Menu.Divider />}
 
             <Menu.Item
                 leftSection={<AppIcon name="eye" />}
@@ -708,7 +901,7 @@ export function DisbursementsPage() {
   return (
     <DashboardLayout
       title="Disbursements"
-      subtitle="Record the money paid out for each created loan"
+      subtitle="Request each created loan's payout, approve it level by level, and post it to the ledger"
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Disbursements' }]}
     >
       <div className="space-y-4">
@@ -721,16 +914,23 @@ export function DisbursementsPage() {
               className="w-fit p-0"
               value={tab}
               onChange={(value) => setTab(value as TabKey)}
+              // no counts while loading, so a tab never shows a false 0
               tabs={[
-                { value: 'pending', label: `Pending (${pending.length})` },
-                { value: 'disbursed', label: `Disbursed (${disbursed.length})` },
-                { value: 'gl', label: `Ledger pending (${glPending.length})` },
-                { value: 'all', label: `All (${rows.length})` },
+                { value: 'pending', label: loading ? 'Pending' : `Pending (${pending.length})` },
+                { value: 'approval', label: loading ? 'Waiting for approval' : `Waiting for approval (${awaiting.length})` },
+                { value: 'disbursed', label: loading ? 'Disbursed' : `Disbursed (${disbursed.length})` },
+                { value: 'gl', label: loading ? 'Ledger pending' : `Ledger pending (${glPending.length})` },
+                { value: 'all', label: loading ? 'All' : `All (${rows.length})` },
               ]}
             />
-            <TableTotals items={totals} />
+            {!loading && <TableTotals items={totals} />}
           </div>
 
+          <PageState
+            loading={loading}
+            error={loadError ? errorText(loadError, 'Could not load the disbursements.') : null}
+            onRetry={() => void Promise.all([data.refetch(), applicationsQuery.refetch()])}
+          >
           <CustomTable<Row>
             size="md"
             data={tabData[tab]}
@@ -738,7 +938,7 @@ export function DisbursementsPage() {
             searchInput
             searchPlaceholder="Search borrower or application"
             searchKeys={['applicationNo', 'applicantName', 'loanOfficer', 'loanNo']}
-            loading={data.isLoading || applicationsQuery.isLoading}
+            loading={loading}
             // loans waiting longest first
             defaultSort={{ accessor: 'waiting', direction: 'desc' }}
             noRecordText={TAB_EMPTY[tab]}
@@ -748,6 +948,7 @@ export function DisbursementsPage() {
             print
             printTitle="Disbursements"
           />
+          </PageState>
         </div>
       </div>
 
@@ -764,6 +965,9 @@ export function DisbursementsPage() {
             }}
             onPostGl={(r) => void postGl(r)}
             onOpenApplication={(r) => navigate(`/loan-applications/${r.id}`)}
+            onDecide={decide}
+            onUploadProof={uploadProof}
+            myRole={user?.role ?? null}
           />
         )}
       </Drawer>
@@ -774,7 +978,9 @@ export function DisbursementsPage() {
         accounts={accounts}
         borrowerAccounts={data.accounts}
         usedReferences={usedReferences}
-        approvers={approvers}
+        chains={chainOptions}
+        // the same rule as the server: the application's chain when it is active, else the default
+        defaultChain={dialogRow ? (approvalChains.hierarchyOf(dialogRow.policyId)?.id.toString() ?? null) : null}
         busy={busy}
         onClose={closeDialog}
         onSubmit={record}
@@ -782,3 +988,5 @@ export function DisbursementsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

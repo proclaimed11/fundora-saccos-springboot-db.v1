@@ -83,11 +83,6 @@ export function Login({ onLogin }: LoginProps) {
             leftSection={<AppIcon name="lock-keyhole" />}
             error={errors.password}
           />
-          <div className="mt-1.5 text-right">
-            <Link to="/forgot-password" className="text-xs text-brand-dark no-underline hover:underline">
-              Forgot password?
-            </Link>
-          </div>
         </div>
 
         {error && (
@@ -96,8 +91,12 @@ export function Login({ onLogin }: LoginProps) {
           </Text>
         )}
 
-        <div className="flex justify-end">
-          <Button type="submit" loading={loading} className="w-full sm:w-auto">
+        {/* Forgot password on the left and Sign in on the right, on one line */}
+        <div className="flex items-center justify-between gap-3">
+          <Link to="/forgot-password" className="text-xs text-brand-dark no-underline hover:underline">
+            Forgot password?
+          </Link>
+          <Button type="submit" loading={loading}>
             Sign in
           </Button>
         </div>

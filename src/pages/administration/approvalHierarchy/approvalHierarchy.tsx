@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  APPROVAL HIERARCHY PAGE: the chains of approval levels a loan goes through, for its application and its payout
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ApprovalHierarchyPage}: loads the hierarchies and their levels, and lists them on the left
+ *   2. {@link HierarchyBadges}: marks each one as System, default, active or not
+ *   3. {@link UsedFor}: says the chain approves both the loan application and its disbursement
+ *   4. {@link ApprovalHierarchyPage}: create, rename, make default, activate or delete a hierarchy, and add,
+ *      edit, reorder or remove its levels
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { Fragment, useEffect, useMemo, useState } from 'react'
@@ -28,10 +46,15 @@ import {
 } from './approvalHierarchyData'
 import { usePageAccess } from '../../auth/usePageAccess'
 
+// #region Constants and types
+
+/** The card style of the page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The message shown at the top after an action. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
 
+/** Which dialog is open. */
 type DialogState =
   | {
       kind:
@@ -44,8 +67,11 @@ type DialogState =
   | { kind: 'level-edit' | 'level-delete'; id: number }
   | null
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** A small heading in a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -57,8 +83,10 @@ function SectionTitle({ children }: { children: string }) {
 // approval_hierarchy id 1 is the System Hierarchy (Admin approves only). There is no column for it,
 // so this page treats it as read-only by its id; the API itself does not block changes to it
 const SYSTEM_HIERARCHY_SERVER_ID = 1
+/** True for the System Hierarchy. */
 const isSystem = (h: { id: number }) => h.id === -SYSTEM_HIERARCHY_SERVER_ID
 
+/** The status badges of one hierarchy. */
 function HierarchyBadges({ h }: { h: ApprovalHierarchy }) {
   return (
     <>
@@ -92,8 +120,28 @@ function HierarchyBadges({ h }: { h: ApprovalHierarchy }) {
   )
 }
 
-/* ---------- page ---------- */
+/** What every chain approves: the loan application first, then the payout of the loan it becomes. */
+function UsedFor() {
+  return (
+    <div className="flex flex-wrap items-center gap-1.5">
+      <Text size="xs" c="dimmed">
+        Used for
+      </Text>
+      <Badge variant="outline" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="hand-coins" size={11} />}>
+        Loan approvals
+      </Badge>
+      <Badge variant="outline" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="banknote" size={11} />}>
+        Disbursement approvals
+      </Badge>
+    </div>
+  )
+}
 
+// #endregion
+
+// #region Page
+
+/** Lists the hierarchies and the levels of the selected one, with every action on them. */
 export function ApprovalHierarchyPage() {
   const navigate = useNavigate()
 
@@ -446,7 +494,7 @@ export function ApprovalHierarchyPage() {
   return (
     <DashboardLayout
       title="Approval Hierarchy"
-      subtitle="The chain of levels every loan application goes through before it is approved"
+      subtitle="The chain of levels a loan goes through: first to approve the application, then to approve its disbursement"
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Administration' }, { label: 'Approval Hierarchy' }]}
        actions={
         canCreate ? (
@@ -479,8 +527,8 @@ export function ApprovalHierarchyPage() {
             <div className="flex flex-wrap items-center justify-between gap-2">
               <Text size="sm">
                 {uncovered.map((l) => `${l.levelName} (${l.requiredRole})`).join(', ')}{' '}
-                {uncovered.length === 1 ? 'has' : 'have'} no active user in the default chain. Applications will wait
-                at {uncovered.length === 1 ? 'that level' : 'those levels'} until someone is given the role.
+                {uncovered.length === 1 ? 'has' : 'have'} no active user in the default chain. Applications and disbursements
+                will wait at {uncovered.length === 1 ? 'that level' : 'those levels'} until someone is given the role.
               </Text>
               <Button size="compact-xs" variant="default" onClick={() => navigate('/users')}>
                 Open users
@@ -544,7 +592,10 @@ export function ApprovalHierarchyPage() {
                   )
                 })}
               </ul>
-              <p className="mt-3 text-xs text-gray-500">Only the default hierarchy is used for new approvals.</p>
+              <p className="mt-3 text-xs text-gray-500">
+                A loan's disbursement follows the same hierarchy as its application: the one picked on the application,
+                else the default.
+              </p>
             </div>
 
             {/* selected hierarchy */}
@@ -559,6 +610,9 @@ export function ApprovalHierarchyPage() {
                         Created {dayjs(selected.created).format('MMM D, YYYY')}
                       </Text>
                     )}
+                  </div>
+                  <div className="mt-2">
+                    <UsedFor />
                   </div>
                 </div>
 
@@ -862,3 +916,5 @@ export function ApprovalHierarchyPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

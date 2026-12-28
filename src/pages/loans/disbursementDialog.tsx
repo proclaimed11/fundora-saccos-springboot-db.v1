@@ -1,3 +1,22 @@
+/**
+ * ==========================================================================================
+ *  DISBURSEMENT DIALOG: the form an officer fills to ask for a loan payout, sent to the loan's approval chain
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link DisbursementDialog}: pick the account paid from and the borrower's account (the primary one is
+ *      picked for you), the reference, the payout date, an optional proof of payment and notes
+ *   2. {@link JournalPreview}: shows the ledger entry the payout will make once it is fully approved
+ *   3. {@link DisbursementDialog}: the approval chain, starting on the loan's own chain; any active chain can be picked
+ *   4. {@link DisbursementDialog}: checks the form, then hands it to the page, which sends the request; the
+ *      chain decides who approves, so there is no approver to pick here
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import dayjs from 'dayjs'
@@ -28,11 +47,12 @@ import { CURRENT_USER } from '../../auth/currentUser'
 import { accountLabel, type BorrowerAccount } from '../../api/disbursements'
 import { NoAccountsPrompt, QuickAccountDialog } from '../accounting/accountDialogs'
 
+// #region Journal table, also used by the details drawer
+
 // the other pages still import it from here
 export { CURRENT_USER }
 
-/* ---------- journal table, also used by the details drawer ---------- */
-
+/** The debit and credit lines of a payout, with a Balanced badge. */
 export function JournalPreview({ lines }: { lines: JournalLine[] }) {
   const debit = lines.filter((l) => l.side === 'DEBIT').reduce((s, l) => s + l.amount, 0)
   const credit = lines.filter((l) => l.side === 'CREDIT').reduce((s, l) => s + l.amount, 0)
@@ -68,10 +88,14 @@ export function JournalPreview({ lines }: { lines: JournalLine[] }) {
   )
 }
 
-/* ---------- the dialog ---------- */
+// #endregion
 
-export type DisbursementInput = Omit<DisbursementRecord, 'id' | 'applicationId' | 'glStatus'>
+// #region The dialog
 
+/** What the form hands to the page. */
+export type DisbursementInput = Omit<DisbursementRecord, 'id' | 'applicationId' | 'glStatus' | 'approvedBy'>
+
+/** What the dialog needs from the page. */
 type Props = {
   opened: boolean
   application: LoanApplication | null
@@ -80,25 +104,30 @@ type Props = {
   borrowerAccounts: BorrowerAccount[]
   /** references already recorded, a reference can only be used once */
   usedReferences: string[]
-  /** who can approve: the active users other than you (the backend needs a different approver, maker-checker) */
-  approvers: { value: string; label: string }[]
-  /** spinner on the record button while the request runs */
+  /** the active approval chains to pick from (value = hierarchy id) */
+  chains: { value: string; label: string }[]
+  /** the loan's own chain (its application's, else the default), picked for you */
+  defaultChain: string | null
+  /** spinner on the request button while the request runs */
   busy?: boolean
   onClose: () => void
-  /** resolves to false when it failed, so the dialog stays open with what was typed; approverId is a user id.
-   *  proof is the proof-of-payment file, uploaded once the disbursement is saved */
-  onSubmit: (input: DisbursementInput, approverId: number, proof: File | null) => Promise<boolean>
+  /** resolves to false when it failed, so the dialog stays open with what was typed.
+   *  proof is the proof-of-payment file, uploaded once the request is saved; chainId is the chosen hierarchy */
+  onSubmit: (input: DisbursementInput, proof: File | null, chainId: number | null) => Promise<boolean>
 }
 
-type Errors = Partial<Record<'source' | 'member' | 'reference' | 'date' | 'approver' | 'confirm', string>>
+/** One message per field that is wrong. */
+type Errors = Partial<Record<'source' | 'member' | 'reference' | 'date' | 'confirm', string>>
 
+/** The payout request form. */
 export function DisbursementDialog({
   opened,
   application: a,
   accounts,
   borrowerAccounts,
   usedReferences,
-  approvers,
+  chains,
+  defaultChain,
   busy = false,
   onClose,
   onSubmit,
@@ -107,8 +136,8 @@ export function DisbursementDialog({
   const [memberId, setMemberId] = useState<string | null>(null)
   const [reference, setReference] = useState('')
   const [date, setDate] = useState(dayjs().format('YYYY-MM-DD'))
-  const [approver, setApprover] = useState<string | null>(null)
   const [proof, setProof] = useState<File | null>(null)
+  const [chain, setChain] = useState<string | null>(null)
   const [notes, setNotes] = useState('')
   const [confirmed, setConfirmed] = useState(false)
   const [errors, setErrors] = useState<Errors>({})
@@ -130,6 +159,8 @@ export function DisbursementDialog({
     accounts.find((x) => String(x.id) === sourceId) ?? (sourceId === null && newCode ? accounts.find((x) => x.code === newCode) : undefined)
   const member = memberAccounts.find((x) => String(x.id) === chosenId)
   const needsReference = !!source && source.method !== 'CASH'
+  // the loan's own chain until another one is picked
+  const chosenChain = chain ?? defaultChain
 
   const clear = (key: keyof Errors) => setErrors((e) => ({ ...e, [key]: undefined }))
 
@@ -138,8 +169,8 @@ export function DisbursementDialog({
     setMemberId(null)
     setReference('')
     setDate(dayjs().format('YYYY-MM-DD'))
-    setApprover(null)
     setProof(null)
+    setChain(null)
     setNotes('')
     setConfirmed(false)
     setErrors({})
@@ -164,15 +195,13 @@ export function DisbursementDialog({
       found.reference = 'This reference is already recorded'
     }
 
-    if (!date) found.date = 'Enter the date the money was sent'
+    if (!date) found.date = 'Enter the payout date'
     else if (dayjs(date).isAfter(dayjs(), 'day')) found.date = 'The date cannot be in the future'
 
-    if (!approver) found.approver = 'Select who approved this payout'
-
-    if (!confirmed) found.confirm = 'Confirm that the money has been sent'
+    if (!confirmed) found.confirm = 'Confirm the payout details are correct'
 
     setErrors(found)
-    if (Object.keys(found).length > 0 || !source || !member || !approver) return
+    if (Object.keys(found).length > 0 || !source || !member) return
 
     const ok = await onSubmit({
       amount: a.requestedAmount,
@@ -181,17 +210,16 @@ export function DisbursementDialog({
       method: source.method,
       reference: ref,
       date,
-      // you process it, someone else approves it (maker-checker)
+      // you ask for it; the loan's approval chain approves it
       processedBy: CURRENT_USER,
-      approvedBy: approvers.find((x) => x.value === approver)?.label ?? '',
       proofName: proof?.name ?? null,
       notes: notes.trim(),
-    }, Number(approver), proof)
+    }, proof, chosenChain ? Number(chosenChain) : null)
     if (ok) reset()
   }
 
   return (
-    <Modal opened={opened} onClose={close} title="Record disbursement" size={980} centered>
+    <Modal opened={opened} onClose={close} title="Request disbursement" size={980} centered>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         {/* the form */}
         <div className="space-y-4">
@@ -259,7 +287,7 @@ export function DisbursementDialog({
               error={errors.reference}
             />
             <TextInput
-              label="Date sent"
+              label="Payout date"
               description="The repayment schedule starts from this date"
               type="date"
               size="sm"
@@ -272,22 +300,18 @@ export function DisbursementDialog({
               error={errors.date}
             />
             <Select
-              label="Approved by"
-              description="Must be someone other than you"
-              placeholder="Select approver"
+              label="Approval chain"
+              description={chosenChain && chosenChain === defaultChain ? "The loan's own chain" : 'Picked for this payout only'}
+              placeholder={chains.length ? 'Select chain' : 'Loading chains…'}
               size="sm"
               searchable
               allowDeselect={false}
-              nothingFoundMessage="No other active user"
-              data={approvers}
-              value={approver}
-              onChange={(v) => {
-                setApprover(v)
-                clear('approver')
-              }}
-              error={errors.approver}
+              nothingFoundMessage="No active chain"
+              data={chains}
+              value={chosenChain}
+              onChange={setChain}
             />
-            <TextInput label="Processed by" description="You, from your session" size="sm" readOnly value={CURRENT_USER} />
+            <TextInput label="Requested by" description="You, from your session" size="sm" readOnly value={CURRENT_USER} />
           </SimpleGrid>
 
           <FileInput
@@ -347,13 +371,14 @@ export function DisbursementDialog({
 
           <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
             <Text size="xs">
-              This only records the payout. No money is moved by this system, so send it first. A recorded
-              disbursement can't be edited. A mistake is fixed with a reversing entry.
+              This sends the payout to the loan's approval chain. Nothing is paid out until the last level
+              approves; then the loan becomes active and is posted to the ledger. A request can't be edited, only
+              rejected and asked for again.
             </Text>
           </Alert>
 
           <Checkbox
-            label="I confirm the money has been sent"
+            label="I confirm the payout details are correct"
             checked={confirmed}
             onChange={(e) => {
               setConfirmed(e.currentTarget.checked)
@@ -370,11 +395,11 @@ export function DisbursementDialog({
         </Button>
         <Button
           size="xs"
-          leftSection={<AppIcon name="check" />}
+          leftSection={<AppIcon name="send" />}
           loading={busy}
           onClick={() => void submit()}
         >
-          Record disbursement
+          Request disbursement
         </Button>
       </div>
       {/* the New account form, for a money account the money is paid from */}
@@ -390,3 +415,5 @@ export function DisbursementDialog({
     </Modal>
   )
 }
+
+// #endregion
