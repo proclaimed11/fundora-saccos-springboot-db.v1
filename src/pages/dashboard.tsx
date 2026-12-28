@@ -70,9 +70,9 @@ const today = () => dayjs().startOf('day')
 // days from today: 0 = today, 1 = tomorrow, -1 = yesterday
 const fromToday = (date: string) => dayjs(date).startOf('day').diff(today(), 'day')
 
-/** Percent change; none when there is nothing to compare with (under 1 TZS is rounding leftovers, not money). */
+/** Percent change; none when there is nothing to compare with. */
 const pctChange = (current: number, previous: number) =>
-  previous >= 1 ? Math.round(((current - previous) / previous) * 10000) / 100 : undefined
+  previous > 0 ? Math.round(((current - previous) / previous) * 10000) / 100 : undefined
 
 /** The stat card numbers and their changes. */
 function keyNumbers(views: LoanView[]) {

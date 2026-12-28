@@ -7,7 +7,7 @@
  * ------------------------------------------------------------------------
  *   1. {@link StatWidget}: a page passes the label, value, icon and, if it has one, the percent change
  *   2. {@link sizeFor}: shrinks the font for long values instead of shortening them
- *   3. {@link formatChange}: prints the change with one decimal, capped at ">999%"
+ *   3. {@link formatChange}: prints the change with two decimals, capped at ">999%"
  */
 
 // ==========================================================================================
@@ -46,8 +46,8 @@ type StatWidgetProps = {
   loading?: boolean
 }
 
-/** The change with one decimal; anything from 1000% up shows as ">999%" so a tiny starting value can't flood the card. */
-const formatChange = (change: number) => (Math.abs(change) >= 1000 ? '>999%' : `${Math.abs(change).toFixed(1)}%`)
+/** The change with two decimals; anything from 1000% up shows as ">999%" so a tiny starting value can't flood the card. */
+const formatChange = (change: number) => (Math.abs(change) >= 1000 ? '>999%' : `${Math.abs(change).toFixed(2)}%`)
 
 /** The value is always shown in full; the font shrinks instead. */
 // the value is always shown in full (e.g. 12,500,000), never shortened to K / M / B; the font shrinks instead
