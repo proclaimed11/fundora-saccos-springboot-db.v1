@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  QUEUE CARD: a dashboard card of tabs ("Needs your attention"), each listing the first items waiting on someone
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link QueueCard}: the page passes the tabs, each with its rows and a "View all" link
+ *   2. {@link QueueCard}: the open tab shows its first 3 rows; each row lifts on hover, like table rows
+ *   3. {@link QueueCard}: a click opens the row's page; "View all" opens the full list
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
 import { ActionIcon, Button, Menu, Text } from '@mantine/core'
@@ -5,6 +21,9 @@ import { ContentCard } from '../contentCard'
 import { AppIcon } from '../appIcon'
 import { CustomTabs } from '../customTabs'
 
+// #region Types
+
+/** One row of a queue. */
 export type QueueRow = {
   id: number | string
   /** main line, usually the borrower */
@@ -21,6 +40,7 @@ export type QueueRow = {
   to: string
 }
 
+/** One tab of the card. */
 export type QueueTab = {
   value: string
   label: string
@@ -31,6 +51,7 @@ export type QueueTab = {
   emptyText: string
 }
 
+/** What the card needs from the page. */
 type QueueCardProps = {
   title: string
   subtitle?: string
@@ -38,6 +59,11 @@ type QueueCardProps = {
   tabs: QueueTab[]
 }
 
+// #endregion
+
+// #region Card
+
+/** The tabs and the first rows of the open tab. */
 export function QueueCard({ title, subtitle, notificationCount, tabs }: QueueCardProps) {
   const navigate = useNavigate()
   const [selectedValue, setSelectedValue] = useState(tabs[0]?.value ?? '')
@@ -114,7 +140,8 @@ export function QueueCard({ title, subtitle, notificationCount, tabs }: QueueCar
               <button
                 type="button"
                 onClick={() => navigate(r.to)}
-                className="group flex w-full items-center gap-3 px-2.5 py-2.5 text-left transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-300"
+                // lifts on hover like the table rows: 1px up, a soft shadow, white; off for reduced motion
+                className="group relative flex w-full items-center gap-3 rounded-md bg-white px-2.5 py-2.5 text-left transition-[transform,box-shadow,background-color] duration-150 hover:z-[2] hover:bg-white motion-safe:hover:-translate-y-px motion-safe:hover:shadow-[0_6px_16px_rgba(76,87,125,0.14)] motion-reduce:hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-gray-300"
               >
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium text-gray-800">{r.title}</span>
@@ -158,3 +185,5 @@ export function QueueCard({ title, subtitle, notificationCount, tabs }: QueueCar
     </ContentCard>
   )
 }
+
+// #endregion

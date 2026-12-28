@@ -154,7 +154,7 @@ export function StatWidget({
             <div className="min-w-0 flex-1">
               <div
                 title={text}
-                className={`flex items-baseline gap-1 truncate font-bold leading-none tracking-tight text-slate-800 tabular-nums ${sizeFor(shown)}`}
+                className={`flex items-baseline gap-1 truncate font-bold leading-none tracking-tight text-[#3a4556] tabular-nums ${sizeFor(shown)}`}
                 style={valueColor ? { color: valueColor } : undefined}
               >
                 {prefix && <span className="text-[10px] font-semibold tracking-wide text-slate-400">{prefix}</span>}
