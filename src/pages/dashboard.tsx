@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  DASHBOARD: the home page, with the key numbers, quick actions, charts and work queues for the signed-in role
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link Dashboard}: loads the real loans and picks the widgets the signed-in role may see
+ *   2. {@link keyNumbers}: works out the stat cards (outstanding, due this week, collected today, PAR) and
+ *      their change with {@link pctChange}
+ *   3. {@link monthlyTrend}: the disbursed vs collected chart, month by month
+ *   4. {@link Dashboard}: the work queues (approvals, KYC, overdue), oldest first
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import dayjs from 'dayjs'
 import { Text } from '@mantine/core'
 import { DashboardLayout } from '../components/layout/dashboardLayout'
@@ -19,6 +37,9 @@ import { useAgingReport, useNplReport, usePortfolioSummary } from '../api/report
 import { HomeFallback } from '../components/dashboard/homeFallback'
 import { QuickActions } from '../components/dashboard/quickActions'
 
+// #region Layout
+
+/** The grid classes for however many stat cards a role can see. */
 // the grid classes for however many stat cards a role can see, so the row always fills the width
 // (full class names, so Tailwind can find them)
 const STAT_COLS: Record<number, string> = {
@@ -29,28 +50,31 @@ const STAT_COLS: Record<number, string> = {
   5: 'sm:grid-cols-2 xl:grid-cols-5',
 }
 
-// the same for the right-hand cards when there is no left column
+/** The grid of the right-hand cards when there is no left column. */
 const SIDE_COLS: Record<number, string> = {
   1: '',
   2: 'lg:grid-cols-2',
   3: 'lg:grid-cols-3',
 }
 
-// 8000000 -> "TZS 8M", 1200000 -> "TZS 1.2M"
+/** 8000000 -> "TZS 8M", 1200000 -> "TZS 1.2M". */
 const shortTzs = (n: number) =>
   `TZS ${new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 }).format(n)}`
 
-/* ---------- key numbers, worked out from the real loans (the same data as the Loans and Payments pages) ---------- */
+// #endregion
+
+// #region Key numbers, worked out from the real loans (the same data as the Loans and Payments pages)
 
 const sumOf = <T,>(items: T[], f: (x: T) => number) => items.reduce((t, x) => t + f(x), 0)
 const today = () => dayjs().startOf('day')
 // days from today: 0 = today, 1 = tomorrow, -1 = yesterday
 const fromToday = (date: string) => dayjs(date).startOf('day').diff(today(), 'day')
 
-// percent change; none when there is nothing to compare with
+/** Percent change; none when there is nothing to compare with (under 1 TZS is rounding leftovers, not money). */
 const pctChange = (current: number, previous: number) =>
-  previous > 0 ? Math.round(((current - previous) / previous) * 10000) / 100 : undefined
+  previous >= 1 ? Math.round(((current - previous) / previous) * 10000) / 100 : undefined
 
+/** The stat card numbers and their changes. */
 function keyNumbers(views: LoanView[]) {
   const open = views.filter((v) => v.state !== 'CLOSED')
   const installments = open.flatMap((v) => v.installments)
@@ -95,6 +119,7 @@ function keyNumbers(views: LoanView[]) {
 }
 
 // the last 6 months: principal paid out (by disbursement date) and repayments received (by payment date)
+/** Disbursed vs collected, month by month. */
 function monthlyTrend(views: LoanView[]): TrendPoint[] {
   const payments = views.flatMap((v) => v.payments)
   return Array.from({ length: 6 }, (_, i) => dayjs().subtract(5 - i, 'month')).map((m) => ({
@@ -124,7 +149,9 @@ const NPL_COLORS: Record<string, string> = { WATCH: '#eab308', SUBSTANDARD: '#f9
 // CURRENT -> Current
 const titleCase = (s: string) => s.charAt(0) + s.slice(1).toLowerCase()
 
-/* ---------- the work queues, built from the same sample data as their pages ---------- */
+// #endregion
+
+// #region Work queues, built from the same data as their pages
 
 // our own rule, the same limits as the pages: highlight anything waiting longer than this
 const LATE_APPROVAL_DAYS = 7
@@ -136,6 +163,11 @@ const waiting = (n: number) => (n <= 0 ? 'today' : n === 1 ? '1 day' : `${n} day
 type Queue = { row: QueueRow; days: number }
 const oldestFirst = (list: Queue[]) => [...list].sort((a, b) => b.days - a.days).map((q) => q.row)
 
+// #endregion
+
+// #region Page
+
+/** The home page. */
 export function Dashboard() {
   const { surfaceColors } = useAppTheme()
   const { user } = useAuth()
@@ -423,3 +455,5 @@ export function Dashboard() {
     </DashboardLayout>
   )
 }
+
+// #endregion

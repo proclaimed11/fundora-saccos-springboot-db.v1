@@ -1,6 +1,25 @@
+/**
+ * ==========================================================================================
+ *  STAT WIDGET: one key-number card (label, icon, value, and its change against an earlier period)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link StatWidget}: a page passes the label, value, icon and, if it has one, the percent change
+ *   2. {@link sizeFor}: shrinks the font for long values instead of shortening them
+ *   3. {@link formatChange}: prints the change with one decimal, capped at ">999%"
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from './appIcon'
 import { Card, Skeleton } from '@mantine/core'
 
+// #region Stat widget
+
+/** What a stat card shows. */
 type StatWidgetProps = {
   value: string | number
   label: string
@@ -27,12 +46,15 @@ type StatWidgetProps = {
   loading?: boolean
 }
 
-const formatChange = (change: number) => `${Math.abs(change).toFixed(1)}%`
+/** The change with one decimal; anything from 1000% up shows as ">999%" so a tiny starting value can't flood the card. */
+const formatChange = (change: number) => (Math.abs(change) >= 1000 ? '>999%' : `${Math.abs(change).toFixed(1)}%`)
 
+/** The value is always shown in full; the font shrinks instead. */
 // the value is always shown in full (e.g. 12,500,000), never shortened to K / M / B; the font shrinks instead
 const sizeFor = (text: string) =>
   text.length > 16 ? 'text-[14px]' : text.length > 12 ? 'text-[16px]' : text.length > 8 ? 'text-[19px]' : 'text-[21px]'
 
+/** One key-number card. */
 export function StatWidget({
   value,
   label,
@@ -170,3 +192,5 @@ export function StatWidget({
     </Card>
   )
 }
+
+// #endregion
