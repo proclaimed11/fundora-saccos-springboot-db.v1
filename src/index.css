@@ -404,21 +404,10 @@ h6 {
   width: 0.875rem;
   height: 0.875rem;
   border-radius: 3px;
-  background: var(--tile);
+  background: var(--app-loader); /* the applied theme's colour */
   opacity: 0.14;
   animation: route-loader-wave 1.2s ease-in-out infinite;
 }
-
-/* the nine fixed tile colours, row by row (no two neighbours from the same colour family) */
-.route-loader__grid span:nth-child(1) { --tile: #ef4444; }
-.route-loader__grid span:nth-child(2) { --tile: #facc15; }
-.route-loader__grid span:nth-child(3) { --tile: #3b82f6; }
-.route-loader__grid span:nth-child(4) { --tile: #22c55e; }
-.route-loader__grid span:nth-child(5) { --tile: #f97316; }
-.route-loader__grid span:nth-child(6) { --tile: #a855f7; }
-.route-loader__grid span:nth-child(7) { --tile: #ec4899; }
-.route-loader__grid span:nth-child(8) { --tile: #14b8a6; }
-.route-loader__grid span:nth-child(9) { --tile: #6366f1; }
 
 /* each tile brightens and lifts slightly, then fades back */
 @keyframes route-loader-wave {
