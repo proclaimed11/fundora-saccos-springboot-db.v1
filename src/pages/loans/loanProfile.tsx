@@ -1,3 +1,20 @@
+/**
+ * ==========================================================================================
+ *  LOAN PROFILE PAGE: everything about one loan (overview, schedule, payments, penalties, activity)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoanProfile}: loads the loan and builds its tabs
+ *   2. {@link OverviewTab}: the key figures and the {@link Timeline}
+ *   3. {@link scheduleColumns} / {@link paymentColumns} / {@link penaltyColumns}: the Schedule, Payments and Penalties tables
+ *   4. {@link WriteOffTab}: shown when the loan was written off
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
@@ -30,16 +47,24 @@ import { PageState } from '../../components/pageState'
 import { useAuth } from '../../auth/authContext'
 // the payment steps and the cash-icon toasts are shared with the Payments page
 import { errorText, notifyPayment, useRecordPayment } from './recordPayment'
-import { writeOffFor } from '../collections/writeOffStore'
+import { useWriteOffs } from '../collections/writeOffStore'
 import type { WriteOffEntry } from '../collections/collectionsData'
 
+// #region Types
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** A payment with how it was split. */
 type PaymentRow = LoanPayment & { penalty: number; interest: number; principal: number; applied: string }
+/** A penalty with whether it was paid. */
 type PenaltyRow = PenaltyRecord & { paidStatus: 'Paid' | 'Partly paid' | 'Unpaid' }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -49,6 +74,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -57,6 +83,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The loan's timeline. */
 function Timeline({ v }: { v: LoanView }) {
   return (
     <ul className="space-y-4">
@@ -78,16 +105,21 @@ function Timeline({ v }: { v: LoanView }) {
   )
 }
 
+/** Which installments a payment went to. */
 const appliedTo = (p: LoanPayment) => {
   const nos = p.allocations.map((a) => a.installmentNo)
   if (nos.length === 0) return '—'
   return nos.length > 2 ? `#${nos[0]}–#${nos[nos.length - 1]}` : nos.map((x) => `#${x}`).join(', ')
 }
 
+/** An amount, or a dash for zero. */
 const money = (value: number) => <Text size="sm">{value > 0 ? formatTzs(value) : '—'}</Text>
 
-/* ---------- tables ---------- */
+// #endregion
 
+// #region Tables
+
+/** The Schedule tab columns. */
 const scheduleColumns: CustomTableColumn<InstallmentState>[] = [
   // one value per cell (see tables.md); status and days late come early
   { accessor: 'installmentNo', header: 'No.' },
@@ -135,6 +167,7 @@ const scheduleColumns: CustomTableColumn<InstallmentState>[] = [
   { accessor: 'paid', header: 'Paid', render: (r) => money(r.paid), exportValue: (r) => r.paid },
 ]
 
+/** The Payments tab columns. */
 const paymentColumns: CustomTableColumn<PaymentRow>[] = [
   // one value per cell (see tables.md)
   { accessor: 'date', header: 'Date', type: 'date' },
@@ -148,6 +181,7 @@ const paymentColumns: CustomTableColumn<PaymentRow>[] = [
   { accessor: 'receivedBy', header: 'Received by' },
 ]
 
+/** The Penalties tab columns. */
 const penaltyColumns: CustomTableColumn<PenaltyRow>[] = [
   // one value per cell (see tables.md); the status comes early
   { accessor: 'installmentNo', header: 'Installment', exportValue: (r) => `#${r.installmentNo}` },
@@ -170,8 +204,11 @@ const penaltyColumns: CustomTableColumn<PenaltyRow>[] = [
   { accessor: 'date', header: 'Charged on', type: 'date' },
 ]
 
-/* ---------- tabs ---------- */
+// #endregion
 
+// #region Tabs
+
+/** The Overview tab. */
 function OverviewTab({ v, writtenOff }: { v: LoanView; writtenOff: boolean }) {
   const tiles = [
     { label: 'Outstanding balance', value: formatTzs(writtenOff ? 0 : v.outstanding) },
@@ -236,6 +273,7 @@ function OverviewTab({ v, writtenOff }: { v: LoanView; writtenOff: boolean }) {
   )
 }
 
+/** The Write-off tab for a written-off loan. */
 function WriteOffTab({ entry, onOpenNpl }: { entry: WriteOffEntry; onOpenNpl: () => void }) {
   const journal: JournalLine[] = [
     { side: 'DEBIT', code: 'WRITE_OFF_EXPENSE', name: 'Write-off expense', amount: entry.amount },
@@ -251,10 +289,10 @@ function WriteOffTab({ entry, onOpenNpl }: { entry: WriteOffEntry; onOpenNpl: ()
       <div className="grid gap-6 lg:grid-cols-2">
         <div>
           <SectionTitle>What was written off</SectionTitle>
-          <Field label="Principal" value={formatTzs(entry.principal)} />
-          <Field label="Interest" value={formatTzs(entry.interest)} />
-          <Field label="Penalty" value={formatTzs(entry.penalty)} />
-          <Field label="Total" value={formatTzs(entry.amount)} />
+          <Field label="Total written off" value={formatTzs(entry.amount)} />
+          <Text size="xs" c="dimmed" mt={4}>
+            The system stores only the total, not how much was principal, interest or penalty.
+          </Text>
         </div>
         <div>
           <SectionTitle>Write-off details</SectionTitle>
@@ -278,8 +316,11 @@ function WriteOffTab({ entry, onOpenNpl }: { entry: WriteOffEntry; onOpenNpl: ()
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The loan profile page. */
 export function LoanProfile() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -298,6 +339,8 @@ export function LoanProfile() {
   // after each action the query reloads, so the page always shows what the database holds
   const loans = useLoanViews()
   const view = loans.views.find((l) => String(l.id) === id) ?? null
+  // the loan's write-off record, if it was written off (GET /api/write-offs)
+  const writeOffs = useWriteOffs()
 
   // still loading, or the list failed: a skeleton or an error panel with a retry
   if (!view && (loans.isLoading || loans.error)) {
@@ -333,7 +376,7 @@ export function LoanProfile() {
     )
   }
 
-  const writeOff = writeOffFor(view.id)
+  const writeOff = writeOffs.byLoan.get(view.id) ?? null
 
   const toCharge = penaltiesToCharge(
     view,
@@ -505,7 +548,7 @@ export function LoanProfile() {
                       {LOAN_STATE[view.state].label}
                     </Badge>
                     {view.state === 'OVERDUE' && (
-                      <Badge variant="outline" color={NPL_STYLE[view.classification].color} radius="sm" size="sm">
+                      <Badge variant="light" color={NPL_STYLE[view.classification].color} radius="sm" size="sm">
                         {view.isNpl ? 'NPL · ' : ''}
                         {NPL_STYLE[view.classification].label}
                       </Badge>
@@ -647,3 +690,5 @@ export function LoanProfile() {
     </DashboardLayout>
   )
 }
+
+// #endregion

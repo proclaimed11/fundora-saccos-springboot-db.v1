@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  REPORTS PAGE: pick a report, set its filters, view it and download it
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ReportsPage}: reads the chosen report from the address ({@link isReport})
+ *   2. The filters set the period and options the report is built with
+ *   3. The report shows on screen and can be downloaded as a CSV file
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
@@ -20,13 +36,17 @@ import {
   type ReportKey,
 } from './reportsData'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
+/** The date format reports use. */
 const FMT = 'YYYY-MM-DD'
 
-// the filters a report was generated with
+/** the filters a report was generated with */
 type Applied = { key: ReportKey; from: string; to: string; at: string }
 
-// a CSV file built in the browser and downloaded
+/** a CSV file built in the browser and downloaded */
 function downloadCsv(fileName: string, rows: (string | number)[][]) {
   const body = rows.map((r) => r.map((c) => `"${String(c).replace(/"/g, '""')}"`).join(',')).join('\n')
   // the leading mark lets Excel read the file as UTF-8
@@ -39,8 +59,10 @@ function downloadCsv(fileName: string, rows: (string | number)[][]) {
   URL.revokeObjectURL(url)
 }
 
+/** Whether a value names a known report. */
 const isReport = (v: string | null): v is ReportKey => REPORTS.some((r) => r.key === v)
 
+/** The Reports page. */
 export function ReportsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -241,7 +263,7 @@ export function ReportsPage() {
                     {periodText}
                   </Badge>
                   {upToToday && (
-                    <Badge variant="outline" color="gray" radius="sm" size="sm" tt="none">
+                    <Badge variant="light" color="gray" radius="sm" size="sm" tt="none">
                       Up to today
                     </Badge>
                   )}
@@ -264,3 +286,5 @@ export function ReportsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

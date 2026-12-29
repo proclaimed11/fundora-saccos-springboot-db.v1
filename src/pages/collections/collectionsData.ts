@@ -9,17 +9,17 @@
  *   2. {@link activityLabel} / {@link activityIcon} / {@link outcomeStyle}: how a logged contact is shown,
  *      with a safe fallback for any value the server sends that is not listed here
  *   3. {@link STALE_AFTER_DAYS}: when an open case counts as "no contact for too long"
- *   4. {@link RECOVERY_STATUS} / {@link RECOVERY_ACTION_LABEL}: the same for recovery cases
- *   5. {@link WriteOffEntry}: one written-off loan in the write-off history
- *   6. {@link SAMPLE_CASES} / {@link SAMPLE_RECOVERY_CASES} / {@link SAMPLE_WRITE_OFFS}: sample rows still used by the
- *      NPL and Recovery pages until they move to the real API (Collection Cases already reads the real API)
+ *   4. {@link RECOVERY_STATUS} / {@link recoveryActionLabel} / {@link recoveryActionIcon}: the same for recovery cases
+ *   5. {@link WriteOffEntry}: one written-off loan in the write-off history (from GET /api/write-offs)
+ *   6. {@link SAMPLE_WRITE_OFFS}: sample write-offs still read by the Reports and Accounting pages until they move to
+ *      the real API (Collection Cases, Recovery Cases and NPL read the real API)
  */
 
 // ==========================================================================================
 //  CODE STARTS HERE
 // ==========================================================================================
 
-import { LOANS, SAMPLE_PAYMENTS, SAMPLE_PENALTIES, viewOf, type NplClass } from '../loans/loanApplicationsData'
+import type { NplClass } from '../loans/loanApplicationsData'
 
 // #region Collection cases
 
@@ -106,52 +106,40 @@ export type CollectionActivity = {
 /** Our own rule (the API has no deadline): an open case with no contact for this long is flagged. */
 export const STALE_AFTER_DAYS = 7
 
-/** The case number shown for a sample case. */
-export const caseNoFor = (id: number) => `CC-${String(id).padStart(4, '0')}`
-
-/** SAMPLE ONLY: the sample loans, still used by the NPL and Recovery pages. */
-export const LOAN_VIEWS = LOANS.map((l) => viewOf(l, SAMPLE_PAYMENTS, SAMPLE_PENALTIES))
-
-/** SAMPLE ONLY: still read by the NPL page (which loans have an open case); remove when NPL moves to the real API. */
-export const SAMPLE_CASES: CollectionCase[] = [
-  { id: 1, caseNo: caseNoFor(1), loanId: 5, status: 'OPEN', assignedTo: 'Juma Bakari', opened: '2026-07-06', closed: null, remarks: 'Opened by the daily job', closeRemarks: null },
-  { id: 2, caseNo: caseNoFor(2), loanId: 7, status: 'OPEN', assignedTo: 'Asha Mrema', opened: '2026-10-09', closed: null, remarks: 'Opened by the daily job', closeRemarks: null },
-  { id: 3, caseNo: caseNoFor(3), loanId: 5, status: 'CLOSED', assignedTo: 'Juma Bakari', opened: '2026-05-06', closed: '2026-05-06', remarks: 'Opened by the daily job', closeRemarks: 'Borrower paid the same day' },
-]
-
 // #endregion
 
 // #region Recovery cases
 
+/** The states a recovery case can be in. */
 export type RecoveryStatus = 'OPEN' | 'CLOSED'
 
+/** The label and badge colour of each recovery case state. */
 export const RECOVERY_STATUS: Record<RecoveryStatus, { label: string; color: string }> = {
   OPEN: { label: 'Open', color: 'orange' },
   CLOSED: { label: 'Closed', color: 'gray' },
 }
 
+/** One recovery case, with the names already looked up. */
 export type RecoveryCase = {
   id: number
+  /** the server gives a recovery case no number, so the page shows RC- and its id */
   caseNo: string
   loanId: number
-  sourceCaseId: number | null // the collection case it was escalated from
+  /** the collection case it was escalated from */
+  sourceCaseId: number | null
   status: RecoveryStatus
-  assignedTo: string // the API takes a user id, joined to a name later
-  opened: string // ISO date
+  /** the server has no assignee: this is the collector of the collection case it came from */
+  assignedTo: string
+  /** ISO date it was handed over */
+  opened: string
   closed: string | null
   remarks: string
-  closeRemarks: string | null
 }
 
-// the API example shows LEGAL_NOTICE, asset seizure and negotiated settlement as examples,
-// the other options are our assumption
-export type RecoveryActionType =
-  | 'LEGAL_NOTICE'
-  | 'COURT_FILING'
-  | 'ASSET_SEIZURE'
-  | 'NEGOTIATED_SETTLEMENT'
-  | 'OTHER'
+/** The action types offered in the Log recovery action form (the API example shows LEGAL_NOTICE; the others are ours). */
+export type RecoveryActionType = 'LEGAL_NOTICE' | 'COURT_FILING' | 'ASSET_SEIZURE' | 'NEGOTIATED_SETTLEMENT' | 'OTHER'
 
+/** The label of each action type. */
 export const RECOVERY_ACTION_LABEL: Record<RecoveryActionType, string> = {
   LEGAL_NOTICE: 'Legal notice',
   COURT_FILING: 'Court filing',
@@ -160,6 +148,7 @@ export const RECOVERY_ACTION_LABEL: Record<RecoveryActionType, string> = {
   OTHER: 'Other',
 }
 
+/** The icon of each action type. */
 export const RECOVERY_ACTION_ICON: Record<RecoveryActionType, string> = {
   LEGAL_NOTICE: 'file-text',
   COURT_FILING: 'scale',
@@ -168,68 +157,64 @@ export const RECOVERY_ACTION_ICON: Record<RecoveryActionType, string> = {
   OTHER: 'clipboard',
 }
 
+/** The label of an action type, even one not listed above. */
+export const recoveryActionLabel = (t: string) => RECOVERY_ACTION_LABEL[t as RecoveryActionType] ?? readable(t)
+
+/** The icon of an action type, even one not listed above. */
+export const recoveryActionIcon = (t: string) => RECOVERY_ACTION_ICON[t as RecoveryActionType] ?? 'clipboard'
+
+/** One step logged on a recovery case, with the name of whoever logged it already looked up. */
 export type RecoveryAction = {
   id: number
   recoveryCaseId: number
-  type: RecoveryActionType
+  type: string
   description: string
-  amount: number // 0 when the action has no amount
-  documentName: string | null // uploaded file name
-  /** the uploaded file, only kept for this session */
-  file?: File | null
-  performedBy: string
-  date: string // ISO date
-}
-
-// a loan written off in this session, the real record comes from POST .../write-off
-export type WriteOffRecord = {
-  loanId: number
+  /** 0 when the step has no amount */
   amount: number
-  reason: string
-  approvedBy: string
+  performedBy: string
+  /** ISO date */
   date: string
 }
 
-// our own rule, the API has no deadline: an open recovery case with no action for this long is flagged
+/** Our own rule (the API has no deadline): an open recovery case with no action for this long is flagged. */
 export const RECOVERY_STALE_AFTER_DAYS = 14
 
+/** The case number shown for a recovery case. */
 export const recoveryNoFor = (id: number) => `RC-${String(id).padStart(4, '0')}`
-
-// SAMPLE ONLY: replaced with database data later.
-// LN-0005 is the only non-performing loan in the sample loans.
-export const SAMPLE_RECOVERY_CASES: RecoveryCase[] = [
-  { id: 1, caseNo: recoveryNoFor(1), loanId: 5, sourceCaseId: 1, status: 'OPEN', assignedTo: 'Juma Bakari', opened: '2026-10-05', closed: null, remarks: 'Handed to the legal team', closeRemarks: null },
-]
-
-export const SAMPLE_RECOVERY_ACTIONS: RecoveryAction[] = [
-  { id: 1, recoveryCaseId: 1, type: 'LEGAL_NOTICE', description: 'Demand letter sent by courier', amount: 0, documentName: 'demand-letter-ln-0005.pdf', performedBy: 'Juma Bakari', date: '2026-10-08' },
-  { id: 2, recoveryCaseId: 1, type: 'NEGOTIATED_SETTLEMENT', description: 'Borrower offered to settle in two parts, nothing received yet', amount: 1200000, documentName: null, performedBy: 'Juma Bakari', date: '2026-10-15' },
-]
 
 // #endregion
 
 // #region NPL and write-offs
 
-// one written-off loan, as shown in the write-off history
+/** One written-off loan, as the write-off history shows it (the server stores only the total, not the split). */
 export type WriteOffEntry = {
   id: number
-  loanId: number | null // null when the loan is not in the sample loans
+  loanId: number
   applicantId: number | null
   loanNo: string
   borrower: string
+  /** the whole balance written off */
+  amount: number
+  /** days overdue when it was written off, from its last class record */
+  overdueDays: number
+  /** its class when it was written off, from its last class record */
+  classification: NplClass
+  reason: string
+  approvedBy: string
+  /** ISO date */
+  date: string
+}
+
+/** A sample write-off, with the split the Reports and Accounting samples still read. */
+export type SampleWriteOff = Omit<WriteOffEntry, 'loanId'> & {
+  loanId: number | null
   principal: number
   interest: number
   penalty: number
-  amount: number // principal + interest + penalty
-  overdueDays: number // when it was written off
-  classification: NplClass // when it was written off
-  reason: string
-  approvedBy: string
-  date: string // ISO date
 }
 
-// SAMPLE ONLY: replaced with database data later
-export const SAMPLE_WRITE_OFFS: WriteOffEntry[] = [
+/** SAMPLE ONLY: still read by the Reports and Accounting pages; remove when they move to the real API. */
+export const SAMPLE_WRITE_OFFS: SampleWriteOff[] = [
   { id: 1, loanId: null, applicantId: 4, loanNo: 'LN-0002', borrower: 'Grace Mushi', principal: 620000, interest: 180000, penalty: 50000, amount: 850000, overdueDays: 214, classification: 'LOSS', reason: 'Borrower untraceable after 200 days overdue', approvedBy: 'Admin User', date: '2026-08-20' },
   { id: 2, loanId: null, applicantId: 3, loanNo: 'LN-0004', borrower: 'Peter Mwakyusa', principal: 1000000, interest: 330000, penalty: 70000, amount: 1400000, overdueDays: 150, classification: 'DOUBTFUL', reason: 'Business closed and there are no assets to recover', approvedBy: 'Juma Bakari', date: '2026-09-12' },
 ]

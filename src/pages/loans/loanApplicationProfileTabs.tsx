@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  LOAN APPLICATION PROFILE TABS: the content of each tab on a loan application's profile
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ApplicationView}: the application as the tabs show it, built by the page from the API
+ *   2. {@link OverviewTab} and {@link RequirementsTab}: the loan terms, guarantors and collateral
+ *   3. {@link ApprovalsTab} and {@link ContractTab}: each approval level's decision, and the contract
+ *   4. {@link ScheduleTab}: the repayment schedule
+ *   5. {@link WorkflowTab} and {@link ActivityTab}: the workflow summary and what happened, newest first
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
@@ -22,10 +40,12 @@ import {
 } from './loanApplicationsData'
 import { useNavigate } from 'react-router-dom'
 
-/* ---------- the application as the page shows it, built from the API by the page ---------- */
+// #region The application as the page shows it, built from the API by the page
 
+/** One guarantor as the tabs show it. */
 export type ViewGuarantor = { id: number; name: string; phone: string; idNumber: string; address: string; verified: boolean }
 
+/** One collateral item as the tabs show it. */
 export type ViewCollateral = {
   id: number
   type: string
@@ -37,6 +57,7 @@ export type ViewCollateral = {
   documentPath: string
 }
 
+/** One approval level and its decision. */
 export type ViewLevel = {
   levelNo: number
   levelName: string
@@ -47,8 +68,10 @@ export type ViewLevel = {
   date: string
 }
 
+/** One status change of the application. */
 export type ViewHistory = { from: string; to: string; date: string; by: string; remarks: string }
 
+/** The application as the tabs show it. */
 export type ApplicationView = {
   application: LoanApplication
   guarantors: ViewGuarantor[]
@@ -65,8 +88,11 @@ export type ApplicationView = {
   workflowError: string | null
 }
 
-/* ---------- small helpers ---------- */
+// #endregion
 
+// #region Small helpers
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -76,6 +102,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a tab. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -84,6 +111,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** A note shown in place of a missing part. */
 function Empty({ children }: { children: string }) {
   return (
     <div className="rounded-md border border-dashed border-gray-200 px-4 py-5 text-center text-xs text-gray-500">
@@ -92,7 +120,7 @@ function Empty({ children }: { children: string }) {
   )
 }
 
-// shown in place of a part that comes from the workflow when that call failed
+/** shown in place of a part that comes from the workflow when that call failed */
 function WorkflowMissing({ error }: { error: string }) {
   return (
     <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
@@ -101,6 +129,7 @@ function WorkflowMissing({ error }: { error: string }) {
   )
 }
 
+/** The colour for each decision. */
 const PILL_COLOR: Record<string, string> = {
   VERIFIED: 'green',
   APPROVED: 'green',
@@ -113,11 +142,13 @@ const PILL_COLOR: Record<string, string> = {
   SIGNED: 'teal',
 }
 
+/** A server code in words. */
 const words = (v: string) => {
   const s = v.replace(/_/g, ' ').toLowerCase()
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : '-'
 }
 
+/** A small decision badge. */
 function Pill({ value }: { value: string }) {
   return (
     <Badge variant="light" color={PILL_COLOR[value] ?? 'gray'} radius="sm" size="sm">
@@ -126,18 +157,20 @@ function Pill({ value }: { value: string }) {
   )
 }
 
-// an application status from the API, with its label and colour when the app knows it
+/** an application status from the API, with its label and colour when the app knows it (outline: a quiet grey one) */
 function StatusBadge({ value, size = 'sm', outline = false }: { value: string; size?: 'xs' | 'sm'; outline?: boolean }) {
   const known = STATUS[value as ApplicationStatus]
   return (
-    <Badge variant={outline ? 'outline' : 'light'} color={outline ? 'gray' : (known?.color ?? 'gray')} radius="sm" size={size}>
+    <Badge variant="light" color={outline ? 'gray' : (known?.color ?? 'gray')} radius="sm" size={size}>
       {known?.label ?? words(value)}
     </Badge>
   )
 }
 
+/** A date in words, or a dash. */
 const dateText = (v: string) => (v ? dayjs(v).format('MMM D, YYYY') : '-')
 
+/** The icon for each status change. */
 const HISTORY_ICON: Record<string, string> = {
   DRAFT: 'pen-line',
   SUBMITTED: 'file-text',
@@ -151,7 +184,7 @@ const HISTORY_ICON: Record<string, string> = {
   LOAN_CREATED: 'banknote',
 }
 
-// newest first
+/** newest first */
 function Timeline({ view, limit }: { view: ApplicationView; limit?: number }) {
   if (view.workflowError) return <WorkflowMissing error={view.workflowError} />
   const events = [...view.history].reverse().slice(0, limit)
@@ -181,8 +214,11 @@ function Timeline({ view, limit }: { view: ApplicationView; limit?: number }) {
   )
 }
 
-/* ---------- tabs ---------- */
+// #endregion
 
+// #region Tabs
+
+/** The Overview tab. */
 export function OverviewTab({ view }: { view: ApplicationView }) {
   const a = view.application
   const tiles = [
@@ -294,6 +330,7 @@ export function OverviewTab({ view }: { view: ApplicationView }) {
   )
 }
 
+/** The Requirements tab. */
 export function RequirementsTab({ view }: { view: ApplicationView }) {
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
   const a = view.application
@@ -446,9 +483,10 @@ export function RequirementsTab({ view }: { view: ApplicationView }) {
   )
 }
 
-// only applications that reached the approval stage appear on the Approvals page
+/** only applications that reached the approval stage appear on the Approvals page */
 const reachedApproval = (s: ApplicationStatus) => s !== 'REJECTED' && s !== 'CANCELLED' && RANK[s] >= 2
 
+/** The Approvals tab. */
 export function ApprovalsTab({ view }: { view: ApplicationView }) {
   const navigate = useNavigate()
   const a = view.application
@@ -521,6 +559,7 @@ export function ApprovalsTab({ view }: { view: ApplicationView }) {
   )
 }
 
+/** The Contract tab. */
 export function ContractTab({ view }: { view: ApplicationView }) {
   const a = view.application
   const contract = view.contract
@@ -666,6 +705,7 @@ export function ContractTab({ view }: { view: ApplicationView }) {
   )
 }
 
+/** The columns of the schedule table. */
 const scheduleColumns: CustomTableColumn<InstallmentRow>[] = [
   { accessor: 'installmentNo', header: 'No.' },
   { accessor: 'dueDate', header: 'Due date', type: 'date' },
@@ -675,6 +715,7 @@ const scheduleColumns: CustomTableColumn<InstallmentRow>[] = [
   { accessor: 'balance', header: 'Balance', render: (r) => <Text size="sm">{formatTzs(r.balance)}</Text>, exportValue: (r) => r.balance },
 ]
 
+/** The Schedule tab. */
 export function ScheduleTab({ view }: { view: ApplicationView }) {
   const a = view.application
   return (
@@ -695,12 +736,16 @@ export function ScheduleTab({ view }: { view: ApplicationView }) {
   )
 }
 
+/** The Activity tab. */
 export function ActivityTab({ view }: { view: ApplicationView }) {
   return <Timeline view={view} />
 }
 
-/* ---------- workflow ---------- */
+// #endregion
 
+// #region Workflow
+
+/** A small summary card. */
 function SummaryCard({
   icon,
   title,
@@ -729,6 +774,7 @@ function SummaryCard({
   )
 }
 
+/** The Workflow tab. */
 export function WorkflowTab({ view }: { view: ApplicationView }) {
   const navigate = useNavigate()
   const a = view.application
@@ -922,3 +968,5 @@ export function WorkflowTab({ view }: { view: ApplicationView }) {
     </div>
   )
 }
+
+// #endregion

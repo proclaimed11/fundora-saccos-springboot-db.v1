@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  GL TRANSACTIONS PAGE: every posted ledger entry, with the trial balance
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link GlTransactionsPage}: loads the ledger and works out the totals and trial balance
+ *   2. The table lists each transaction with its {@link TypeBadge}; clicking one opens {@link TransactionDrawerBody}
+ *   3. A posted entry is final; a mistake is fixed with a reversing entry
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
@@ -26,15 +42,22 @@ import {
 } from './accountingData'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The page tabs. */
 type TabKey = 'transactions' | 'trial'
-// every accounting toast carries the Accounting menu icon (calculator)
+/** every accounting toast carries the Accounting menu icon (calculator) */
 const notifyAccounting = (options: NotificationData) =>
   notifications.show({ icon: <AppIcon name="calculator" size={18} />, ...options })
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -44,6 +67,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -52,6 +76,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The coloured transaction type badge. */
 function TypeBadge({ type }: { type: GlTransactionType }) {
   return (
     <Badge variant="light" color={GL_TYPE[type].color} radius="sm" size="sm">
@@ -60,15 +85,18 @@ function TypeBadge({ type }: { type: GlTransactionType }) {
   )
 }
 
-// "Dr CASH" and "Cr LOAN_RECEIVABLE, INTEREST_INCOME" for the table
+/** "Dr CASH" and "Cr LOAN_RECEIVABLE, INTEREST_INCOME" for the table */
 function summaryOf(t: GlTransaction) {
   const codes = (side: 'DEBIT' | 'CREDIT') =>
     [...new Set(t.entries.filter((e) => e.entryType === side).map((e) => e.accountCode))].join(', ')
   return { debit: codes('DEBIT'), credit: codes('CREDIT') }
 }
 
-/* ---------- transaction drawer ---------- */
+// #endregion
 
+// #region Transaction drawer
+
+/** What the transaction drawer needs. */
 type DrawerProps = {
   transaction: GlTransaction
   onOpenLoan: (t: GlTransaction) => void
@@ -76,6 +104,7 @@ type DrawerProps = {
   onOpenAccount: (code: string) => void
 }
 
+/** The details of one transaction. */
 function TransactionDrawerBody({ transaction: t, onOpenLoan, onOpenPayment, onOpenAccount }: DrawerProps) {
   const isOther = t.transactionType === 'OTHER'
 
@@ -184,8 +213,11 @@ function TransactionDrawerBody({ transaction: t, onOpenLoan, onOpenPayment, onOp
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The GL Transactions page. */
 export function GlTransactionsPage() {
   const navigate = useNavigate()
   const { canCreate } = usePageAccess('accounting', 'gl-transactions')
@@ -223,9 +255,6 @@ export function GlTransactionsPage() {
 
   // the trial balance covers the same ledger
   const trialRows: TrialBalanceRow[] = trialBalanceFor(all).sort((a, b) => a.accountCode.localeCompare(b.accountCode))
-
-  // disbursements that were recorded but not posted to the ledger yet
-  const pending = ledger.pending
 
   // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
   const totals: TableTotal[] = [
@@ -416,20 +445,6 @@ export function GlTransactionsPage() {
       }
     >
       <div className="space-y-4">
-        {pending.length > 0 && (
-          <Alert color="orange" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {pending.length} {pending.length === 1 ? 'disbursement was' : 'disbursements were'} recorded but{' '}
-                {pending.length === 1 ? 'is' : 'are'} not posted to the ledger yet.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => navigate(pending[0].applicationId ? `/loan-disbursements?view=${pending[0].applicationId}` : '/loan-disbursements')}>
-                Open disbursement
-              </Button>
-            </div>
-          </Alert>
-        )}
-
 
         {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
@@ -549,3 +564,5 @@ export function GlTransactionsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

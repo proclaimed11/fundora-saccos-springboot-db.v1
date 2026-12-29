@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  ALL APPLICANTS PAGE: every registered applicant, with their status and whether they are returning
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link Applicants}: loads the applicants and lists them with search and filters
+ *   2. Each row shows the {@link StatusBadge} and a New or Returning badge; clicking it opens the applicant's profile
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
@@ -10,18 +25,21 @@ import { usePageAccess } from '../auth/usePageAccess'
 import { useApplicants, useDeleteApplicant } from '../../api/applicants'
 import { STATUS, type Applicant, type ApplicantStatus } from './applicantsData'
 
-// dropdown options for the Status header filter
+// #region Settings
+
+/** dropdown options for the Status header filter */
 const statusOptions = (Object.keys(STATUS) as ApplicantStatus[]).map((s) => ({
   value: s,
   label: STATUS[s].label,
 }))
 
-// dropdown options for the Type header filter (values are the true/false text of isReturning)
+/** dropdown options for the Type header filter (values are the true/false text of isReturning) */
 const typeOptions = [
   { value: 'true', label: 'Returning' },
   { value: 'false', label: 'New' },
 ]
 
+/** The applicant status badge. */
 function StatusBadge({ status }: { status: ApplicantStatus }) {
   return (
     <Badge variant="light" color={STATUS[status].color} radius="sm" size="sm">
@@ -30,6 +48,7 @@ function StatusBadge({ status }: { status: ApplicantStatus }) {
   )
 }
 
+/** The All Applicants page. */
 export function Applicants() {
   const navigate = useNavigate()
   const { canCreate, canDelete } = usePageAccess('applicants', 'applicants')
@@ -68,7 +87,7 @@ export function Applicants() {
       accessor: 'isReturning',
       header: 'Type',
       render: (a) => (
-        <Badge variant="outline" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
+        <Badge variant="light" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
           {a.isReturning ? 'Returning' : 'New'}
         </Badge>
       ),
@@ -159,3 +178,5 @@ export function Applicants() {
     </DashboardLayout>
   )
 }
+
+// #endregion

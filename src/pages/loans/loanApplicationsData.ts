@@ -1,7 +1,29 @@
+/**
+ * ==========================================================================================
+ *  LOAN DATA: the shared loan types, labels and calculations, plus the sample data still waiting for an API
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoanApplication} and {@link STATUS}: an application and how each status shows
+ *   2. {@link estimateInstallment} and {@link scheduleFor}: the estimated monthly installment and schedule
+ *   3. {@link applicationFromDraft} and {@link contractFromApi}: turn server rows into the page's shapes
+ *   4. {@link LoanPayment} and {@link LoanView}: a payment and a disbursed loan with its balances
+ *   5. {@link classify} and {@link viewOf}: the loan class from overdue days, and a loan's full view
+ *   6. {@link SAMPLE_PAYMENTS} and {@link SAMPLE_GRACE_PERIODS}: sample data kept until the backend builds those features
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
 import type { LoanContractRow, LoanDraft } from '../../api/loanApplications'
 
+// #region Applications
+
+/** The stages a loan application goes through. */
 export type ApplicationStatus =
   | 'DRAFT'
   | 'SUBMITTED'
@@ -14,8 +36,10 @@ export type ApplicationStatus =
   | 'CONTRACT_SIGNED'
   | 'LOAN_CREATED'
 
+/** How interest is worked out. */
 export type InterestMethod = 'FLAT' | 'REDUCING'
 
+/** One loan application as the pages show it. */
 export type LoanApplication = {
   id: number
   applicationNo: string
@@ -49,6 +73,7 @@ export type LoanApplication = {
 // is connected to the API.
 export const applications: LoanApplication[] = []
 
+/** Label, colour and step for each application status. */
 export const STATUS: Record<ApplicationStatus, { label: string; color: string; step: number }> = {
   DRAFT: { label: 'Draft', color: 'gray', step: 0 },
   SUBMITTED: { label: 'Submitted', color: 'blue', step: 1 },
@@ -62,7 +87,7 @@ export const STATUS: Record<ApplicationStatus, { label: string; color: string; s
   LOAN_CREATED: { label: 'Loan created', color: 'brand', step: 5 },
 }
 
-// how far along the lifecycle an application is (used to build the sample extras)
+/** how far along the lifecycle an application is (used to build the sample extras) */
 export const RANK: Record<ApplicationStatus, number> = {
   DRAFT: 0,
   SUBMITTED: 1,
@@ -76,10 +101,14 @@ export const RANK: Record<ApplicationStatus, number> = {
   LOAN_CREATED: 6,
 }
 
+/** The interest method in words. */
 export const methodLabel = (m: InterestMethod) => (m === 'FLAT' ? 'Flat' : 'Reducing balance')
 
-/* ---------- calculations (display only, the real schedule is made at disbursement) ---------- */
+// #endregion
 
+// #region Calculations (display only, the real schedule is made at disbursement)
+
+/** The estimated monthly installment for an application. */
 export function estimateInstallment(a: LoanApplication): number {
   const p = a.requestedAmount
   const n = a.tenure
@@ -91,8 +120,10 @@ export function estimateInstallment(a: LoanApplication): number {
   return (p * i * Math.pow(1 + i, n)) / (Math.pow(1 + i, n) - 1)
 }
 
+/** The estimated total to repay. */
 export const totalRepayable = (a: LoanApplication) => estimateInstallment(a) * a.tenure
 
+/** One row of the estimated schedule. */
 export type InstallmentRow = {
   id: number
   installmentNo: number
@@ -103,7 +134,7 @@ export type InstallmentRow = {
   balance: number
 }
 
-// estimated schedule, one installment a month starting a month after the application date
+/** estimated schedule, one installment a month starting a month after the application date */
 export function scheduleFor(a: LoanApplication): InstallmentRow[] {
   const p = a.requestedAmount
   const n = a.tenure
@@ -129,10 +160,14 @@ export function scheduleFor(a: LoanApplication): InstallmentRow[] {
   return rows
 }
 
-/* ---------- which buttons show for each stage (display only, they map to /api/loan-origination) ---------- */
+// #endregion
 
+// #region Which buttons show for each stage (display only, they map to /api/loan-origination)
+
+/** One action button for an application's stage. */
 export type StageAction = { id: string; label: string; icon: string }
 
+/** The action buttons for an application's stage. */
 export function stageActions(a: LoanApplication): StageAction[] {
   const list: StageAction[] = []
   switch (a.status) {
@@ -173,11 +208,14 @@ export function stageActions(a: LoanApplication): StageAction[] {
   return list
 }
 
-/* ---------- SAMPLE ONLY: profile extras, replaced by API data later ---------- */
+// #endregion
 
-// applications that show the full set of 3 guarantors and 3 assets
+// #region SAMPLE ONLY: profile extras, replaced by API data later
+
+/** applications that show the full set of 3 guarantors and 3 assets */
 const FULL_SETS = [3, 11]
 
+/** One guarantor of an application. */
 export type GuarantorRow = {
   id: number
   name: string
@@ -186,12 +224,14 @@ export type GuarantorRow = {
   status: 'VERIFIED' | 'PENDING'
 }
 
+/** Sample guarantors. */
 const GUARANTOR_POOL: Omit<GuarantorRow, 'status'>[] = [
   { id: 1, name: 'Joseph Massawe', phone: '0713 222 111', relationship: 'Brother' },
   { id: 2, name: 'Rehema Salim', phone: '0754 333 222', relationship: 'Sister' },
   { id: 3, name: 'Daudi Mwanga', phone: '0765 444 333', relationship: 'Colleague' },
 ]
 
+/** The sample guarantors of an application. */
 export function guarantorsFor(a: LoanApplication): GuarantorRow[] {
   if (!a.guarantorRequired || RANK[a.status] === 0) return []
   // a rejected application had its guarantors verified before the credit assessment failed
@@ -201,6 +241,7 @@ export function guarantorsFor(a: LoanApplication): GuarantorRow[] {
   return GUARANTOR_POOL.slice(0, count).map((g) => ({ ...g, status }))
 }
 
+/** One collateral item of an application. */
 export type CollateralRow = {
   id: number
   type: string
@@ -210,7 +251,7 @@ export type CollateralRow = {
   status: 'VERIFIED' | 'PENDING'
 }
 
-// value is worked out from the loan amount so every sample looks sensible
+/** value is worked out from the loan amount so every sample looks sensible */
 const COLLATERAL_POOL = [
   { id: 1, type: 'Land', description: 'Plot 214, Kinondoni, with title deed', factor: 1.5, document: 'title-deed-plot-214.pdf' },
   { id: 2, type: 'House', description: '3-bedroom house, Mbezi Beach', factor: 2, document: 'title-deed-mbezi-house.pdf' },
@@ -218,6 +259,7 @@ const COLLATERAL_POOL = [
   { id: 3, type: 'Vehicle', description: 'Toyota Hilux 2019, reg. T 482 DKF', factor: 0.8, document: null },
 ]
 
+/** The sample collateral of an application. */
 export function collateralsFor(a: LoanApplication): CollateralRow[] {
   if (!a.collateralRequired || RANK[a.status] === 0) return []
   const verified = RANK[a.status] >= 2 || a.status === 'REJECTED'
@@ -230,6 +272,7 @@ export function collateralsFor(a: LoanApplication): CollateralRow[] {
   }))
 }
 
+/** The credit check result of an application. */
 export type CreditRow = {
   income: number
   expenses: number
@@ -239,7 +282,7 @@ export type CreditRow = {
   notes: string
 }
 
-// null means the assessment has not been run yet
+/** null means the assessment has not been run yet */
 export function creditFor(a: LoanApplication): CreditRow | null {
   if (a.credit) return a.credit
   if (!a.creditAssessmentRequired) return null
@@ -250,8 +293,10 @@ export function creditFor(a: LoanApplication): CreditRow | null {
   return { income: 2000000, expenses: 800000, cashFlow: 1200000, decision: 'APPROVE', assessedBy: 'Credit Analyst', notes: 'Stable income' }
 }
 
+/** An approver's decision. */
 export type ApprovalDecision = 'APPROVED' | 'REJECTED' | 'PENDING'
 
+/** One approval level and its decision. */
 export type ApprovalRow = {
   levelNo: number
   levelName: string
@@ -261,12 +306,14 @@ export type ApprovalRow = {
   comments: string | null
 }
 
+/** Sample approval levels. */
 const LEVELS = [
   { levelNo: 1, levelName: 'Admin', role: 'Admin', by: 'Admin User' },
   { levelNo: 2, levelName: 'Manager', role: 'Loan Officer', by: 'Asha Mrema' },
   { levelNo: 3, levelName: 'Committee', role: 'Approver', by: 'Credit Committee' },
 ]
 
+/** The sample approvals of an application. */
 export function approvalsFor(a: LoanApplication): ApprovalRow[] {
   return LEVELS.map((l) => {
     let decision: ApprovalDecision = 'PENDING'
@@ -285,6 +332,7 @@ export function approvalsFor(a: LoanApplication): ApprovalRow[] {
   })
 }
 
+/** A loan contract as the pages show it. */
 export type ContractRow = {
   /** the contract's id on the server, for the send / sign / create-loan calls (sample rows have none) */
   id?: number
@@ -300,7 +348,7 @@ export type ContractRow = {
   finalTenure?: number | null
 }
 
-// a GET /api/loan-contracts row -> the shape the Contracts screens use (dates as yyyy-MM-dd)
+/** a GET /api/loan-contracts row -> the shape the Contracts screens use (dates as yyyy-MM-dd) */
 export function contractFromApi(c: LoanContractRow): ContractRow {
   const day = (v: string) => (v ? v.slice(0, 10) : null)
   const status = c.status === 'SIGNED' ? 'SIGNED' : c.status === 'SENT' ? 'SENT' : 'GENERATED'
@@ -343,6 +391,7 @@ export function applicationFromDraft(d: LoanDraft, applicantName: string, office
   }
 }
 
+/** The sample contract of an application. */
 export function contractFor(a: LoanApplication): ContractRow | null {
   if (RANK[a.status] < 4) return null
   const day = (n: number) => dayjs(a.created).add(n, 'day').format('YYYY-MM-DD')
@@ -360,8 +409,10 @@ export function contractFor(a: LoanApplication): ContractRow | null {
   }
 }
 
+/** One line of an activity timeline. */
 export type ActivityEvent = { title: string; detail: string; date: string; icon: string }
 
+/** One step of the sample application timeline. */
 type Milestone = {
   rank: number
   title: string
@@ -371,6 +422,7 @@ type Milestone = {
   show?: (a: LoanApplication) => boolean
 }
 
+/** The sample application timeline steps. */
 const MILESTONES: Milestone[] = [
   { rank: 0, title: 'Draft started', detail: (a) => `Created by ${a.loanOfficer}`, icon: 'pencil', offset: 0 },
   { rank: 1, title: 'Application submitted', detail: (a) => `Application number ${a.applicationNo}`, icon: 'send', offset: 0 },
@@ -389,7 +441,7 @@ const MILESTONES: Milestone[] = [
   { rank: 6, title: 'Loan created', detail: () => 'Waiting for disbursement', icon: 'hand-coins', offset: 7 },
 ]
 
-// newest first, built from the application's stage so it always matches the status
+/** newest first, built from the application's stage so it always matches the status */
 export function activityFor(a: LoanApplication): ActivityEvent[] {
   const day = (n: number) => dayjs(a.created).add(n, 'day').format('YYYY-MM-DD')
   const events: ActivityEvent[] = MILESTONES.filter(
@@ -409,11 +461,13 @@ export function activityFor(a: LoanApplication): ActivityEvent[] {
   return events.reverse()
 }
 
+/** The checks an application needs before approval. */
 export type ApprovalChecks = Pick<
   LoanApplication,
   'guarantorRequired' | 'collateralRequired' | 'creditAssessmentRequired'
 >
 
+/** One step of the approval flow. */
 export type FlowStep = { id: string; label: string; detail: string }
 
 // what happens after submission, in the order the API enforces:
@@ -433,7 +487,7 @@ export function inForm(checks: ApprovalChecks): FlowStep[] {
   return steps
 }
 
-// steps that happen after the application is submitted
+/** steps that happen after the application is submitted */
 export function afterSubmit(): FlowStep[] {
   return [
     { id: 'approval', label: 'Approval', detail: 'One decision per approval level' },
@@ -442,8 +496,11 @@ export function afterSubmit(): FlowStep[] {
   ]
 }
 
-/* ---------- SAMPLE ONLY: the applicant's existing loans, replaced by API data later ---------- */
+// #endregion
 
+// #region SAMPLE ONLY: the applicant's existing loans, replaced by API data later
+
+/** One of an applicant's existing loans. */
 export type ExistingLoan = {
   id: number
   ref: string
@@ -459,7 +516,7 @@ export type ExistingLoan = {
 
 
 
-// SAMPLE ONLY: built from the sample loans, so it always matches the Loans page
+/** SAMPLE ONLY: built from the sample loans, so it always matches the Loans page */
 export const existingLoansFor = (applicantId: number): ExistingLoan[] =>
   LOANS.filter((l) => l.applicantId === applicantId).map((l) => {
     const v = viewOf(l, SAMPLE_PAYMENTS, SAMPLE_PENALTIES)
@@ -479,17 +536,21 @@ export const existingLoansFor = (applicantId: number): ExistingLoan[] =>
   })
 
 
-/* ---------- SAMPLE ONLY: disbursement, replaced by API data later ---------- */
+// #endregion
 
+// #region SAMPLE ONLY: disbursement, replaced by API data later
+
+/** How money was paid. */
 export type PaymentMethod = 'BANK_TRANSFER' | 'MOBILE_MONEY' | 'CASH'
 
+/** Each payment method in words. */
 export const METHOD_LABEL: Record<PaymentMethod, string> = {
   BANK_TRANSFER: 'Bank transfer',
   MOBILE_MONEY: 'Mobile money',
   CASH: 'Cash',
 }
 
-// the company's own accounts, where the money is paid FROM (the credit side)
+/** the company's own accounts, where the money is paid FROM (the credit side) */
 export type CompanyAccount = {
   id: number
   code: string // chart of accounts code
@@ -498,6 +559,7 @@ export type CompanyAccount = {
   balance: number
 }
 
+/** Sample company accounts money is paid from. */
 export const COMPANY_ACCOUNTS: CompanyAccount[] = [
   { id: 1, code: 'CASH', name: 'Cash on hand', method: 'CASH', balance: 6000000 },
   { id: 2, code: 'BANK_CRDB', name: 'CRDB Bank · 0150 xxxx 4412', method: 'BANK_TRANSFER', balance: 48000000 },
@@ -505,7 +567,7 @@ export const COMPANY_ACCOUNTS: CompanyAccount[] = [
   { id: 4, code: 'MPESA', name: 'M-Pesa business · 0754 xxx 100', method: 'MOBILE_MONEY', balance: 9000000 },
 ]
 
-// the borrower's accounts, where the money is paid TO (the API calls these member accounts)
+/** the borrower's accounts, where the money is paid TO (the API calls these member accounts) */
 export type MemberAccount = {
   id: number
   applicantId: number
@@ -514,6 +576,7 @@ export type MemberAccount = {
   detail: string
 }
 
+/** Sample accounts of a member. */
 export function memberAccountsFor(applicantId: number): MemberAccount[] {
   return [
     { id: applicantId * 10 + 1, applicantId, method: 'MOBILE_MONEY', label: 'Mobile money', detail: `0713 222 ${100 + applicantId}` },
@@ -521,6 +584,7 @@ export function memberAccountsFor(applicantId: number): MemberAccount[] {
   ]
 }
 
+/** One debit or credit line of a journal. */
 export type JournalLine = {
   side: 'DEBIT' | 'CREDIT'
   code: string
@@ -528,7 +592,7 @@ export type JournalLine = {
   amount: number
 }
 
-// disbursing a loan: the borrower now owes us (debit), the money leaves our account (credit)
+/** disbursing a loan: the borrower now owes us (debit), the money leaves our account (credit) */
 export function journalFor(amount: number, source?: CompanyAccount): JournalLine[] {
   return [
     { side: 'DEBIT', code: 'LOAN_RECEIVABLE', name: 'Loan receivable', amount },
@@ -565,6 +629,7 @@ export function paymentJournalFor(
   return lines
 }
 
+/** One disbursement as the pages show it. */
 export type DisbursementRecord = {
   id: number
   applicationId: number
@@ -582,7 +647,7 @@ export type DisbursementRecord = {
   glStatus: 'POSTED' | 'PENDING'
 }
 
-// keyed by application id
+/** keyed by application id */
 export const SAMPLE_DISBURSEMENTS: Record<number, DisbursementRecord> = {
   1: {
     id: 1,
@@ -601,10 +666,11 @@ export const SAMPLE_DISBURSEMENTS: Record<number, DisbursementRecord> = {
   },
 }
 
-// people who can approve a disbursement
+/** people who can approve a disbursement */
 export const APPROVERS = ['Admin User', 'Juma Bakari', 'Asha Mrema']
 
 
+/** A disbursed loan's basic terms. */
 export type Loan = {
   id: number
   loanNo: string
@@ -620,8 +686,10 @@ export type Loan = {
   disbursed: string // ISO date
 }
 
+/** How much of a payment went to one installment. */
 export type PaymentAllocation = { installmentNo: number; penalty: number; interest: number; principal: number }
 
+/** One repayment as the pages show it. */
 export type LoanPayment = {
   id: number
   loanId: number
@@ -635,8 +703,18 @@ export type LoanPayment = {
   receiptName?: string | null
   /** the real file, only kept for this session */
   receiptFile?: File | null
+  /** the receipt email: SENT, FAILED, NO_EMAIL, or null before it was tried */
+  receiptEmailStatus?: ReceiptEmailStatus | null
+  /** the address the receipt went to */
+  receiptSentTo?: string | null
+  /** when the receipt email went out */
+  receiptSentAt?: string | null
 }
 
+/** How the payment receipt email went. */
+export type ReceiptEmailStatus = 'SENT' | 'FAILED' | 'NO_EMAIL'
+
+/** One late penalty charged. */
 export type PenaltyRecord = {
   id: number
   loanId: number
@@ -646,10 +724,13 @@ export type PenaltyRecord = {
   date: string
 }
 
+/** One installment as first planned. */
 type PlannedInstallment = { installmentNo: number; dueDate: string; principalDue: number; interestDue: number }
 
+/** Where an installment stands. */
 export type InstallmentStatus = 'PAID' | 'PARTIAL' | 'OVERDUE' | 'PENDING'
 
+/** One installment with what is paid and owed. */
 export type InstallmentState = PlannedInstallment & {
   id: number
   penaltyDue: number // charged so far
@@ -662,9 +743,12 @@ export type InstallmentState = PlannedInstallment & {
   status: InstallmentStatus
 }
 
+/** The loan classes by days overdue. */
 export type NplClass = 'CURRENT' | 'WATCH' | 'SUBSTANDARD' | 'DOUBTFUL' | 'LOSS'
+/** Where a loan stands overall. */
 export type LoanState = 'ACTIVE' | 'OVERDUE' | 'CLOSED'
 
+/** A disbursed loan with its schedule, payments and balances. */
 export type LoanView = Loan & {
   installments: InstallmentState[]
   payments: LoanPayment[]
@@ -686,15 +770,17 @@ export type LoanView = Loan & {
   repaidPct: number
 }
 
-// extra days a borrower gets before a penalty is charged (GracePeriod in the API), none in the sample
+/** extra days a borrower gets before a penalty is charged (GracePeriod in the API), none in the sample */
 export const GRACE_DAYS = 0
 
+/** Label and colour for each loan state. */
 export const LOAN_STATE: Record<LoanState, { label: string; color: string }> = {
   ACTIVE: { label: 'Active', color: 'green' },
   OVERDUE: { label: 'Overdue', color: 'red' },
   CLOSED: { label: 'Closed', color: 'gray' },
 }
 
+/** Label and colour for each installment status. */
 export const INSTALLMENT_STATUS: Record<InstallmentStatus, { label: string; color: string }> = {
   PAID: { label: 'Paid', color: 'green' },
   PARTIAL: { label: 'Partly paid', color: 'yellow' },
@@ -702,6 +788,7 @@ export const INSTALLMENT_STATUS: Record<InstallmentStatus, { label: string; colo
   PENDING: { label: 'Pending', color: 'gray' },
 }
 
+/** Label and colour for each loan class. */
 export const NPL_STYLE: Record<NplClass, { label: string; color: string }> = {
   CURRENT: { label: 'Current', color: 'green' },
   WATCH: { label: 'Watch', color: 'yellow' },
@@ -710,13 +797,14 @@ export const NPL_STYLE: Record<NplClass, { label: string; color: string }> = {
   LOSS: { label: 'Loss', color: 'dark' },
 }
 
+/** Adds up one number from each item. */
 const sumOf = <T>(list: T[], f: (x: T) => number) => list.reduce((t, x) => t + f(x), 0)
 
-// the same buckets as POST /api/collections-workflow/loans/{loanId}/classify-npl
+/** the same buckets as POST /api/collections-workflow/loans/{loanId}/classify-npl */
 export const classify = (days: number): NplClass =>
   days <= 0 ? 'CURRENT' : days <= 30 ? 'WATCH' : days <= 90 ? 'SUBSTANDARD' : days <= 180 ? 'DOUBTFUL' : 'LOSS'
 
-// the schedule the API makes at disbursement: monthly installments, FLAT or REDUCING
+/** the schedule the API makes at disbursement: monthly installments, FLAT or REDUCING */
 export function plannedInstallments(l: Loan): PlannedInstallment[] {
   const p = l.principal
   const n = l.tenure
@@ -740,7 +828,7 @@ export function plannedInstallments(l: Loan): PlannedInstallment[] {
   return rows
 }
 
-// the schedule plus what has been paid and charged so far (payments and penalties must belong to this loan)
+/** the schedule plus what has been paid and charged so far (payments and penalties must belong to this loan) */
 export function installmentStates(loan: Loan, payments: LoanPayment[], penalties: PenaltyRecord[]): InstallmentState[] {
   const today = dayjs().startOf('day')
   const allocations = payments.flatMap((p) => p.allocations)
@@ -764,7 +852,7 @@ export function installmentStates(loan: Loan, payments: LoanPayment[], penalties
   })
 }
 
-// how the API splits a payment: oldest unpaid installment first, penalty, then interest, then principal
+/** how the API splits a payment: oldest unpaid installment first, penalty, then interest, then principal */
 export function allocatePayment(amount: number, states: InstallmentState[]) {
   let left = amount
   const allocations: PaymentAllocation[] = []
@@ -805,6 +893,7 @@ export function penaltiesToCharge(
     }))
 }
 
+/** Builds a loan's full view from its payments and penalties. */
 export function viewOf(loan: Loan, payments: LoanPayment[], penalties: PenaltyRecord[]): LoanView {
   const own = payments
     .filter((p) => p.loanId === loan.id)
@@ -847,7 +936,7 @@ export function viewOf(loan: Loan, payments: LoanPayment[], penalties: PenaltyRe
   }
 }
 
-// newest first, built from the disbursement, payments and penalties
+/** newest first, built from the disbursement, payments and penalties */
 export function loanActivity(v: LoanView): ActivityEvent[] {
   const events: ActivityEvent[] = [
     {
@@ -883,8 +972,11 @@ export function loanActivity(v: LoanView): ActivityEvent[] {
   return events.sort((a, b) => a.date.localeCompare(b.date)).reverse()
 }
 
-/* ---------- the sample loans ---------- */
+// #endregion
 
+// #region The sample loans
+
+/** Sample loans. */
 export const LOANS: Loan[] = [
   // came from application 1 and disbursed on the Disbursements page, so nothing is due yet
   { id: 1, loanNo: 'LN-0001', applicationId: 1, applicantId: 1, applicantName: 'John Doe', loanOfficer: 'Asha Mrema', principal: 5000000, interestMethod: 'REDUCING', interestRate: 24, tenure: 12, penaltyRate: 2, disbursed: '2026-10-09' },
@@ -898,9 +990,10 @@ export const LOANS: Loan[] = [
   { id: 7, loanNo: 'LN-0007', applicationId: null, applicantId: 1, applicantName: 'John Doe', loanOfficer: 'Asha Mrema', principal: 800000, interestMethod: 'FLAT', interestRate: 24, tenure: 6, penaltyRate: 2, disbursed: '2026-06-08' },
 ]
 
+/** A sample payment before it is split. */
 type SeedPayment = Omit<LoanPayment, 'id' | 'loanId' | 'allocations' | 'unallocated'>
 
-// each payment is allocated against what was owing at that moment, like the API does
+/** each payment is allocated against what was owing at that moment, like the API does */
 function seedPayments(loan: Loan, entries: SeedPayment[], startId: number): LoanPayment[] {
   const out: LoanPayment[] = []
   entries.forEach((e, i) => {
@@ -910,7 +1003,7 @@ function seedPayments(loan: Loan, entries: SeedPayment[], startId: number): Loan
   return out
 }
 
-// pays the first installments in full, one payment each, on the given dates
+/** pays the first installments in full, one payment each, on the given dates */
 function fullPayments(loan: Loan, dates: string[], startId: number, method: PaymentMethod, receivedBy: string) {
   const plan = plannedInstallments(loan)
   return seedPayments(
@@ -926,8 +1019,10 @@ function fullPayments(loan: Loan, dates: string[], startId: number, method: Paym
   )
 }
 
+/** Finds a sample loan by id. */
 const loanById = (id: number) => LOANS.find((l) => l.id === id)!
 
+/** Sample payments. */
 export const SAMPLE_PAYMENTS: LoanPayment[] = [
   // LN-0001: an early part-payment, the first installment is not due yet
   ...seedPayments(
@@ -957,10 +1052,14 @@ const penaltyFor = (id: number, l: Loan, n: number): PenaltyRecord => {
   }
 }
 
+/** Sample penalties. */
 export const SAMPLE_PENALTIES: PenaltyRecord[] = [4, 5, 6].map((n, i) => penaltyFor(i + 1, loanById(5), n))
 
-/* ---------- SAMPLE ONLY: grace periods, replaced by API data later ---------- */
+// #endregion
 
+// #region SAMPLE ONLY: grace periods, replaced by API data later
+
+/** Extra days before a late fee. */
 export type GracePeriod = {
   id: number
   loanId: number
@@ -971,13 +1070,16 @@ export type GracePeriod = {
   active: boolean
 }
 
-// the extra days a loan gets before a late installment is charged a penalty
+/** the extra days a loan gets before a late installment is charged a penalty */
 export const graceDaysFor = (loanId: number, list: GracePeriod[]) =>
   list.find((g) => g.loanId === loanId && g.active)?.graceDays ?? GRACE_DAYS
 
+/** Sample grace periods. */
 export const SAMPLE_GRACE_PERIODS: GracePeriod[] = [
   // LN-0007 has a late installment, the grace period holds its penalty back
   { id: 1, loanId: 7, graceDays: 30, reason: 'Salary was paid late this month, the borrower asked for more time', grantedBy: 'Asha Mrema', date: '2026-10-10', active: true },
   // an old one that already ended
   { id: 2, loanId: 5, graceDays: 14, reason: 'Hospital bills, agreed a short pause', grantedBy: 'Juma Bakari', date: '2026-07-06', active: false },
 ]
+
+// #endregion

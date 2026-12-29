@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  SCHEDULE DRAWER: one loan's repayment schedule in a side drawer
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ScheduleDrawer}: opens for one loan and lists every installment with what is paid and still owed
+ *   2. Buttons record a payment or open the full loan profile
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import { Alert, Badge, Button, Drawer, Text } from '@mantine/core'
@@ -13,6 +28,9 @@ import {
   type LoanView,
 } from './loanApplicationsData'
 
+// #region Schedule drawer
+
+/** What the drawer needs. */
 type Props = {
   opened: boolean
   /** every loan of the borrower, so another loan's schedule is one click away */
@@ -26,8 +44,10 @@ type Props = {
   onPay?: (l: LoanView) => void
 }
 
+/** A grouped number. */
 const n = (x: number) => x.toLocaleString('en-US')
 
+/** The repayment schedule drawer. */
 export function ScheduleDrawer({ opened, loans, loanId, highlight = [], onClose, onOpenLoan, onPay }: Props) {
   const [picked, setPicked] = useState<number | null>(null)
 
@@ -146,7 +166,7 @@ export function ScheduleDrawer({ opened, loans, loanId, highlight = [], onClose,
             {LOAN_STATE[loan.state].label}
           </Badge>
           {loan.state === 'OVERDUE' && (
-            <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
+            <Badge variant="light" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
               {loan.isNpl ? 'NPL · ' : ''}
               {NPL_STYLE[loan.classification].label}
             </Badge>
@@ -212,3 +232,5 @@ export function ScheduleDrawer({ opened, loans, loanId, highlight = [], onClose,
     </Drawer>
   )
 }
+
+// #endregion

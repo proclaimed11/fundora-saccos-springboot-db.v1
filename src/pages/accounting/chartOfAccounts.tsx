@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  CHART OF ACCOUNTS PAGE: the ledger accounts, their type, balance and whether the system owns them
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ChartOfAccountsPage}: loads the accounts and turns each into a table row ({@link toRow})
+ *   2. The table shows each account's {@link TypeBadge}, balance and change since opening
+ *   3. {@link AccountDrawerBody}: one account's details, with edit and delete for accounts the system does not own
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -23,21 +39,29 @@ import { Can } from '../auth/requirePermission'
 import { notifications } from '@mantine/notifications'
 import { createAccount, deleteAccount, updateAccount, useChartOfAccounts } from '../../api/chartOfAccounts'
 
-// every accounting toast carries the Accounting menu icon (calculator)
+// #region Settings
+
+/** every accounting toast carries the Accounting menu icon (calculator) */
 const notifyAccounting = (options: Parameters<typeof notifications.show>[0]) =>
   notifications.show({ icon: <AppIcon name="calculator" size={18} />, ...options })
 
-// red toast for a failed save or delete; the dialog stays open so nothing typed is lost
+/** red toast for a failed save or delete; the dialog stays open so nothing typed is lost */
 const failed = (title: string, err: unknown) =>
   notifyAccounting({ color: 'red', title, message: err instanceof Error ? err.message : 'Please try again.' })
 
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The account type filter choices. */
 type TypeFilter = AccountType | 'ALL'
+/** Which form is open, and for which account. */
 type DialogState = { kind: 'create' } | { kind: 'edit' | 'delete'; id: number } | null
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -47,6 +71,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside the drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -55,6 +80,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The account type badge. */
 function TypeBadge({ type }: { type: AccountType }) {
   return (
     <Badge variant="light" color={ACCOUNT_TYPE[type].color} radius="sm" size="sm">
@@ -63,8 +89,11 @@ function TypeBadge({ type }: { type: AccountType }) {
   )
 }
 
-/* ---------- account drawer ---------- */
+// #endregion
 
+// #region Account drawer
+
+/** What the account drawer needs. */
 type DrawerProps = {
   account: Account
   onEdit: (a: Account) => void
@@ -72,6 +101,7 @@ type DrawerProps = {
   onTransactions: (a: Account) => void
 }
 
+/** The drawer for one account. */
 function AccountDrawerBody({ account: a, onEdit, onDelete, onTransactions }: DrawerProps) {
   const system = isSystemAccount(a)
   const blocked = deleteBlockReason(a)
@@ -89,7 +119,7 @@ function AccountDrawerBody({ account: a, onEdit, onDelete, onTransactions }: Dra
     <div className="space-y-6">
       <div className="flex flex-wrap items-center gap-2">
         <TypeBadge type={a.accountTypeName} />
-        <Badge variant="outline" color={system ? 'gray' : 'brand'} radius="sm" size="sm">
+        <Badge variant="light" color={system ? 'gray' : 'brand'} radius="sm" size="sm">
           {system ? 'System account' : 'Custom account'}
         </Badge>
         <Text size="xs" c="dimmed">
@@ -158,17 +188,20 @@ function AccountDrawerBody({ account: a, onEdit, onDelete, onTransactions }: Dra
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
+
+// #region Page
 
 
-// a table row: the account plus the values its own columns show (normal balance, system flag, change since opening)
+/** a table row: the account plus the values its own columns show (normal balance, system flag, change since opening) */
 type AccountRow = Account & { normal: string; system: boolean; change: number; payment: 'yes' | 'no' }
 
-// the options of the "Payment accounts" table filter: accounts money is paid into or out of, or the rest
+/** the options of the "Payment accounts" table filter: accounts money is paid into or out of, or the rest */
 const PAYMENT_FILTER = [
   { value: 'yes', label: 'Payment accounts only' },
   { value: 'no', label: 'Other accounts' },
 ]
+/** Turns an account into a table row. */
 const toRow = (a: Account): AccountRow => ({
   ...a,
   normal: ACCOUNT_TYPE[a.accountTypeName].normal,
@@ -176,6 +209,7 @@ const toRow = (a: Account): AccountRow => ({
   change: a.currentBalance - a.openingBalance,
   payment: a.paymentMethod ? 'yes' : 'no',
 })
+/** The Chart of Accounts page. */
 export function ChartOfAccountsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -340,7 +374,7 @@ export function ChartOfAccountsPage() {
       header: 'System',
       render: (a) =>
         a.system ? (
-          <Badge variant="outline" color="gray" radius="sm" size="sm">
+          <Badge variant="light" color="gray" radius="sm" size="sm">
             System
           </Badge>
         ) : (
@@ -481,3 +515,5 @@ export function ChartOfAccountsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  LOAN APPLICATION PROFILE PAGE: one loan application with its requirements, approvals, contract and schedule
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoanApplicationProfile}: loads the application, its workflow, and the applicant and user names
+ *   2. Turns the server rows into the shape the tabs use
+ *   3. {@link TABS}: the tabs, each built in loanApplicationProfileTabs.tsx
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -36,8 +52,12 @@ import { useApprovalChains } from '../../api/approvalHierarchy'
 import { notifications } from '@mantine/notifications'
 import { ContractConfirmDialog } from './contractDialogs'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The application tabs. */
 const TABS = [
   { value: 'overview', label: 'Overview' },
   { value: 'workflow', label: 'Workflow' },
@@ -48,7 +68,7 @@ const TABS = [
   { value: 'activity', label: 'Activity' },
 ]
 
-// a backend row -> the shape the tabs use; names come from the applicants and users lists
+/** a backend row -> the shape the tabs use; names come from the applicants and users lists */
 function toApplication(d: LoanDraft, applicantName: string, officerName: string): LoanApplication {
   const status: ApplicationStatus =
     d.status in STATUS ? (d.status as ApplicationStatus) : d.finalized ? 'SUBMITTED' : 'DRAFT'
@@ -73,6 +93,7 @@ function toApplication(d: LoanDraft, applicantName: string, officerName: string)
   }
 }
 
+/** The Loan Application Profile page. */
 export function LoanApplicationProfile() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -350,7 +371,7 @@ export function LoanApplicationProfile() {
               <Badge variant="light" color={status.color} radius="sm" size="sm">
                 {status.label}
               </Badge>
-              <Badge variant="outline" color="gray" radius="sm" size="sm">
+              <Badge variant="light" color="gray" radius="sm" size="sm">
                 {methodLabel(application.interestMethod)}
               </Badge>
             </div>
@@ -419,3 +440,5 @@ export function LoanApplicationProfile() {
     </DashboardLayout>
   )
 }
+
+// #endregion

@@ -1,3 +1,22 @@
+/**
+ * ==========================================================================================
+ *  LOANS API: reads every disbursed loan with its schedule, payments and penalties, and sends loan actions
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link getRaw}: loads the loans, installments, schedules, payments, allocations and penalties
+ *   2. {@link buildViews}: joins them into one view per loan (balances, overdue days, class)
+ *   3. {@link useLoanViews}: gives the pages those views, with the applicant and officer names
+ *   4. {@link payLoan}: records a payment; the server splits it and emails the receipt
+ *   5. {@link resendReceipt} and {@link receiptLinks}: send the receipt again, or link the borrower to it
+ *   6. {@link accruePenalties} and {@link sendReminders}: charge late fees and email reminders
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useMemo } from 'react'
 import { useQuery } from '@tanstack/react-query'
 import dayjs from 'dayjs'
@@ -15,6 +34,7 @@ import {
   type LoanView,
   type PaymentMethod,
   type PenaltyRecord,
+  type ReceiptEmailStatus,
 } from '../pages/loans/loanApplicationsData'
 
 // Disbursed loans, read only (Loans list and Loan profile).
@@ -26,28 +46,46 @@ import {
 // The raw lists are not fully documented, so every field is read defensively; the optional lists
 // (allocations, penalties, schedules) can fail without breaking the page.
 
+// #region Reading the server lists
+
+/** Reads a value as an object, or an empty one. */
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+/** Reads a value as a list, also when wrapped in { data }. */
 const list = (v: unknown): Record<string, unknown>[] => {
   const items = Array.isArray(v) ? v : Array.isArray(rec(v).data) ? (rec(v).data as unknown[]) : []
   return items.map(rec)
 }
+/** Reads a value as text, or empty. */
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
+/** Reads a value as a number, or null. */
 const num = (v: unknown): number | null => {
   if (typeof v === 'number' && Number.isFinite(v)) return v
   if (typeof v === 'string' && v.trim() !== '' && Number.isFinite(Number(v))) return Number(v)
   return null
 }
+/** Reads an amount, rounded to cents. */
 const money = (v: unknown) => Math.round((num(v) ?? 0) * 100) / 100
-// a link comes back as an id field or as a nested { id } object
+/** a link comes back as an id field or as a nested { id } object */
 const idOf = (r: Record<string, unknown>, field: string) => num(r[`${field}Id`]) ?? num(rec(r[field]).id)
+/** Keeps only the date part (YYYY-MM-DD). */
 const day = (v: unknown) => str(v).slice(0, 10)
+/** Adds up one number from each item. */
 const sumOf = <T>(items: T[], f: (x: T) => number) => items.reduce((t, x) => t + f(x), 0)
+/** The receipt email statuses the server can send. */
+const EMAIL_STATUSES: ReceiptEmailStatus[] = ['SENT', 'FAILED', 'NO_EMAIL']
+/** Reads a receipt email status, or null when the server sent none. */
+const emailStatus = (v: unknown): ReceiptEmailStatus | null => {
+  const s = str(v).toUpperCase() as ReceiptEmailStatus
+  return EMAIL_STATUSES.includes(s) ? s : null
+}
 
+/** Loads one server list. */
 const get = async (path: string) => list(await api<unknown>(path))
-// an optional list: an error (missing endpoint, no permission) counts as empty
+/** an optional list: an error (missing endpoint, no permission) counts as empty */
 const optional = (path: string) => get(path).catch(() => [] as Record<string, unknown>[])
 
+/** The server lists, before they are joined. */
 type Raw = {
   loans: Record<string, unknown>[]
   installments: Record<string, unknown>[]
@@ -69,9 +107,12 @@ async function getRaw(): Promise<Raw> {
   return { loans, installments, schedules, payments, allocations, penalties }
 }
 
+/** The cache key for the loan views. */
 export const loanViewsKey = ['loans', 'views'] as const
 
+/** The payment methods the app knows. */
 const METHODS: PaymentMethod[] = ['BANK_TRANSFER', 'MOBILE_MONEY', 'CASH']
+/** The installment statuses the app knows. */
 const STATUSES: InstallmentStatus[] = ['PAID', 'PARTIAL', 'OVERDUE', 'PENDING']
 
 /** loan id -> the loan built from the API, only loans that have a repayment schedule (disbursed) */
@@ -148,6 +189,9 @@ function buildViews(
           unallocated: 0,
           // hasFileData: a receipt is stored on the server (view it with GET /api/payments/{id}/file)
           receiptName: p.hasFileData === true ? `Receipt for payment #${id}` : null,
+          receiptEmailStatus: emailStatus(p.receiptEmailStatus),
+          receiptSentTo: str(p.receiptSentTo) || null,
+          receiptSentAt: str(p.receiptSentAt) || null,
         }
       })
       .sort((a, b) => a.date.localeCompare(b.date) || a.id - b.id)
@@ -329,9 +373,11 @@ export function useLoanViews() {
   }
 }
 
-/* ---------- actions (Round B) ---------- */
+// #endregion
 
-// after a payment or a penalty, every loan list and profile reloads ('loans' covers them all)
+// #region Loan actions
+
+/** after a payment or a penalty, every loan list and profile reloads ('loans' covers them all) */
 const refreshLoans = () =>
   Promise.all([
     queryClient.invalidateQueries({ queryKey: ['loans'] }),
@@ -341,6 +387,7 @@ const refreshLoans = () =>
     queryClient.invalidateQueries({ queryKey: ['chart-of-accounts'] }),
   ])
 
+/** What a payment sends to the server. */
 export type PayBody = {
   amount: number
   paymentMethod: string
@@ -351,6 +398,7 @@ export type PayBody = {
   receivedIntoAccountCode: string
 }
 
+/** What the app keeps from the payment answer. */
 export type PayResult = {
   paymentId: number | null
   principal: number
@@ -359,6 +407,8 @@ export type PayResult = {
   /** money above the whole balance: the API reports it but does not store it */
   unallocated: number
   closed: boolean
+  /** how the automatic receipt email went */
+  receiptEmail: { status: ReceiptEmailStatus | null; sentTo: string; error: string }
 }
 
 // POST /api/payments-workflow/loans/{loanId}/pay: the backend splits the money across installments, oldest first,
@@ -375,6 +425,11 @@ export async function payLoan(loanId: number, body: PayBody): Promise<PayResult>
       penalty: sumOf(allocations, (a) => money(a.penaltyAmount)),
       unallocated: money(data.unallocatedAmount),
       closed: str(rec(data.loan).status).toUpperCase() === 'CLOSED',
+      receiptEmail: {
+        status: emailStatus(rec(data.receiptEmail).status),
+        sentTo: str(rec(data.receiptEmail).sentTo),
+        error: str(rec(data.receiptEmail).error),
+      },
     }
   } finally {
     await refreshLoans()
@@ -416,6 +471,28 @@ export async function accruePenalties(loanId: number): Promise<{ count: number; 
   }
 }
 
+/** Where the backend serves receipts to borrowers without a login: the backend's own address, never this app's. */
+const PUBLIC_API = ((import.meta.env.VITE_PUBLIC_API_URL as string | undefined) || (import.meta.env.VITE_API_URL as string | undefined) || '').replace(/\/$/, '')
+
+/** The borrower's receipt links: the web page and the PDF and PNG downloads (GET /api/receipts/{id}, public). */
+export const receiptLinks = (paymentId: number) => {
+  const page = `${PUBLIC_API}/api/receipts/${paymentId}`
+  return { page, pdf: `${page}/download?format=pdf`, png: `${page}/download?format=png`, isPublic: PUBLIC_API !== '' }
+}
+
+/** POST /api/payments/{id}/send-receipt (JSON): emails the receipt again, to the address given or the borrower's own. */
+export async function resendReceipt(paymentId: number, email?: string): Promise<{ sentTo: string }> {
+  try {
+    const res = rec(
+      await api<unknown>(`/api/payments/${paymentId}/send-receipt`, { method: 'POST', body: email ? { email } : {} }),
+    )
+    return { sentTo: str(rec(res.data ?? res).sentTo) }
+  } finally {
+    await refreshLoans()
+  }
+}
+
+/** What the reminder run reports back. */
 export type ReminderResult = { upcoming: number; overdue: number; emailsSent: number; notificationsLogged: number }
 
 // POST /api/repayment-reminders/send?upcomingWindowDays=N: emails borrowers with installments due within N days
@@ -430,3 +507,5 @@ export async function sendReminders(upcomingWindowDays: number): Promise<Reminde
     notificationsLogged: num(data.notificationsLogged) ?? 0,
   }
 }
+
+// #endregion

@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  PAYMENT DIALOG: the Record payment form (amount, method, account, reference, receipt)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link PaymentDialog}: opens for one loan; shortcut buttons fill in the next (or oldest overdue) installment,
+ *      past due or full balance
+ *   2. The amount is previewed with the same oldest-first split as the server (penalty, interest, then principal)
+ *   3. The account and method build the journal entry preview; the form checks the amount, account and reference
+ *   4. {@link PaymentInput}: what is sent back to the page, which records it on the server
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import dayjs from 'dayjs'
@@ -14,6 +32,9 @@ import {
   type PaymentMethod,
 } from './loanApplicationsData'
 
+// #region Types and helpers
+
+/** What the form sends back when the payment is saved. */
 export type PaymentInput = {
   amount: number
   method: PaymentMethod
@@ -25,6 +46,7 @@ export type PaymentInput = {
   receivedIntoAccountCode: string
 }
 
+/** What the page passes in. */
 type Props = {
   opened: boolean
   loan: LoanView | null
@@ -39,16 +61,19 @@ type Props = {
   busy?: boolean
 }
 
-
+/** The message under each field that needs fixing. */
 type Errors = Partial<Record<'amount' | 'reference' | 'account', string>>
 
+/** The payment methods for the select. */
 const METHOD_OPTIONS = (Object.keys(METHOD_LABEL) as PaymentMethod[]).map((k) => ({
   value: k,
   label: METHOD_LABEL[k],
 }))
 
+/** A plain grouped number, or a dash for zero. */
 const n = (x: number) => (x === 0 ? '—' : x.toLocaleString('en-US'))
 
+/** One label and value line in the loan summary. */
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2 text-sm">
@@ -58,6 +83,11 @@ function Row({ label, value }: { label: string; value: string }) {
   )
 }
 
+// #endregion
+
+// #region Record payment form
+
+/** The Record payment form. */
 export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubmit, receiverName = CURRENT_USER, busy = false }: Props) {
   const [amount, setAmount] = useState<number | ''>('')
   const [method, setMethod] = useState<PaymentMethod>('MOBILE_MONEY')
@@ -101,9 +131,17 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     : null
   const journal = split ? paymentJournalFor(split, account) : []
 
-  // quick amounts so the cashier doesn't have to work them out
+  // quick amounts so the cashier doesn't have to work them out; payments clear the oldest unpaid installment first,
+  // so when the loan is behind that one is "Oldest overdue" (left out when it is the only overdue one, as it then
+  // equals "Past due")
+  const overdueCount = v.installments.filter((s) => s.outstanding > 0 && s.daysOverdue > 0).length
+  const nextLate = !!v.next && v.next.daysOverdue > 0
   const shortcuts = [
-    v.next && { label: 'Next installment', value: v.next.outstanding },
+    v.next &&
+      !(nextLate && overdueCount === 1) && {
+        label: `${nextLate ? 'Oldest overdue' : 'Next installment'} · ${dayjs(v.next.dueDate).format('MMM D')}`,
+        value: v.next.outstanding,
+      },
     v.overdueAmount > 0 && { label: 'Past due', value: v.overdueAmount },
     { label: 'Full balance', value: v.outstanding },
   ].filter((s): s is { label: string; value: number } => !!s)
@@ -183,7 +221,7 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
                   key={s.label}
                   type="button"
                   size="compact-xs"
-                  variant="light"
+                  radius="sm"
                   onClick={() => {
                     setAmount(s.value)
                     setErrors((e) => ({ ...e, amount: undefined }))
@@ -193,6 +231,8 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
                 </Button>
               ))}
             </div>
+            {/* there is no early-settlement discount yet, so paying it all off includes the interest still to come */}
+            <div className="mt-1.5 text-[11.5px] text-gray-500">Full balance includes all remaining interest.</div>
           </div>
 
           <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
@@ -393,3 +433,5 @@ export function PaymentDialog({ opened, loan: v, usedReferences, onClose, onSubm
     </Modal>
   )
 }
+
+// #endregion

@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  KYC DECISION DIALOG: review an applicant's identity documents and approve or reject their KYC
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link KycDecisionDialog}: shows the applicant's details and documents to check
+ *   2. For a returning applicant it checks their earlier KYC ({@link ReturningResult})
+ *   3. The officer approves or rejects ({@link KycDecision}) with a reason, and the page saves it
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import dayjs from 'dayjs'
@@ -16,13 +32,18 @@ import { notifications } from '@mantine/notifications'
 import { DocumentViewer } from '../../components/documentViewer'
 import type { StoredFile } from '../../api/files'
 
-// a file on the applicant's record and where the server keeps it (loaded with the login token when viewed)
+// #region Types
+
+/** a file on the applicant's record and where the server keeps it (loaded with the login token when viewed) */
 type FileOnRecord = { key: string; name: string; fileName: string; path: string; stored: StoredFile }
+/** What the returning-applicant check answered. */
 type ReturningResult = { valid: boolean; message: string; expiresAt: string | null }
 
 
+/** The two KYC decisions. */
 export type KycDecision = 'APPROVED' | 'REJECTED'
 
+/** What the KYC dialog needs. */
 type KycDecisionDialogProps = {
   /** the applicant under review, null keeps the dialog closed */
   applicant: Applicant | null
@@ -31,6 +52,7 @@ type KycDecisionDialogProps = {
   onDecided?: (applicant: Applicant, decision: KycDecision, remarks: string) => void
 }
 
+/** The KYC review and decision dialog. */
 export function KycDecisionDialog({ applicant, onClose, onDecided }: KycDecisionDialogProps) {
   const [remarks, setRemarks] = useState('')
   const [error, setError] = useState<string>()
@@ -192,7 +214,7 @@ export function KycDecisionDialog({ applicant, onClose, onDecided }: KycDecision
                 <Badge variant="light" color={STATUS[applicant.status].color} radius="sm" size="sm">
                   {STATUS[applicant.status].label}
                 </Badge>
-                <Badge variant="outline" color={applicant.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
+                <Badge variant="light" color={applicant.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
                   {applicant.isReturning ? 'Returning' : 'New'}
                 </Badge>
               </div>
@@ -396,3 +418,5 @@ export function KycDecisionDialog({ applicant, onClose, onDecided }: KycDecision
     </>
   )
 }
+
+// #endregion

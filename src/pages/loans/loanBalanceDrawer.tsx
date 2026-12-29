@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  LOAN BALANCE DRAWER: a quick look at one loan's balance, class and next payment
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoanBalanceDrawer}: opens for one loan and lists what is owed, past due and its class
+ *   2. Buttons record a payment or open the full loan profile
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import dayjs from 'dayjs'
 import { Alert, Badge, Button, Drawer, Progress, Text } from '@mantine/core'
@@ -5,6 +20,9 @@ import { formatTzs } from '../../utils/format'
 import type { WriteOffEntry } from '../collections/collectionsData'
 import { LOAN_STATE, NPL_STYLE, type LoanView } from './loanApplicationsData'
 
+// #region Loan balance drawer
+
+/** What the drawer needs. */
 type Props = {
   loan: LoanView | null
   writtenOff: WriteOffEntry | null
@@ -14,6 +32,7 @@ type Props = {
   onOpenLoan: (l: LoanView) => void
 }
 
+/** One label and value line. */
 function Field({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -23,6 +42,7 @@ function Field({ label, value, strong = false }: { label: string; value: string;
   )
 }
 
+/** The drawer with one loan's balance. */
 export function LoanBalanceDrawer({ loan: l, writtenOff, canPay, onClose, onPay, onOpenLoan }: Props) {
   if (!l) return <Drawer opened={false} onClose={onClose} />
 
@@ -54,7 +74,7 @@ export function LoanBalanceDrawer({ loan: l, writtenOff, canPay, onClose, onPay,
             </Badge>
           )}
           {l.state === 'OVERDUE' && !writtenOff && (
-            <Badge variant="outline" color={NPL_STYLE[l.classification].color} radius="sm" size="sm">
+            <Badge variant="light" color={NPL_STYLE[l.classification].color} radius="sm" size="sm">
               {l.isNpl ? 'NPL · ' : ''}
               {NPL_STYLE[l.classification].label}
             </Badge>
@@ -127,3 +147,5 @@ export function LoanBalanceDrawer({ loan: l, writtenOff, canPay, onClose, onPay,
     </Drawer>
   )
 }
+
+// #endregion

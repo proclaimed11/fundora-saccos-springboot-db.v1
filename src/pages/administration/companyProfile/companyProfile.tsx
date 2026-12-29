@@ -1,19 +1,50 @@
+/**
+ * ==========================================================================================
+ *  COMPANY PROFILE PAGE: the company details and logo printed on contracts and receipts
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link CompanyProfilePage}: the details form (name, contacts, currency, contract text) with live previews
+ *   2. {@link LogoSection}: the real logo from the server, with Upload, Replace and Remove
+ *   3. Save changes still only keeps the details for this session (sample) until the profile save is connected
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { useEffect, useState } from 'react'
-import { Alert, Button, Select, SimpleGrid, Text, TextInput, Textarea } from '@mantine/core'
+import { Alert, Button, FileButton, Select, SimpleGrid, Skeleton, Text, TextInput, Textarea } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import logo from '../../../assets/logo.png'
+import { removeCompanyLogo, useCurrentCompany } from '../../../api/companyProfile'
+import { uploadStoredFile, useStoredFile } from '../../../api/files'
+import { ContractConfirmDialog } from '../../loans/contractDialogs'
 import { CURRENCIES, EMAIL, LANGUAGES, SAMPLE_PROFILE, isPhone, type CompanyProfile } from './companyProfileData'
 import { usePageAccess } from '../../auth/usePageAccess'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The form fields. */
 type Values = Omit<CompanyProfile, 'id'>
+/** A message per field that is wrong. */
 type Errors = Partial<Record<keyof Values, string>>
+/** The note shown after saving. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
 
-const toValues = ({ id: _id, ...rest }: CompanyProfile): Values => rest
+/** The profile without its id, as form values. */
+const toValues = (p: CompanyProfile): Values => {
+  const rest: Partial<CompanyProfile> = { ...p }
+  delete rest.id
+  return rest as Values
+}
 
+/** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -22,6 +53,141 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** Logo files the server can put on receipts and contracts. */
+const LOGO_TYPES = ['image/png', 'image/jpeg']
+/** The largest logo file allowed (2 MB). */
+const LOGO_MAX = 2 * 1024 * 1024
+
+/** Shows a company profile toast. */
+const notifyProfile = (color: string, title: string, message: string) =>
+  notifications.show({ color, title, message, icon: <AppIcon name="building-2" size={18} /> })
+
+/** The company logo: preview, upload, replace and remove (GET/POST/DELETE /api/company-profiles/{id}/logo). */
+function LogoSection({ canEdit }: { canEdit: boolean }) {
+  const company = useCurrentCompany()
+  const id = company.data?.id ?? null
+  const [rev, setRev] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [pending, setPending] = useState<File | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const logo = useStoredFile(id ? { kind: 'logo', id, rev } : null)
+  const has = !!logo.url
+
+  const upload = async (file: File) => {
+    if (!id) return
+    setBusy(true)
+    try {
+      await uploadStoredFile({ kind: 'logo', id }, file)
+      setRev((r) => r + 1)
+      notifyProfile('green', 'Logo saved', 'Receipts and contracts now use the new logo.')
+    } catch (err) {
+      notifyProfile('red', 'Logo not saved', err instanceof Error ? err.message : 'The logo could not be uploaded.')
+    } finally {
+      setBusy(false)
+      setPending(null)
+    }
+  }
+
+  const pick = (file: File | null) => {
+    setError(undefined)
+    if (!file) return
+    if (!LOGO_TYPES.includes(file.type)) return setError('Pick a PNG or JPG image.')
+    if (file.size > LOGO_MAX) return setError('The image must be 2 MB or smaller.')
+    if (has) setPending(file)
+    else void upload(file)
+  }
+
+  const remove = async () => {
+    if (!id) return
+    setBusy(true)
+    try {
+      await removeCompanyLogo(id)
+      setRev((r) => r + 1)
+      notifyProfile('green', 'Logo removed', 'Receipts and contracts now show the company name only.')
+    } catch (err) {
+      notifyProfile('red', 'Logo not removed', err instanceof Error ? err.message : 'The logo could not be removed.')
+    } finally {
+      setBusy(false)
+      setConfirmRemove(false)
+    }
+  }
+
+  return (
+    <div>
+      <SectionTitle>Logo</SectionTitle>
+      <div className="flex flex-wrap items-center gap-4 rounded-md border border-gray-200 px-4 py-3">
+        {company.isLoading || logo.loading ? (
+          <Skeleton height={64} width={128} radius="sm" />
+        ) : has ? (
+          <div className="flex h-16 w-32 items-center justify-center rounded border border-gray-100 bg-white p-1">
+            <img src={logo.url!} alt="Company logo" className="max-h-full max-w-full object-contain" />
+          </div>
+        ) : (
+          <div className="flex h-16 w-32 items-center justify-center rounded border border-dashed border-gray-200 text-[11px] text-gray-400">
+            No logo
+          </div>
+        )}
+        <div className="min-w-0 flex-1 space-y-2">
+          <Text size="xs" c="dimmed">
+            {company.isError || (!company.isLoading && !id)
+              ? 'The company profile could not be loaded, so the logo cannot be shown or changed. Refresh the page to try again.'
+              : 'Printed at the top of every payment receipt and contract. PNG or JPG, up to 2 MB, ideally square on a white or clear background.'}
+          </Text>
+          {error && (
+            <Text size="xs" c="red">
+              {error}
+            </Text>
+          )}
+          {canEdit && id && (
+            <div className="flex flex-wrap gap-2">
+              <FileButton onChange={pick} accept="image/png,image/jpeg">
+                {(props) => (
+                  <Button {...props} size="xs" variant="default" loading={busy} leftSection={<AppIcon name="upload" />}>
+                    {has ? 'Replace logo' : 'Upload logo'}
+                  </Button>
+                )}
+              </FileButton>
+              {has && (
+                <Button
+                  size="xs"
+                  variant="subtle"
+                  color="red"
+                  disabled={busy}
+                  leftSection={<AppIcon name="trash-2" />}
+                  onClick={() => setConfirmRemove(true)}
+                >
+                  Remove
+                </Button>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+      <ContractConfirmDialog
+        opened={!!pending}
+        title="Replace logo"
+        message="Replace the company logo? Receipts and contracts are made when they are opened, so ones already issued may show the new logo too."
+        confirmLabel="Replace"
+        loading={busy}
+        onClose={() => setPending(null)}
+        onConfirm={() => pending && void upload(pending)}
+      />
+      <ContractConfirmDialog
+        opened={confirmRemove}
+        title="Remove logo"
+        message="Remove the company logo? Receipts and contracts, including ones already issued, will show the company name only."
+        confirmLabel="Remove"
+        danger
+        loading={busy}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => void remove()}
+      />
+    </div>
+  )
+}
+
+/** The Company Profile page. */
 export function CompanyProfilePage() {
   // UI only: the saved profile changes for this session, nothing is stored yet
   const [saved, setSaved] = useState<CompanyProfile>(SAMPLE_PROFILE)
@@ -216,16 +382,7 @@ export function CompanyProfilePage() {
                 )}
               </div>
 
-              <div>
-                <SectionTitle>Logo</SectionTitle>
-                <div className="flex items-center gap-4 rounded-md border border-gray-200 px-4 py-3">
-                  <img src={logo} alt="Company logo" className="h-12 w-32 object-cover" />
-                  <Text size="xs" c="dimmed">
-                    The logo is part of the app files today. The profile has no logo field yet, so it cannot be changed
-                    here.
-                  </Text>
-                </div>
-              </div>
+              <LogoSection canEdit={canEdit} />
             </div>
 
             <div className="mt-6 flex justify-end gap-2 border-t border-gray-100 pt-4">
@@ -282,3 +439,5 @@ export function CompanyProfilePage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

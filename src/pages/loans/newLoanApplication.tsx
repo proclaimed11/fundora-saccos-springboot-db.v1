@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  NEW LOAN APPLICATION PAGE: the step-by-step form to apply for a loan, saved as you go
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link NewLoanApplicationPage}: the wizard; each step is saved to the server as a draft
+ *   2. Loan details, then guarantors ({@link GuarantorCard}) and collateral ({@link CollateralCard})
+ *   3. {@link GuarantorVerification}: each guarantor confirms by an email code
+ *   4. {@link validate}: checks each step before moving on
+ *   5. {@link ApplicationSummary}: the side tracker of what is filled and saved; then submit for credit assessment
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useEffect, useState, type FormEvent } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
@@ -71,9 +89,9 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { notifications } from '@mantine/notifications'
-/* ---------- types ---------- */
+// #region Types
 
-// each guarantor and asset has its own id so the forms keep their state when one is removed
+/** each guarantor and asset has its own id so the forms keep their state when one is removed */
 type GuarantorItem = {
   uid: number
   name: string
@@ -97,6 +115,7 @@ type GuarantorItem = {
   savedSig: string
 }
 
+/** One collateral item in the form. */
 type CollateralItem = {
   uid: number
   type: string
@@ -124,8 +143,10 @@ type CollateralItem = {
   savedCheckSig: string
 }
 
+/** The messages for one guarantor or asset. */
 type ItemErrors = Record<number, Record<string, string>>
 
+/** Everything the form holds. */
 type FormValues = {
   // applicant
   applicantId: string
@@ -151,10 +172,12 @@ type FormValues = {
   hasPendingPayments: boolean
 }
 
+/** The text fields of the form. */
 type StringKey = {
   [K in keyof FormValues]: FormValues[K] extends string ? K : never
 }[keyof FormValues]
 
+/** The number fields of the form. */
 type NumberKey =
   | 'requestedAmount'
   | 'interestRate'
@@ -163,30 +186,39 @@ type NumberKey =
   | 'monthlyIncome'
   | 'monthlyExpenses'
 
+/** A message per field that is wrong. */
 type Errors = Partial<Record<keyof FormValues, string>>
 
+/** The steps of the form. */
 type StepId = 'applicant' | 'details' | 'guarantor' | 'collateral' | 'credit' | 'review'
 
-// what the credit assessment answered after submit, or why it could not run
+/** what the credit assessment answered after submit, or why it could not run */
 type CreditOutcome = { result: CreditAssessmentResult | null; error: string | null }
 
+/** What the credit assessment answered. */
 type Outcome = 'SUBMITTED' | 'CREDIT_APPROVED' | 'REJECTED'
 
-/* ---------- constants ---------- */
+// #endregion
+
+// #region Constants
 
 
+/** The collateral types to pick from. */
 const COLLATERAL_TYPES = ['Land', 'House', 'Vehicle', 'Equipment', 'Other']
-// these need a copy of the title deed
+/** these need a copy of the title deed */
 const DEED_TYPES = ['Land', 'House']
 
-// the guarantor limit is a business rule in this form, the API doesn't set one
+/** the guarantor limit is a business rule in this form, the API doesn't set one */
 const MIN_GUARANTORS = 1
+/** The most guarantors one application can have. */
 const MAX_GUARANTORS = 3
 
+/** The phone number pattern. */
 const PHONE = /^0\d{9}$/
+/** The email address pattern. */
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/
 
-// the stage name saved on the draft for each step (see PUT /api/loan-applications/{id}/progress)
+/** the stage name saved on the draft for each step (see PUT /api/loan-applications/{id}/progress) */
 const STAGE: Record<StepId, string> = {
   applicant: 'APPLICANT',
   details: 'LOAN_DETAILS',
@@ -196,6 +228,7 @@ const STAGE: Record<StepId, string> = {
   review: 'SUBMITTED',
 }
 
+/** The name of each step. */
 const STEP_LABEL: Record<StepId, string> = {
   applicant: 'Applicant',
   details: 'Loan details',
@@ -205,7 +238,7 @@ const STEP_LABEL: Record<StepId, string> = {
   review: 'Review & Submit',
 }
 
-// the icon shown on each step node
+/** the icon shown on each step node */
 const STEP_ICON: Record<StepId, string> = {
   applicant: 'contact-round',
   // the same icon as Loans in the sidebar
@@ -217,6 +250,7 @@ const STEP_ICON: Record<StepId, string> = {
 }
 
 let nextUid = 1
+/** An empty guarantor. */
 const newGuarantor = (): GuarantorItem => ({
   uid: nextUid++,
   name: '',
@@ -234,6 +268,7 @@ const newGuarantor = (): GuarantorItem => ({
   savedSig: '',
 })
 
+/** An empty collateral item. */
 const newCollateral = (): CollateralItem => ({
   uid: nextUid++,
   type: '',
@@ -254,12 +289,15 @@ const newCollateral = (): CollateralItem => ({
   savedCheckSig: checkSigOfCollateral({ ownershipVerified: false, pledgeVerified: false, remarks: '' }),
 })
 
-// the type saved and shown: the typed-in asset when 'Other' is picked, otherwise the list value
+/** the type saved and shown: the typed-in asset when 'Other' is picked, otherwise the list value */
 const assetType = (c: Pick<CollateralItem, 'type' | 'otherType'>) =>
   c.type === 'Other' ? c.otherType.trim() : c.type
 
-/* ---------- what is saved for each card (compared with what was saved last time) ---------- */
+// #endregion
 
+// #region What is saved for each card (compared with what was saved last time)
+
+/** What a guarantor card saves, to tell if it changed. */
 function sigOfGuarantor(
   g: Pick<GuarantorItem, 'name' | 'phone' | 'idNumber' | 'address' | 'email' | 'locationName' | 'locationPin'>,
 ) {
@@ -267,17 +305,20 @@ function sigOfGuarantor(
     [g.name, g.phone, g.idNumber, g.address, g.email, g.locationName, g.locationPin].map((x) => x.trim()),
   )
 }
+/** What a collateral card saves, to tell if it changed. */
 function sigOfCollateral(c: Pick<CollateralItem, 'type' | 'otherType' | 'description' | 'value'>) {
   return JSON.stringify([assetType(c), c.description.trim(), c.value])
 }
+/** What a document saves, to tell if it changed. */
 function docSigOf(c: Pick<CollateralItem, 'documentNumber' | 'document' | 'savedFileName'>) {
   return JSON.stringify([c.documentNumber.trim(), c.document?.name ?? c.savedFileName])
 }
+/** What a collateral check saves, to tell if it changed. */
 function checkSigOfCollateral(c: Pick<CollateralItem, 'ownershipVerified' | 'pledgeVerified' | 'remarks'>) {
   return JSON.stringify([c.ownershipVerified, c.pledgeVerified, c.remarks.trim()])
 }
 
-// saved records -> cards; an empty list keeps one blank card so the step is never empty
+/** saved records -> cards; an empty list keeps one blank card so the step is never empty */
 function guarantorsFromServer(list: SavedGuarantor[]): GuarantorItem[] {
   if (list.length === 0) return [newGuarantor()]
   return list.map((s) => {
@@ -301,6 +342,7 @@ function guarantorsFromServer(list: SavedGuarantor[]): GuarantorItem[] {
   })
 }
 
+/** Turns saved collateral into form items. */
 function collateralsFromServer(list: SavedCollateral[]): CollateralItem[] {
   if (list.length === 0) return [newCollateral()]
   return list.map((s) => {
@@ -324,6 +366,7 @@ function collateralsFromServer(list: SavedCollateral[]): CollateralItem[] {
   })
 }
 
+/** An empty form. */
 const emptyValues = (): FormValues => ({
   applicantId: '',
   loanOfficerId: '',
@@ -343,11 +386,13 @@ const emptyValues = (): FormValues => ({
   hasPendingPayments: false,
 })
 
+/** Whether a guarantor confirmed by email code. */
 const guarantorVerified = (g: GuarantorItem) => g.otpVerified
+/** Whether a collateral item is verified. */
 const collateralVerified = (c: CollateralItem) => c.ownershipVerified && c.pledgeVerified
 
 
-// guarantor, collateral and credit steps only exist when the application needs them
+/** guarantor, collateral and credit steps only exist when the application needs them */
 const stepsFor = (v: FormValues): StepId[] => [
   'applicant',
   'details',
@@ -376,19 +421,19 @@ const fromDraft = (d: LoanDraft): FormValues => {
   }
 }
 
-// the step a saved stage reopens on; an unknown stage starts at Loan details, after the applicant
+/** the step a saved stage reopens on; an unknown stage starts at Loan details, after the applicant */
 const stepForStage = (stage: string, steps: StepId[]) => {
   const index = steps.findIndex((s) => STAGE[s] === stage)
   return index >= 0 ? index : 1
 }
 
-// the step label for a saved stage, for the "you have a saved draft" note
+/** the step label for a saved stage, for the "you have a saved draft" note */
 const stageLabel = (stage: string) => {
   const step = (Object.keys(STAGE) as StepId[]).find((s) => STAGE[s] === stage)
   return step ? STEP_LABEL[step] : stage.replace(/_/g, ' ').toLowerCase()
 }
 
-// what /progress saves for a step: the stage plus every field the form already has a value for
+/** what /progress saves for a step: the stage plus every field the form already has a value for */
 const progressBody = (v: FormValues, stage: StepId): ProgressBody => {
   const body: ProgressBody = {
     currentStage: STAGE[stage],
@@ -405,10 +450,14 @@ const progressBody = (v: FormValues, stage: StepId): ProgressBody => {
   return body
 }
 
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white p-6 shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-/* ---------- a dropdown that loads its options from the API ---------- */
+// #endregion
 
+// #region A dropdown that loads its options from the API
+
+/** What the loading dropdown needs. */
 type LoadedSelectProps = {
   label: string
   description: string
@@ -428,7 +477,7 @@ type LoadedSelectProps = {
   lockedNote?: string
 }
 
-// a skeleton while the list loads (slow network), a clear message when it is empty, a retry when it failed
+/** a skeleton while the list loads (slow network), a clear message when it is empty, a retry when it failed */
 function LoadedSelect(p: LoadedSelectProps) {
   if (p.loading) {
     return (
@@ -484,10 +533,14 @@ function LoadedSelect(p: LoadedSelectProps) {
   )
 }
 
-/* ---------- the tracker: what has been filled so far, like the applicant registration wizard ---------- */
+// #endregion
 
+// #region The tracker: what has been filled so far, like the applicant registration wizard
+
+/** Where a step stands in the tracker. */
 type SummaryState = 'saved' | 'current' | 'unsaved' | 'empty'
 
+/** Label and colour for each tracker state. */
 const SUMMARY_BADGE: Record<SummaryState, { label: string; color: string }> = {
   saved: { label: 'Saved as draft', color: 'green' },
   current: { label: 'In progress', color: 'blue' },
@@ -495,6 +548,7 @@ const SUMMARY_BADGE: Record<SummaryState, { label: string; color: string }> = {
   empty: { label: 'Not started', color: 'gray' },
 }
 
+/** What the tracker needs. */
 type ApplicationSummaryProps = {
   values: FormValues
   steps: StepId[]
@@ -511,6 +565,7 @@ type ApplicationSummaryProps = {
   onEdit: (step: number) => void
 }
 
+/** The side tracker of what is filled and saved. */
 function ApplicationSummary({
   values: v,
   steps,
@@ -664,8 +719,11 @@ function ApplicationSummary({
   )
 }
 
-/* ---------- validation ---------- */
+// #endregion
 
+// #region Validation
+
+/** Checks a step and returns its messages. */
 function validate(step: StepId, v: FormValues): Errors {
   const e: Errors = {}
   const need = (key: StringKey, message: string) => {
@@ -733,6 +791,7 @@ function validateGuarantors(list: GuarantorItem[], requireVerified = false): Ite
   return out
 }
 
+/** Checks the collateral items. */
 function validateCollaterals(list: CollateralItem[]): ItemErrors {
   const out: ItemErrors = {}
 
@@ -750,8 +809,11 @@ function validateCollaterals(list: CollateralItem[]): ItemErrors {
   return out
 }
 
-/* ---------- small helpers ---------- */
+// #endregion
 
+// #region Small helpers
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -761,6 +823,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -769,6 +832,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The list of steps after submitting. */
 function FlowList({ steps }: { steps: FlowStep[] }) {
   return (
     <ol>
@@ -790,8 +854,11 @@ function FlowList({ steps }: { steps: FlowStep[] }) {
   )
 }
 
-/* ---------- repeatable forms ---------- */
+// #endregion
 
+// #region Repeatable forms
+
+/** What a card frame needs. */
 type CardShellProps = {
   title: string
   verified: boolean
@@ -799,12 +866,15 @@ type CardShellProps = {
   children: React.ReactNode
 }
 
-/* ---------- guarantor verification by email code (required) ---------- */
+// #endregion
 
-// the API's rules (v5): a code lasts 5 minutes, a new one can be sent 60 seconds after the last
+// #region Guarantor verification by email code (required)
+
+/** the API's rules (v5): a code lasts 5 minutes, a new one can be sent 60 seconds after the last */
 const OTP_VALID_MS = 5 * 60 * 1000
+/** Seconds before a code can be sent again. */
 const OTP_RESEND_SECONDS = 60
-// the moment a code was sent; read in event handlers only, never while rendering
+/** the moment a code was sent; read in event handlers only, never while rendering */
 const timeNow = () => Date.now()
 
 // When a code was sent is remembered in this browser per saved guarantor, so leaving the page and coming back
@@ -812,6 +882,7 @@ const timeNow = () => Date.now()
 // Admin-only). Storage can be unavailable (private mode), so every read and write is guarded
 const otpSentKey = (guarantorId: number) => `fundora.guarantorOtpSentAt.${guarantorId}`
 
+/** Remembers when a guarantor's code was sent. */
 function rememberOtpSent(guarantorId: number, at: number) {
   try {
     window.localStorage.setItem(otpSentKey(guarantorId), String(at))
@@ -820,6 +891,7 @@ function rememberOtpSent(guarantorId: number, at: number) {
   }
 }
 
+/** Forgets when a guarantor's code was sent. */
 function forgetOtpSent(guarantorId: number) {
   try {
     window.localStorage.removeItem(otpSentKey(guarantorId))
@@ -828,7 +900,7 @@ function forgetOtpSent(guarantorId: number) {
   }
 }
 
-// the remembered send time, or null when there is none or the code has run out (older than 5 minutes)
+/** the remembered send time, or null when there is none or the code has run out (older than 5 minutes) */
 function recalledOtpSent(guarantorId: number): number | null {
   try {
     const at = Number(window.localStorage.getItem(otpSentKey(guarantorId)))
@@ -842,8 +914,10 @@ function recalledOtpSent(guarantorId: number): number | null {
     return null
   }
 }
+/** Seconds as mm:ss. */
 const mmss =(s: number) => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`
 
+/** What the guarantor code check needs. */
 type GuarantorVerificationProps = {
   item: GuarantorItem
   errors?: Record<string, string>
@@ -854,6 +928,7 @@ type GuarantorVerificationProps = {
   onVerify: (code: string) => Promise<void>
 }
 
+/** Sends and checks a guarantor's email code. */
 function GuarantorVerification({ item, errors, onChange, onSend, onVerify }: GuarantorVerificationProps) {
   const [now, setNow] = useState(() => Date.now())
   const [code, setCode] = useState('')
@@ -988,6 +1063,7 @@ function GuarantorVerification({ item, errors, onChange, onSend, onVerify }: Gua
   )
 }
 
+/** The frame around one guarantor or asset card. */
 function CardShell({ title, verified, onRemove, children }: CardShellProps) {
   return (
     <div className="rounded-md border border-gray-200 p-4">
@@ -1018,6 +1094,7 @@ function CardShell({ title, verified, onRemove, children }: CardShellProps) {
   )
 }
 
+/** What a guarantor card needs. */
 type GuarantorCardProps = {
   item: GuarantorItem
   index: number
@@ -1028,6 +1105,7 @@ type GuarantorCardProps = {
   onVerify: (code: string) => Promise<void>
 }
 
+/** One guarantor's form. */
 function GuarantorCard({ item, index, errors, onChange, onRemove, onSend, onVerify }: GuarantorCardProps) {
   // once the guarantor confirmed by code, who they are can no longer change
   const locked = item.otpVerified
@@ -1134,6 +1212,7 @@ function GuarantorCard({ item, index, errors, onChange, onRemove, onSend, onVeri
   )
 }
 
+/** What a collateral card needs. */
 type CollateralCardProps = {
   item: CollateralItem
   index: number
@@ -1142,6 +1221,7 @@ type CollateralCardProps = {
   onRemove?: () => void
 }
 
+/** One collateral item's form. */
 function CollateralCard({ item, index, errors, onChange, onRemove }: CollateralCardProps) {
   const needsDeed = DEED_TYPES.includes(item.type)
 
@@ -1261,8 +1341,11 @@ function CollateralCard({ item, index, errors, onChange, onRemove }: CollateralC
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The New Loan Application page. */
 export function NewLoanApplicationPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -2263,7 +2346,7 @@ export function NewLoanApplicationPage() {
                         {APPLICANT_STATUS[applicant.status].label}
                       </Badge>
                       <Badge
-                        variant="outline"
+                        variant="light"
                         color={applicant.isReturning ? 'brand' : 'gray'}
                         radius="sm"
                         size="sm"
@@ -3004,3 +3087,5 @@ export function NewLoanApplicationPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  SECURITY PAGE: password, sign-in and session rules for every user
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link SecurityPage}: loads the saved settings and fills the form
+ *   2. Each number is checked against its limits ({@link limitText}) before saving
+ *   3. Saving sends the settings to the server and shows how it went
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -8,12 +24,19 @@ import { LIMITS, SAMPLE_SETTINGS, type SecuritySettings } from './securityData'
 import { usePageAccess } from '../../auth/usePageAccess'
 import { useSecuritySettings } from '../../../api/security'
 
+// #region Security settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The form values (empty while typing). */
 type Values = { [K in keyof SecuritySettings]: number | '' }
+/** The message under each field that needs fixing. */
 type Errors = Partial<Record<keyof SecuritySettings, string>>
+/** A short message shown after saving. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
 
+/** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -22,8 +45,10 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The allowed range for a setting, in words. */
 const limitText = (key: keyof SecuritySettings) => `Between ${LIMITS[key].min} and ${LIMITS[key].max}`
 
+/** The Security page. */
 export function SecurityPage() {
   const navigate = useNavigate()
   const { canEdit } = usePageAccess('administration', 'company-profile') // 'security' in security.tsx
@@ -54,8 +79,6 @@ export function SecurityPage() {
 
   // SAMPLE ONLY: the same sample users as the Users page
   const activeUsers = SAMPLE_USERS.filter((u) => u.active)
-  const adminsWithout = activeUsers.filter((u) => u.role === 'Admin' && !u.twoFactor)
-
 
   const num = (key: keyof SecuritySettings, suffix: string) => ({
     size: 'sm' as const,
@@ -128,21 +151,6 @@ export function SecurityPage() {
             <Text size="sm">{notice.text}</Text>
           </Alert>
         )}
-
-        {adminsWithout.length > 0 && (
-          <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {adminsWithout.map((u) => u.name).join(', ')} {adminsWithout.length === 1 ? 'is an Admin' : 'are Admins'}{' '}
-                without two-factor sign-in.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => navigate(`/users?user=${adminsWithout[0].id}`)}>
-                Open user
-              </Button>
-            </div>
-          </Alert>
-        )}
-
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* the form */}
@@ -251,7 +259,7 @@ export function SecurityPage() {
                       <div className="truncate text-sm font-medium text-gray-800">{u.name}</div>
                       <div className="text-xs text-gray-500">{u.role ?? 'No role'}</div>
                     </div>
-                    <Badge variant="outline" color={u.twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
+                    <Badge variant="light" color={u.twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
                       {u.twoFactor ? 'On' : 'Off'}
                     </Badge>
                   </li>
@@ -264,3 +272,5 @@ export function SecurityPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

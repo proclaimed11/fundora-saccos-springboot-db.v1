@@ -166,7 +166,7 @@ function OverdueDays({ loan }: { loan: LoanView }) {
 /** The arrears class badge, with "NPL" in front for a non-performing loan. */
 function ClassBadge({ loan }: { loan: LoanView }) {
   return (
-    <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
+    <Badge variant="light" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
       {loan.isNpl ? 'NPL · ' : ''}
       {NPL_STYLE[loan.classification].label}
     </Badge>
@@ -252,7 +252,7 @@ function CaseDrawerBody({ row: r, onLog, onClose, onEscalate, onOpenLoan, onOpen
           {CASE_STATUS[r.status].label}
         </Badge>
         {r.loan.isNpl && r.loan.state !== 'CLOSED' && (
-          <Badge variant="outline" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
+          <Badge variant="light" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
             NPL · {NPL_STYLE[r.loan.classification].label}
           </Badge>
         )}
@@ -560,7 +560,6 @@ export function CollectionCasesPage() {
 
   // #region Columns
 
-
   const columns: CustomTableColumn<CaseRow>[] = [
     // one value per cell (see tables.md); status, arrears and last contact come early
     {
@@ -740,7 +739,12 @@ export function CollectionCasesPage() {
         // stop the click so the row doesn't also open the loan
         canCreate ? (
           <div onClick={(e) => e.stopPropagation()}>
-            <Button size="compact-xs" leftSection={<AppIcon name="plus" />} onClick={() => setDialog({ kind: 'open', loanId: r.id })}>
+            <Button
+              size="compact-xs"
+              radius="sm"
+              leftSection={<AppIcon name="plus" />}
+              onClick={() => setDialog({ kind: 'open', loanId: r.id })}
+            >
               Open case
             </Button>
           </div>
@@ -763,6 +767,7 @@ export function CollectionCasesPage() {
         canCreate ? (
           <Button
             size="xs"
+            radius="sm"
             disabled={needs.length === 0}
             leftSection={<AppIcon name="plus" />}
             onClick={() => setDialog({ kind: 'open', loanId: null })}
@@ -773,19 +778,6 @@ export function CollectionCasesPage() {
       }
     >
       <div className="space-y-4">
-        {needs.length > 0 && (
-          <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {needs.length} overdue {needs.length === 1 ? 'loan has' : 'loans have'} no open case. The daily job opens
-                them at 07:15 UTC, or you can open them now.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => setTab('needs')}>
-                Show them
-              </Button>
-            </div>
-          </Alert>
-        )}
 
         {nplOpen.length > 0 && (
           <Alert color="red" variant="light" icon={<AppIcon name="triangle-alert" />}>
@@ -800,7 +792,6 @@ export function CollectionCasesPage() {
             </div>
           </Alert>
         )}
-
 
         {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>

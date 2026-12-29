@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  LOANS PAGE: every loan, in tabs (active, overdue, NPL, closed, written off, all)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoansPage}: loads the loans and joins each with its write-off, if any
+ *   2. The tabs split them by status ({@link STATUS_STYLE}); each row shows the class badge
+ *   3. Clicking a row opens the loan profile
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState } from 'react'
 import { useNavigate } from 'react-router-dom'
@@ -10,7 +26,7 @@ import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { PageState } from '../../components/pageState'
 import { formatTzs } from '../../utils/format'
 import { usePageAccess } from '../auth/usePageAccess'
-import { writeOffFor } from '../collections/writeOffStore'
+import { useWriteOffs } from '../collections/writeOffStore'
 import type { WriteOffEntry } from '../collections/collectionsData'
 import { LoanBalanceDrawer } from './loanBalanceDrawer'
 import {
@@ -22,12 +38,17 @@ import {
 } from './loanApplicationsData'
 import { useLoanViews } from '../../api/loans'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The loan list tabs. */
 type TabKey = 'active' | 'overdue' | 'npl' | 'closed' | 'written' | 'all'
+/** A loan's state, plus written off. */
 type LoanStatus = LoanState | 'WRITTEN_OFF'
 
-// a loan with its write-off, when it has one
+/** a loan with its write-off, when it has one */
 type Row = LoanView & {
   status: LoanStatus
   writtenOff: WriteOffEntry | null
@@ -35,6 +56,7 @@ type Row = LoanView & {
   owed: number
 }
 
+/** What each tab says when it is empty. */
 const TAB_EMPTY: Record<TabKey, string> = {
   active: 'No loans are being repaid',
   overdue: 'No loans are overdue',
@@ -44,11 +66,13 @@ const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No loans have been disbursed yet',
 }
 
+/** Label and colour for each status. */
 const STATUS_STYLE: Record<LoanStatus, { label: string; color: string }> = {
   ...LOAN_STATE,
   WRITTEN_OFF: { label: 'Written off', color: 'dark' },
 }
 
+/** The Loans page. */
 export function LoansPage() {
   const navigate = useNavigate()
   const { canCreate: canPay } = usePageAccess('repayments', 'payments')
@@ -56,10 +80,11 @@ export function LoansPage() {
   const [balanceId, setBalanceId] = useState<number | null>(null)
 
   // the disbursed loans from the API, with their real schedules, payments and penalties (src/api/loans.ts).
-  // Write-offs made in this session still come from the shared write-off store.
+  // and the real write-off records (GET /api/write-offs), so a written-off loan shows as such
   const loans = useLoanViews()
+  const writeOffs = useWriteOffs()
   const rows: Row[] = loans.views.map((v) => {
-    const writtenOff = writeOffFor(v.id)
+    const writtenOff = writeOffs.byLoan.get(v.id) ?? null
     return {
       ...v,
       writtenOff,
@@ -118,7 +143,7 @@ export function LoansPage() {
       header: 'Classification',
       render: (r) =>
         r.status === 'OVERDUE' ? (
-          <Badge variant="outline" color={NPL_STYLE[r.classification].color} radius="sm" size="sm">
+          <Badge variant="light" color={NPL_STYLE[r.classification].color} radius="sm" size="sm">
             {r.isNpl ? 'NPL · ' : ''}
             {NPL_STYLE[r.classification].label}
           </Badge>
@@ -292,9 +317,12 @@ export function LoansPage() {
           </div>
 
           <PageState
-            loading={loans.isLoading}
+            loading={loans.isLoading || writeOffs.isLoading}
             error={loans.error ? (loans.error instanceof Error ? loans.error.message : 'The loans could not be loaded') : null}
-            onRetry={() => void loans.refetch()}
+            onRetry={() => {
+              void loans.refetch()
+              writeOffs.refetch()
+            }}
           >
             <CustomTable<Row>
               size="md"
@@ -329,3 +357,5 @@ export function LoansPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

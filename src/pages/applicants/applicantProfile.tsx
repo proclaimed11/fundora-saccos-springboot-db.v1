@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  APPLICANT PROFILE PAGE: one applicant's details, documents, accounts and loans in tabs
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ApplicantProfile}: loads the applicant and shows their header (status, New or Returning)
+ *   2. {@link TABS}: the tabs (overview, KYC, financial, accounts, loans, activity), each built in applicantProfileTabs.tsx
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
@@ -30,8 +45,12 @@ import {
   useUnfinishedLoans,
 } from '../../api/loanApplications'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The profile tabs. */
 const TABS = [
   { value: 'overview', label: 'Overview' },
   { value: 'kyc', label: 'KYC and documents' },
@@ -41,6 +60,7 @@ const TABS = [
   { value: 'activity', label: 'Activity' },
 ]
 
+/** The Applicant Profile page. */
 export function ApplicantProfile() {
   const { id } = useParams()
   const navigate = useNavigate()
@@ -309,7 +329,7 @@ export function ApplicantProfile() {
               <Badge variant="light" color={status.color} radius="sm" size="sm">
                 {status.label}
               </Badge>
-              <Badge variant="outline" color={applicant.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
+              <Badge variant="light" color={applicant.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
                 {applicant.isReturning ? 'Returning' : 'New'}
               </Badge>
             </div>
@@ -409,3 +429,5 @@ export function ApplicantProfile() {
     </DashboardLayout>
   )
 }
+
+// #endregion

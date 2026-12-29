@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  APPLICANT PROFILE TABS: the content of each tab on an applicant's profile
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link OverviewTab}: personal details and the applicant's {@link Timeline}
+ *   2. {@link KycTab}: identity documents, with {@link DocDialog} to view or replace one
+ *   3. {@link FinancialTab} and {@link AccountsTab}: income details and member accounts, each with its own dialog
+ *   4. {@link LoansTab}: the applicant's applications and loans ({@link useApplicantLoanRows})
+ *   5. {@link ActivityTab}: what happened on the record, newest first
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { notifications } from '@mantine/notifications'
@@ -43,9 +61,12 @@ import {
 import { useUserNames } from '../../api/users'
 import { useAuth } from '../../auth/authContext'
 
-// the message of a failed save, shown in a red alert
+// #region Shared pieces
+
+/** the message of a failed save, shown in a red alert */
 const failText = (err: unknown) => (err instanceof Error ? err.message : 'Could not save. Please try again.')
 
+/** A red alert for a failed save. */
 function FailAlert({ text, onClose }: { text: string | null; onClose: () => void }) {
   if (!text) return null
   return (
@@ -55,8 +76,11 @@ function FailAlert({ text, onClose }: { text: string | null; onClose: () => void
   )
 }
 
-/* ---------- small helpers ---------- */
+// #endregion
 
+// #region Small helpers
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -66,6 +90,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a tab. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -74,7 +99,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-// the label and icon for each status an applicant can move to
+/** the label and icon for each status an applicant can move to */
 const STAGE_EVENT: Record<string, { title: string; icon: string }> = {
   PERSONAL_DETAILS: { title: 'Personal details saved', icon: 'user-round' },
   ADDRESS_DETAILS: { title: 'Address saved', icon: 'map-pin' },
@@ -86,12 +111,13 @@ const STAGE_EVENT: Record<string, { title: string; icon: string }> = {
   REJECTED: { title: 'KYC rejected', icon: 'circle-x' },
 }
 
-// SOME_STATUS -> Some status
+/** SOME_STATUS -> Some status */
 const humanize = (text: string) => {
   const spaced = text.replace(/_/g, ' ').trim().toLowerCase()
   return spaced ? spaced.charAt(0).toUpperCase() + spaced.slice(1) : 'Status changed'
 }
 
+/** The applicant's progress timeline. */
 function Timeline({ applicant, limit }: { applicant: Applicant; limit?: number }) {
   // GET /api/applicant-status-historys/applicant/{id}
   const history = useApplicantHistory(applicant.id)
@@ -139,8 +165,11 @@ function Timeline({ applicant, limit }: { applicant: Applicant; limit?: number }
   )
 }
 
-/* ---------- tabs ---------- */
+// #endregion
 
+// #region Tabs
+
+/** The Overview tab. */
 export function OverviewTab({ applicant }: { applicant: Applicant }) {
   const history = useApplicantHistory(applicant.id)
   // the date the applicant reached a status, the latest one if it happened twice
@@ -193,8 +222,10 @@ export function OverviewTab({ applicant }: { applicant: Applicant }) {
   )
 }
 
+/** Views or replaces one document. */
 type DocDialog = 'add' | { kind: 'replace' | 'remove'; id: number } | null
 
+/** The KYC tab. */
 export function KycTab({
   applicant,
   onReview,
@@ -376,7 +407,7 @@ export function KycTab({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-gray-800">{f.type}</span>
                       {REQUIRED_DOCUMENTS.includes(f.type) && (
-                        <Badge variant="outline" color="gray" radius="sm" size="xs">
+                        <Badge variant="light" color="gray" radius="sm" size="xs">
                           Required
                         </Badge>
                       )}
@@ -408,7 +439,7 @@ export function KycTab({
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-medium text-gray-800">{d.type}</span>
                       {REQUIRED_DOCUMENTS.includes(d.type) && (
-                        <Badge variant="outline" color="gray" radius="sm" size="xs">
+                        <Badge variant="light" color="gray" radius="sm" size="xs">
                           Required
                         </Badge>
                       )}
@@ -472,7 +503,7 @@ export function KycTab({
                         {r.status === 'APPROVED' ? 'Approved' : 'Rejected'}
                       </Badge>
                       {r.status === 'APPROVED' && (
-                        <Badge variant="outline" color={expired ? 'gray' : 'brand'} radius="sm" size="sm">
+                        <Badge variant="light" color={expired ? 'gray' : 'brand'} radius="sm" size="sm">
                           {expired ? 'Expired' : 'Valid'}
                         </Badge>
                       )}
@@ -517,8 +548,10 @@ export function KycTab({
   )
 }
 
+/** Edits the financial details. */
 type FinancialDialog = 'profile' | 'debt-add' | { kind: 'debt-edit' | 'debt-remove'; id: number } | null
 
+/** The Financial tab. */
 export function FinancialTab({ applicant }: { applicant: Applicant }) {
   // GET /api/financial-profiles and /api/existing-debts (debts with other lenders, declared by the applicant;
   // the credit assessment reads the same records)
@@ -735,12 +768,14 @@ export function FinancialTab({ applicant }: { applicant: Applicant }) {
   )
 }
 
+/** Adds or edits a member account. */
 type AccountDialog = 'add' | { kind: 'edit' | 'remove'; id: number } | null
 
-// toasts for member accounts, all with the same card icon
+/** toasts for member accounts, all with the same card icon */
 const notifyAccount = (o: Parameters<typeof notifications.show>[0]) =>
   notifications.show({ icon: <AppIcon name="credit-card" size={18} />, ...o })
 
+/** The Accounts tab. */
 export function AccountsTab({ applicant }: { applicant: Applicant }) {
   // GET /api/member-accounts
   const accountsQuery = useMemberAccounts(applicant.id)
@@ -889,8 +924,11 @@ export function AccountsTab({ applicant }: { applicant: Applicant }) {
   )
 }
 
-/* ---------- the applicant's loan applications and loans (GET /api/loan-applications and /api/loans) ---------- */
+// #endregion
 
+// #region The applicant's loan applications and loans (GET /api/loan-applications and /api/loans)
+
+/** One application or loan row. */
 type LoanRow = {
   key: string
   kind: 'Application' | 'Loan'
@@ -905,6 +943,7 @@ type LoanRow = {
   to: string
 }
 
+/** Label and colour for each loan state. */
 const LOAN_STATE: Record<string, { label: string; color: string }> = {
   ACTIVE: { label: 'Active', color: 'green' },
   PENDING_DISBURSEMENT: { label: 'Awaiting payout', color: 'yellow' },
@@ -912,11 +951,13 @@ const LOAN_STATE: Record<string, { label: string; color: string }> = {
   WRITTEN_OFF: { label: 'Written off', color: 'red' },
 }
 
+/** A server code in words. */
 const wordsOf = (v: string) => {
   const s = v.replace(/_/g, ' ').toLowerCase()
   return s ? s.charAt(0).toUpperCase() + s.slice(1) : '-'
 }
 
+/** Loads the applicant's applications and loans as rows. */
 function useApplicantLoanRows(applicantId: number) {
   const applications = useLoanApplications()
   const loans = useApplicantLoans(applicantId)
@@ -963,6 +1004,7 @@ function useApplicantLoanRows(applicantId: number) {
   }
 }
 
+/** The columns of the loans table. */
 const loanColumns: CustomTableColumn<LoanRow>[] = [
   // one value per cell (see tables.md); the status comes early
   { accessor: 'ref', header: 'Reference' },
@@ -970,7 +1012,7 @@ const loanColumns: CustomTableColumn<LoanRow>[] = [
     accessor: 'kind',
     header: 'Type',
     render: (r) => (
-      <Badge variant="outline" color={r.kind === 'Loan' ? 'brand' : 'gray'} radius="sm" size="sm">
+      <Badge variant="light" color={r.kind === 'Loan' ? 'brand' : 'gray'} radius="sm" size="sm">
         {r.kind}
       </Badge>
     ),
@@ -993,6 +1035,7 @@ const loanColumns: CustomTableColumn<LoanRow>[] = [
   { accessor: 'date', header: 'Date', type: 'date' },
 ]
 
+/** The Loans tab. */
 export function LoansTab({ applicant }: { applicant: Applicant }) {
   const navigate = useNavigate()
   const { rows, loading, error, refetch } = useApplicantLoanRows(applicant.id)
@@ -1012,6 +1055,9 @@ export function LoansTab({ applicant }: { applicant: Applicant }) {
   )
 }
 
+/** The Activity tab. */
 export function ActivityTab({ applicant }: { applicant: Applicant }) {
   return <Timeline applicant={applicant} />
 }
+
+// #endregion

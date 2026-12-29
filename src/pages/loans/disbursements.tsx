@@ -157,11 +157,42 @@ function SectionTitle({ children }: { children: string }) {
 }
 
 /** The words of a row's stage, also used for the CSV export. */
-const stageText = (r: Row) => {
-  if (r.stage === 'PENDING') return 'Pending disbursement'
-  if (r.stage === 'DISBURSED') return 'Disbursed'
-  const lvl = r.request?.currentLevel
-  return lvl ? `Awaiting approval · level ${lvl.levelNo} of ${r.request?.totalLevels || lvl.levelNo}` : 'Awaiting approval'
+const stageText = (r: Row) =>
+  r.stage === 'PENDING' ? 'Pending disbursement' : r.stage === 'DISBURSED' ? 'Disbursed' : 'Awaiting approval'
+
+/** The Approval cell's two parts: the count ("1 of 2") and the status after it, with the status colour. */
+const approvalParts = (r: Row): { count: string | null; status: string; tone: string } => {
+  if (r.stage === 'AWAITING') {
+    const lvl = r.request?.currentLevel
+    if (!lvl) return { count: null, status: 'Awaiting approval', tone: 'text-orange-500' }
+    const total = r.request?.totalLevels || lvl.levelNo
+    return { count: `${lvl.levelNo} of ${total}`, status: lvl.levelName || lvl.requiredRole || 'Awaiting approval', tone: 'text-orange-500' }
+  }
+  if (r.stage === 'DISBURSED') {
+    // payouts made before approval chains existed went through no levels
+    if (r.chainLevels === 0) return { count: null, status: 'No approval chain', tone: 'text-gray-500' }
+    return { count: `${r.chainLevels} of ${r.chainLevels}`, status: 'Approved', tone: 'text-green-600' }
+  }
+  // the list only says a request was rejected, not at which level; the drawer shows the level
+  if (r.rejected) return { count: null, status: 'Last request rejected', tone: 'text-[#E8664A]' }
+  return { count: null, status: 'Not requested yet', tone: 'text-gray-500' }
+}
+
+/** The Approval text in one line, like "1 of 2 · Branch Manager" (used for the CSV export). */
+const approvalText = (r: Row) => {
+  const { count, status } = approvalParts(r)
+  return count ? `${count} · ${status}` : status
+}
+
+/** The Approval cell: the count in grey, then the status in its colour (orange waiting, coral rejected, green approved). */
+function ApprovalText({ row }: { row: Row }) {
+  const { count, status, tone } = approvalParts(row)
+  return (
+    <span className="whitespace-nowrap text-sm text-gray-700">
+      {count && <>{count} · </>}
+      <span className={`font-medium ${tone}`}>{status}</span>
+    </span>
+  )
 }
 
 /** The badge of a row's stage. */
@@ -186,7 +217,7 @@ function StageBadge({ row }: { row: Row }) {
 /** Whether a completed payout is in the ledger yet. */
 function GlBadge({ record }: { record: DisbursementRecord }) {
   return record.glStatus === 'POSTED' ? (
-    <Badge variant="outline" color="gray" radius="sm" size="sm">
+    <Badge variant="light" color="gray" radius="sm" size="sm">
       Posted to ledger
     </Badge>
   ) : (
@@ -737,12 +768,20 @@ export function DisbursementsPage() {
       accessor: 'applicantName',
       header: 'Borrower',
     },
-    // the status, ledger and waiting time come early, so they are in view without scrolling sideways
+    // the status, approval, ledger and waiting time come early, so they are in view without scrolling sideways
     {
       accessor: 'stage',
       header: 'Status',
       render: (r) => <StageBadge row={r} />,
       exportValue: stageText,
+    },
+    {
+      // the request's place in its approval chain, like the Level column on Approvals
+      accessor: 'request',
+      header: 'Approval',
+      sortable: false,
+      render: (r) => <ApprovalText row={r} />,
+      exportValue: approvalText,
     },
     {
       accessor: 'loanId',

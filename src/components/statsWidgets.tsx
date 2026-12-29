@@ -8,6 +8,7 @@
  *   1. {@link StatWidget}: a page passes the label, value, icon and, if it has one, the percent change
  *   2. {@link sizeFor}: shrinks the font for long values instead of shortening them
  *   3. {@link formatChange}: prints the change with two decimals, capped at ">999%"
+ *   4. The card is always raised with a soft shadow; a clickable one lifts a little more on hover
  */
 
 // ==========================================================================================
@@ -25,7 +26,7 @@ type StatWidgetProps = {
   label: string
   /** Lucide icon name, e.g. 'users' */
   icon: string
-  /** color of the icon circle, any CSS color */
+  /** color of the icon tile, any CSS color */
   color: string
   /** optional override for the value color, defaults to the normal dark text */
   valueColor?: string
@@ -91,8 +92,11 @@ export function StatWidget({
       radius="md"
       withBorder={false}
       shadow="none"
-      className={`border border-slate-200/70 bg-white shadow-[0_1px_2px_rgba(15,23,42,0.04)] transition duration-150 ${
-        onClick ? 'hover:border-slate-300 hover:shadow-[0_6px_18px_rgba(15,23,42,0.08)]' : ''
+      // always raised: a faint border and a soft shadow; a clickable card rises a little further on hover
+      className={`border border-slate-100 bg-white shadow-[0_6px_16px_rgba(15,23,42,0.09)] transition duration-150 ${
+        onClick
+          ? 'motion-safe:hover:-translate-y-0.5 hover:border-slate-200 hover:shadow-[0_10px_24px_rgba(15,23,42,0.11)]'
+          : ''
       }`}
     >
            <Tag
@@ -108,7 +112,7 @@ export function StatWidget({
           <>
             <Skeleton height={9} width="60%" />
             <div className="flex items-center gap-3">
-              <Skeleton height={28} width={28} circle />
+              <Skeleton height={28} width={28} radius={8} />
               <div className="flex-1 space-y-1.5">
                 <Skeleton height={18} width={80} />
                 <Skeleton height={8} width={100} />
@@ -141,12 +145,14 @@ export function StatWidget({
             </div>
 
             <div className="flex w-full items-center gap-3">
-            {/* bold: a solid circle in the widget's own colour with a white icon (round, so it reads as information;
-                the Quick actions use rounded squares, so they read as buttons) */}
+            {/* a white icon on a round gradient of the widget's colour, lifted by a soft shadow in the same colour */}
             <span
               aria-hidden="true"
-              className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-white"
-              style={{ backgroundColor: color }}
+              className="flex h-[30px] w-[30px] shrink-0 items-center justify-center rounded-full text-white"
+              style={{
+                background: `linear-gradient(135deg, color-mix(in srgb, ${color} 70%, white) 0%, ${color} 100%)`,
+                boxShadow: `0 2px 5px color-mix(in srgb, ${color} 35%, transparent)`,
+              }}
             >
               <AppIcon name={icon} size={15} strokeWidth={1.75} />
             </span>

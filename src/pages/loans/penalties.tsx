@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  PENALTIES PAGE: late-payment penalties charged on loans, and grace periods that hold them back
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link PenaltiesPage}: loads the penalties, loans and grace periods
+ *   2. Tabs show the charged penalties ({@link ChargedRow}), loans due a charge, and grace periods ({@link GraceRow})
+ *   3. {@link GraceDialog}: gives a loan extra days before penalties start ({@link effectOf} shows what it changes)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useEffect, useMemo, useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useNavigate } from 'react-router-dom'
@@ -35,21 +51,27 @@ import {
 } from './loanApplicationsData'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-// our own rule, the API sets no limit on a grace period
+/** our own rule, the API sets no limit on a grace period */
 const MAX_GRACE_DAYS = 60
 
+/** The page tabs. */
 type TabKey = 'charged' | 'due' | 'grace'
+/** A short message shown after an action. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
 
+/** A charged penalty joined with its loan. */
 type ChargedRow = PenaltyRecord & {
   loanNo: string
   applicantName: string
   paidStatus: 'Paid' | 'Partly paid' | 'Unpaid'
 }
 
-// one row per loan, because the API charges a whole loan at a time
+/** one row per loan, because the API charges a whole loan at a time */
 type DueRow = {
   id: number
   loanId: number
@@ -67,25 +89,30 @@ type DueRow = {
   items: { installmentNo: number; rate: number; amount: number }[]
 }
 
+/** A grace period joined with its loan. */
 type GraceRow = GracePeriod & { loanNo: string; applicantName: string; overdueDays: number }
 
+/** What each tab says when it is empty. */
 const TAB_EMPTY: Record<TabKey, string> = {
   charged: 'No penalties have been charged',
   due: 'Every late installment has been charged',
   grace: 'No grace periods have been granted',
 }
 
+/** The paid filter options. */
 const paidOptions = [
   { value: 'Paid', label: 'Paid' },
   { value: 'Partly paid', label: 'Partly paid' },
   { value: 'Unpaid', label: 'Unpaid' },
 ]
 
+/** The active filter options. */
 const activeOptions = [
   { value: 'true', label: 'Active' },
   { value: 'false', label: 'Ended' },
 ]
 
+/** What a grace period changes, in words. */
 function effectOf(g: GraceRow) {
   if (!g.active) return { text: 'Ended', sub: 'No longer applies' }
   if (g.overdueDays === 0) return { text: 'Nothing is late', sub: `Covers up to ${g.graceDays} days` }
@@ -95,10 +122,14 @@ function effectOf(g: GraceRow) {
   return { text: `${g.overdueDays} days late`, sub: `Past the ${g.graceDays}-day grace period` }
 }
 
-/* ---------- add a grace period ---------- */
+// #endregion
 
+// #region Add a grace period
+
+/** What the grace period form sends back. */
 type GraceInput = { loanId: number; graceDays: number; reason: string }
 
+/** What the grace period form needs. */
 type GraceDialogProps = {
   opened: boolean
   loans: LoanView[]
@@ -108,8 +139,10 @@ type GraceDialogProps = {
   onSubmit: (input: GraceInput) => void
 }
 
+/** The message under each field that needs fixing. */
 type GraceErrors = Partial<Record<'loan' | 'days' | 'reason', string>>
 
+/** The Add grace period form. */
 function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceDialogProps) {
   const [loanId, setLoanId] = useState<string | null>(null)
   const [days, setDays] = useState<number | ''>(14)
@@ -238,8 +271,11 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Penalties page. */
 export function PenaltiesPage() {
   const navigate = useNavigate()
   const { canCreate, canEdit } = usePageAccess('repayments', 'penalties')
@@ -556,7 +592,6 @@ export function PenaltiesPage() {
           </Alert>
         )}
 
-
         {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -601,14 +636,6 @@ export function PenaltiesPage() {
 
           {tab === 'due' && (
             <div className="space-y-3">
-              {due.length > 0 && (
-                <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-                  <Text size="sm">
-                    These loans have late installments that are past their grace period and not charged yet. The daily
-                    job charges them at 06:30 UTC, or you can charge them now. A loan is always charged as a whole.
-                  </Text>
-                </Alert>
-              )}
               <CustomTable<DueRow>
                 size="md"
                 data={due}
@@ -669,3 +696,5 @@ export function PenaltiesPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

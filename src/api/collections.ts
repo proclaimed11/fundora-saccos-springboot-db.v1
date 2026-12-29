@@ -12,7 +12,12 @@
  *   5. {@link logCollectionActivity}: logs a call, SMS, visit or email on an open case
  *   6. {@link closeCollectionCase}: closes a case with a note
  *   7. {@link escalateCollectionCase}: hands a case on a non-performing loan to recovery
- *   8. {@link refreshCollections}: after any step, reloads the cases, the activities and the loans
+ *   8. {@link useRecoveryCases} / {@link useRecoveryActions}: the recovery cases and the steps logged on them
+ *   9. {@link logRecoveryAction} / {@link closeRecoveryCase}: log a step on a recovery case, or close it
+ *  10. {@link useNplClassifications} / {@link classifyLoan}: the class records, and classifying a loan now
+ *  11. {@link useWriteOffs} / {@link writeOffLoan}: the write-offs, and writing off a non-performing loan;
+ *      {@link postWriteOffToLedger} then records it in the ledger
+ *  12. {@link refreshCollections}: after any step, reloads the cases, the activities and the loans
  */
 
 // ==========================================================================================
@@ -55,6 +60,56 @@ export type ApiCollectionActivity = {
   date: string
 }
 
+/** The recovery case states the server uses. */
+export type ApiRecoveryStatus = 'OPEN' | 'CLOSED'
+
+/** One recovery case (the server gives it no number and no assignee). */
+export type ApiRecoveryCase = {
+  id: number
+  loanId: number
+  /** the collection case it was escalated from */
+  collectionCaseId: number | null
+  status: ApiRecoveryStatus
+  /** ISO date it was handed over to recovery */
+  opened: string
+  closed: string | null
+  remarks: string
+}
+
+/** One step logged on a recovery case. */
+export type ApiRecoveryAction = {
+  id: number
+  recoveryCaseId: number
+  type: string
+  description: string
+  /** 0 when the step has no amount */
+  amount: number
+  performedBy: number | null
+  /** ISO date */
+  date: string
+}
+
+/** One write-off: the server keeps only the total, not the principal / interest / penalty split. */
+export type ApiWriteOff = {
+  id: number
+  loanId: number
+  amount: number
+  reason: string
+  approvedBy: number | null
+  /** ISO date */
+  date: string
+}
+
+/** One class record of a loan (the daily job or Classify now makes one). */
+export type ApiNplClassification = {
+  id: number
+  loanId: number
+  overdueDays: number
+  classification: string
+  /** ISO date */
+  date: string
+}
+
 // #endregion
 
 // #region Reading the server rows
@@ -76,6 +131,15 @@ const str = (v: unknown) => (typeof v === 'string' ? v : v == null ? '' : String
 const listOf = (v: unknown) => (Array.isArray(v) ? v : Array.isArray(rec(v).data) ? (rec(v).data as unknown[]) : []).map(rec)
 
 const STATUSES: ApiCaseStatus[] = ['OPEN', 'CLOSED', 'ESCALATED']
+
+/** A number, or 0 when the value is missing. */
+const amountOf = (v: unknown) => {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN
+  return Number.isFinite(n) ? Math.round(n * 100) / 100 : 0
+}
+
+/** The date part of a server date or timestamp. */
+const dayOf = (v: unknown) => str(v).slice(0, 10)
 
 /** One raw collection-case row to the page shape. */
 export function toCase(r: Record<string, unknown>): ApiCollectionCase {
@@ -105,6 +169,55 @@ export function toActivity(r: Record<string, unknown>): ApiCollectionActivity {
   }
 }
 
+/** One raw recovery-case row to the page shape. */
+export function toRecoveryCase(r: Record<string, unknown>): ApiRecoveryCase {
+  return {
+    id: idOrNull(r.id) ?? 0,
+    loanId: idOrNull(r.loanId) ?? 0,
+    collectionCaseId: idOrNull(r.collectionCaseId),
+    status: str(r.status).toUpperCase() === 'CLOSED' ? 'CLOSED' : 'OPEN',
+    opened: dayOf(r.handedOverDate),
+    closed: r.closedDate ? dayOf(r.closedDate) : null,
+    remarks: str(r.remarks),
+  }
+}
+
+/** One raw recovery-action row to the page shape. */
+export function toRecoveryAction(r: Record<string, unknown>): ApiRecoveryAction {
+  return {
+    id: idOrNull(r.id) ?? 0,
+    recoveryCaseId: idOrNull(r.recoveryCaseId) ?? 0,
+    type: str(r.actionType).toUpperCase(),
+    description: str(r.description),
+    amount: amountOf(r.amount),
+    performedBy: idOrNull(r.performedBy),
+    date: dayOf(r.actionDate),
+  }
+}
+
+/** One raw write-off row to the page shape. */
+export function toWriteOff(r: Record<string, unknown>): ApiWriteOff {
+  return {
+    id: idOrNull(r.id) ?? 0,
+    loanId: idOrNull(r.loanId) ?? 0,
+    amount: amountOf(r.amount),
+    reason: str(r.reason),
+    approvedBy: idOrNull(r.approvedBy),
+    date: dayOf(r.writeOffDate),
+  }
+}
+
+/** One raw NPL classification row to the page shape. */
+export function toNplClassification(r: Record<string, unknown>): ApiNplClassification {
+  return {
+    id: idOrNull(r.id) ?? 0,
+    loanId: idOrNull(r.loanId) ?? 0,
+    overdueDays: idOrNull(r.overdueDays) ?? 0,
+    classification: str(r.classification).toUpperCase(),
+    date: dayOf(r.classificationDate),
+  }
+}
+
 // #endregion
 
 // #region Queries
@@ -126,6 +239,34 @@ export const useCollectionActivities = () =>
   useQuery({
     queryKey: collectionActivitiesKey,
     queryFn: async () => listOf(await api<unknown>('/api/collection-activitys')).map(toActivity),
+  })
+
+/** Every recovery case (GET /api/recovery-cases). */
+export const useRecoveryCases = () =>
+  useQuery({
+    queryKey: ['loans', 'collections', 'recovery-cases'],
+    queryFn: async () => listOf(await api<unknown>('/api/recovery-cases')).map(toRecoveryCase),
+  })
+
+/** Every step logged on every recovery case (GET /api/recovery-actions). */
+export const useRecoveryActions = () =>
+  useQuery({
+    queryKey: ['loans', 'collections', 'recovery-actions'],
+    queryFn: async () => listOf(await api<unknown>('/api/recovery-actions')).map(toRecoveryAction),
+  })
+
+/** Every write-off (GET /api/write-offs). */
+export const useWriteOffRecords = () =>
+  useQuery({
+    queryKey: ['loans', 'collections', 'write-offs'],
+    queryFn: async () => listOf(await api<unknown>('/api/write-offs')).map(toWriteOff),
+  })
+
+/** Every class record (GET /api/npl-classifications). */
+export const useNplClassifications = () =>
+  useQuery({
+    queryKey: ['loans', 'collections', 'npl-classifications'],
+    queryFn: async () => listOf(await api<unknown>('/api/npl-classifications')).map(toNplClassification),
   })
 
 // #endregion
@@ -178,6 +319,64 @@ export async function escalateCollectionCase(caseId: number, remarks: string) {
     })
   } finally {
     await refreshCollections()
+  }
+}
+
+/** Logs one step (legal notice, seizure, settlement...) on an open recovery case. It records no money. */
+export async function logRecoveryAction(
+  recoveryCaseId: number,
+  body: { actionType: string; description: string; amount: number; performedBy: number },
+) {
+  try {
+    await api<unknown>(`/api/collections-workflow/recovery-cases/${recoveryCaseId}/actions`, { method: 'POST', body })
+  } finally {
+    await refreshCollections()
+  }
+}
+
+/** Closes a recovery case with a note. */
+export async function closeRecoveryCase(recoveryCaseId: number, remarks: string) {
+  try {
+    await api<unknown>(`/api/collections-workflow/recovery-cases/${recoveryCaseId}/close`, {
+      method: 'POST',
+      body: { remarks },
+    })
+  } finally {
+    await refreshCollections()
+  }
+}
+
+/** Classifies one loan now (the daily job does every active loan at 07:00 UTC); answers the server's message. */
+export async function classifyLoan(loanId: number, classifiedBy: number): Promise<string> {
+  try {
+    const res = await api<unknown>(
+      `/api/collections-workflow/loans/${loanId}/classify-npl?classifiedBy=${classifiedBy}`,
+      { method: 'POST' },
+    )
+    return str(rec(res).message)
+  } finally {
+    await refreshCollections()
+  }
+}
+
+/** Writes off a non-performing loan: the server zeroes its balances and closes its open cases. */
+export async function writeOffLoan(loanId: number, body: { reason: string; approvedBy: number }): Promise<ApiWriteOff> {
+  try {
+    const res = await api<unknown>(`/api/collections-workflow/loans/${loanId}/write-off`, { method: 'POST', body })
+    return toWriteOff(dataOf(res))
+  } finally {
+    await refreshCollections()
+  }
+}
+
+/** Posts a write-off to the ledger (debit WRITE_OFF_EXPENSE, credit LOAN_RECEIVABLE); "already posted" counts as done. */
+export async function postWriteOffToLedger(writeOffId: number): Promise<'posted' | 'already'> {
+  try {
+    await api<unknown>(`/api/gl-workflow/write-offs/${writeOffId}/post`, { method: 'POST' })
+    return 'posted'
+  } catch (err) {
+    if (err instanceof Error && /already/i.test(err.message)) return 'already'
+    throw err
   }
 }
 

@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  RECORD PAYMENT: saves a repayment and every step after it, with its toasts
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link useRecordPayment}: the record() call used by the Payments page and the Loan profile
+ *   2. {@link payLoan}: saves the payment; the server splits it and emails the receipt
+ *   3. The toast says how the money was split and whether the receipt email went out
+ *   4. {@link uploadPaymentReceipt}: uploads the proof of payment, when one was picked
+ *   5. {@link postToLedger}: posts the payment to the ledger, with a retry button if it fails
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useState } from 'react'
 import { Button, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
@@ -14,10 +32,13 @@ import type { PaymentInput } from './paymentDialog'
 //   3. POST /api/gl-workflow/payments/{id}/post            the ledger entry (debit the account it came into)
 // Steps 2 and 3 run after the payment is saved, so a failure there only warns (orange) and never undoes the payment.
 
-// toasts for payments, all with the cash icon
+// #region Toasts
+
+/** Toasts for payments, all with the cash icon. */
 export const notifyPayment = (o: Parameters<typeof notifications.show>[0]) =>
   notifications.show({ icon: <AppIcon name="banknote" size={18} />, ...o })
 
+/** The message to show for an error. */
 export const errorText = (err: unknown) => (err instanceof Error && err.message ? err.message : 'Something went wrong')
 
 // the ledger post; if it fails the payment is still saved, and the toast offers a retry
@@ -51,6 +72,7 @@ async function postToLedger(paymentId: number): Promise<void> {
   }
 }
 
+/** Whether the payment saved, and its id. */
 export type RecordResult = { ok: boolean; paymentId: number | null }
 
 /** record(loan, input) saves the payment with every follow-up step and its toasts; paying is true meanwhile */
@@ -89,8 +111,20 @@ export function useRecordPayment() {
         title: 'Payment recorded',
         message: `${formatTzs(input.amount)} recorded for ${loan.applicantName}: penalty ${formatTzs(r.penalty)}, interest ${formatTzs(r.interest)}, principal ${formatTzs(r.principal)}.${
           r.closed ? ' The loan is fully repaid and now closed.' : ''
-        }`,
+        }${r.receiptEmail.status === 'SENT' ? ` Receipt emailed to ${r.receiptEmail.sentTo}.` : ''}`,
       })
+      if (r.receiptEmail.status === 'FAILED' || r.receiptEmail.status === 'NO_EMAIL') {
+        notifyPayment({
+          color: 'orange',
+          title: 'Payment saved, receipt not emailed',
+          autoClose: false,
+          message: `${
+            r.receiptEmail.status === 'NO_EMAIL'
+              ? 'The borrower has no email address.'
+              : r.receiptEmail.error || 'The email could not be sent.'
+          } Open the payment on the Payments page to send the receipt to another address.`,
+        })
+      }
       if (r.unallocated > 0) {
         notifyPayment({
           color: 'orange',
@@ -118,3 +152,5 @@ export function useRecordPayment() {
 
   return { record, paying }
 }
+
+// #endregion

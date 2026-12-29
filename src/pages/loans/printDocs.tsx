@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  PRINT DOCUMENTS: the printable disbursement voucher
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link header}: the company heading at the top of the page
+ *   2. {@link printVoucher}: builds the voucher (amount, accounts, journal) and opens the print window
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
 import { escapeHtml as e, printHtml } from '../../utils/printHtml'
@@ -8,12 +23,12 @@ import {
   type CompanyAccount,
   type DisbursementRecord,
   type LoanApplication,
-  type LoanPayment,
-  type LoanView,
   type MemberAccount,
 } from './loanApplicationsData'
 
-// TODO: the company details come from GET /api/company-profiles/current
+// #region Shared pieces
+
+/** TODO: the company details come from GET /api/company-profiles/current */
 const header = (title: string) => `
   <div class="head">
     <div class="co">${e(SAMPLE_PROFILE.companyName)}</div>
@@ -21,51 +36,14 @@ const header = (title: string) => `
     <h1>${e(title)}</h1>
   </div>`
 
+/** One label and value row of a table. */
 const row = (label: string, value: string) => `<tr><td class="k">${e(label)}</td><td>${e(value)}</td></tr>`
 
-const n = (x: number) => (x === 0 ? '—' : x.toLocaleString('en-US'))
+// #endregion
 
-/* ---------- repayment receipt ---------- */
+// #region Disbursement voucher
 
-export function printReceipt(p: LoanPayment & { applicantName: string; loanNo: string }, loan: LoanView) {
-  const sum = (key: 'penalty' | 'interest' | 'principal') => p.allocations.reduce((s, a) => s + a[key], 0)
-
-  const lines = p.allocations
-    .map((a) => {
-      const due = loan.installments.find((i) => i.installmentNo === a.installmentNo)?.dueDate
-      return `<tr>
-        <td>#${a.installmentNo}${due ? ` · due ${e(dayjs(due).format('MMM D, YYYY'))}` : ''}</td>
-        <td class="r">${n(a.penalty)}</td><td class="r">${n(a.interest)}</td><td class="r">${n(a.principal)}</td>
-      </tr>`
-    })
-    .join('')
-
-  const body = `
-    ${header('Payment receipt')}
-    <table>
-      ${row('Receipt no.', `RCP-${String(p.id).padStart(6, '0')}`)}
-      ${row('Borrower', p.applicantName)}
-      ${row('Loan', p.loanNo)}
-      ${row('Date', dayjs(p.date).format('MMM D, YYYY'))}
-      ${row('Method', METHOD_LABEL[p.method])}
-      ${row('Reference', p.reference || 'None (cash)')}
-      ${row('Received by', p.receivedBy)}
-      ${row('Amount received', formatTzs(p.amount))}
-      ${p.unallocated > 0 ? row('Not applied', formatTzs(p.unallocated)) : ''}
-    </table>
-    <h3>How it was applied (TZS)</h3>
-    <table>
-      <thead><tr><th>Installment</th><th class="r">Penalty</th><th class="r">Interest</th><th class="r">Principal</th></tr></thead>
-      <tbody>${lines}</tbody>
-      <tfoot><tr><td><b>Total</b></td><td class="r"><b>${n(sum('penalty'))}</b></td><td class="r"><b>${n(sum('interest'))}</b></td><td class="r"><b>${n(sum('principal'))}</b></td></tr></tfoot>
-    </table>
-    <p class="muted" style="margin-top:12px">Balance on the loan after this payment: ${e(formatTzs(loan.outstanding))}</p>`
-
-  printHtml(`Receipt ${p.loanNo}`, body)
-}
-
-/* ---------- disbursement voucher ---------- */
-
+/** Prints the disbursement voucher for an application. */
 export function printVoucher(
   a: LoanApplication,
   record: DisbursementRecord,
@@ -108,3 +86,5 @@ export function printVoucher(
 
   printHtml(`Voucher ${a.applicationNo}`, body)
 }
+
+// #endregion

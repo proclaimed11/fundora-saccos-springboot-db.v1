@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  CONTRACTS PAGE: each approved loan's contract, from generating it to signing and creating the loan
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ContractsPage}: loads the approved applications and works out each one's stage ({@link stageOf})
+ *   2. The stage filter and table show where each contract is ({@link StageBadge}, {@link ProgressText})
+ *   3. {@link DrawerBody}: the review drawer, with the next step for the contract (generate, send, upload signed, create loan)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useMemo, useState } from 'react'
 import { useLocation, useNavigate, useSearchParams } from 'react-router-dom'
@@ -29,18 +45,27 @@ import { useApplicants } from '../../api/applicants'
 import { useUserNames } from '../../api/users'
 
 // our own rule, the API has no deadline: warn when a contract waits longer than this at one stage
+// #region Settings
+
+/** After this many days at one stage a contract counts as late. */
 const LATE_AFTER_DAYS = 7
 
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-// the backend's address, for the public contract pages (empty in development, where the dev server forwards /api)
+/** the backend's address, for the public contract pages (empty in development, where the dev server forwards /api) */
 const API_BASE = (import.meta.env.VITE_API_URL as string | undefined) || window.location.origin
 
-/* ---------- stages ---------- */
+// #endregion
 
+// #region Stages
+
+/** The steps a contract goes through. */
 type Stage = 'READY' | 'GENERATED' | 'SENT' | 'SIGNED' | 'LOAN'
+/** The forms this page can open. */
 type DialogKind = 'generate' | 'review' | 'upload' | 'loan'
 
+/** Label, icon and colour for each stage. */
 const STAGES: { key: Stage; label: string; icon: string; color: string; badge: string }[] = [
   { key: 'READY', label: 'Ready to generate', icon: 'file-text', color: '#8e44ad', badge: 'green' },
   { key: 'GENERATED', label: 'To be sent', icon: 'mail', color: '#45bdfc', badge: 'violet' },
@@ -50,10 +75,12 @@ const STAGES: { key: Stage; label: string; icon: string; color: string; badge: s
   { key: 'LOAN', label: 'Ready for disbursement', icon: 'hand-coins', color: '#0077b5', badge: 'brand' },
 ]
 
+/** The stages in order. */
 const STAGE_ORDER = STAGES.map((s) => s.key)
+/** Each stage's settings, by key. */
 const STAGE = Object.fromEntries(STAGES.map((s) => [s.key, s])) as Record<Stage, (typeof STAGES)[number]>
 
-// the single main action for each stage
+/** the single main action for each stage */
 const NEXT: Record<Stage, { kind: DialogKind | null; label: string; icon: string; hint: string }> = {
   READY: { kind: 'generate', label: 'Generate contract', icon: 'file-text', hint: 'The application is approved. Generate the contract to continue.' },
   GENERATED: { kind: 'review', label: 'Review and send', icon: 'eye', hint: 'Review the generated contract, then send it to the borrower by email.' },
@@ -63,12 +90,13 @@ const NEXT: Record<Stage, { kind: DialogKind | null; label: string; icon: string
   LOAN: { kind: null, label: 'View application', icon: 'external-link', hint: 'The loan has been created and is waiting for disbursement. Disburse it to release the money.' },
 }
 
-// the contract of an application, read from GET /api/loan-contracts (null until one is generated)
+/** the contract of an application, read from GET /api/loan-contracts (null until one is generated) */
 const contractFor = (a: LoanApplication) => a.contract ?? null
 
-// the statuses this page lists: approved and on through to the loan
+/** the statuses this page lists: approved and on through to the loan */
 const CONTRACT_STATUSES = ['APPROVED', 'CONTRACT_GENERATED', 'CONTRACT_SIGNED', 'LOAN_CREATED']
 
+/** Which stage an application's contract is at. */
 function stageOf(a: LoanApplication): Stage | null {
   if (a.status === 'LOAN_CREATED') return 'LOAN'
   const c = contractFor(a)
@@ -82,18 +110,24 @@ function stageOf(a: LoanApplication): Stage | null {
   return c.status === 'SIGNED' ? 'SIGNED' : c.status === 'SENT' ? 'SENT' : 'GENERATED'
 }
 
-/* ---------- toasts ---------- */
+// #endregion
 
-// every contract toast carries the same clipboard-pen icon (inside the toast's coloured circle)
+// #region Toasts
+
+/** every contract toast carries the same clipboard-pen icon (inside the toast's coloured circle) */
 const notifyContract = (options: Parameters<typeof notifications.show>[0]) =>
   notifications.show({ icon: <AppIcon name="clipboard-pen-line" size={18} />, ...options })
 
-/* ---------- time helpers ---------- */
+// #endregion
 
+// #region Time helpers
+
+/** Whole days since a date. */
 const daysSince = (date: string) => dayjs().diff(dayjs(date), 'day')
+/** How long ago, in words. */
 const ago = (n: number) => (n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 
-// the date the contract entered its current stage
+/** the date the contract entered its current stage */
 function sinceOf(c: ContractRow | null, stage: Stage): string | null {
   if (!c) return null
   if (stage === 'GENERATED') return c.generated
@@ -102,6 +136,7 @@ function sinceOf(c: ContractRow | null, stage: Stage): string | null {
   return null
 }
 
+/** The short note under a stage, and whether it has waited too long. */
 function noteFor(a: LoanApplication, stage: Stage) {
   const c = contractFor(a)
   const since = sinceOf(c, stage)
@@ -122,13 +157,13 @@ function noteFor(a: LoanApplication, stage: Stage) {
   }
 }
 
-// a table row: the application plus the two derived values the column filters read
+/** a table row: the application plus the two derived values the column filters read */
 type Row = LoanApplication & { stage: Stage; since: string | null }
 
-// options for the Progress filter
+/** options for the Progress filter */
 const stageOptions = STAGES.map((s) => ({ value: s.key, label: s.label }))
 
-// the date the contract entered its current stage, read by the Timeline date filter
+/** the date the contract entered its current stage, read by the Timeline date filter */
 function timelineDate(a: LoanApplication, stage: Stage, approvedAt: string | null): string | null {
   const c = contractFor(a)
   // the day the last approval level signed it off (GET /api/approvals)
@@ -137,8 +172,11 @@ function timelineDate(a: LoanApplication, stage: Stage, approvedAt: string | nul
   return sinceOf(c, stage)
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -148,6 +186,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -156,6 +195,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The coloured stage badge. */
 function StageBadge({ stage }: { stage: Stage }) {
   return (
     <Badge variant="light" color={STAGE[stage].badge} radius="sm" size="sm">
@@ -164,33 +204,27 @@ function StageBadge({ stage }: { stage: Stage }) {
   )
 }
 
-// three dots: generated, sent, signed
-// the contract's three steps as a segmented bar, the same look as the level bar on Approvals:
-// done steps in the brand colour, the step being waited on in yellow, the rest grey; a small caption sits under it
+/** The contract's three steps: generated, sent, signed. */
 const PROGRESS_STEPS = ['Generated', 'Sent', 'Signed']
+/** How many of the three steps are done. */
 const stepsDone = (stage: Stage) => ({ READY: 0, GENERATED: 1, SENT: 2, SIGNED: 3, LOAN: 3 })[stage]
 
-function ProgressBar({ stage }: { stage: Stage }) {
+/** The progress as "steps done of total · step name", like "2 of 3 · Sent". */
+const progressText = (stage: Stage) => {
   const done = stepsDone(stage)
-  const caption = done === 0 ? 'Not started' : `Step ${done} of ${PROGRESS_STEPS.length} · ${PROGRESS_STEPS[done - 1]}`
-  return (
-    <div className="whitespace-nowrap">
-      <div className="flex w-28 gap-0.5" aria-hidden="true">
-        {PROGRESS_STEPS.map((label, i) => (
-          <span
-            key={label}
-            title={label}
-            className={`h-1.5 flex-1 rounded-full ${i < done ? 'bg-brand' : i === done ? 'bg-yellow-400' : 'bg-gray-200'}`}
-          />
-        ))}
-      </div>
-      <div className="mt-1 text-[11px] text-gray-500">{caption}</div>
-    </div>
-  )
+  return `${done} of ${PROGRESS_STEPS.length} · ${done === 0 ? 'Not started' : PROGRESS_STEPS[done - 1]}`
 }
 
-/* ---------- review drawer ---------- */
+/** The Progress cell, as plain text. */
+function ProgressText({ stage }: { stage: Stage }) {
+  return <span className="whitespace-nowrap text-sm text-gray-700">{progressText(stage)}</span>
+}
 
+// #endregion
+
+// #region Review drawer
+
+/** What the review drawer needs. */
 type DrawerBodyProps = {
   application: LoanApplication
   canAct: boolean
@@ -201,6 +235,7 @@ type DrawerBodyProps = {
   onPrint: (a: LoanApplication) => void
 }
 
+/** The review drawer for one contract. */
 function DrawerBody({ application: a, canAct, onAct, onPreview, onOpenApplication, onDisburse, onPrint }: DrawerBodyProps) {
   const [copied, setCopied] = useState(false)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
@@ -422,10 +457,14 @@ function DrawerBody({ application: a, canAct, onAct, onPreview, onOpenApplicatio
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** Which form is open, and for which application. */
 type DialogState = { kind: DialogKind; id: number } | null
 
+/** The Contracts page. */
 export function ContractsPage() {
   const navigate = useNavigate()
   const location = useLocation()
@@ -504,9 +543,6 @@ export function ContractsPage() {
     STAGES.map((s) => [s.key, items.filter((a) => stageOf(a) === s.key).length]),
   ) as Record<Stage, number>
 
-  // contracts that have waited too long at one stage and need a nudge
-  const lateSent = items.filter((a) => stageOf(a) === 'SENT' && noteFor(a, 'SENT').late)
-
   const visible = useMemo(() => {
     const list = filter === 'ALL' ? items : items.filter((a) => stageOf(a) === filter)
     return [...list].sort(
@@ -531,7 +567,6 @@ export function ContractsPage() {
   const open = (a: LoanApplication) => setParams({ contract: String(a.id) }, { replace: true })
   const close = () => setParams({}, { replace: true })
 
-
   // keep the new stage in view when a stage filter is on
   const follow = (stage: Stage) => setFilter((f) => (f === 'ALL' ? f : stage))
 
@@ -548,7 +583,6 @@ export function ContractsPage() {
   // Loan created -> open the Loans page with the disburse dialog for this application
   const disburse = (a: LoanApplication) =>
     navigate(`/loan-disbursements?disburse=${a.id}`, { state: { createdId: a.id } })
-
 
   const printFor = (a: LoanApplication) => {
   const c = contractFor(a)
@@ -747,8 +781,8 @@ export function ContractsPage() {
       accessor: 'status',
       header: 'Progress',
       sortable: false,
-      render: (a) => <ProgressBar stage={a.stage} />,
-      exportValue: (a) => `${stepsDone(a.stage)} of ${PROGRESS_STEPS.length}`,
+      render: (a) => <ProgressText stage={a.stage} />,
+      exportValue: (a) => progressText(a.stage),
     },
     {
       accessor: 'since', // the date filter reads this
@@ -882,21 +916,6 @@ export function ContractsPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Contracts' }]}
     >
       <div className="space-y-4">
-
-        {/* contracts waiting too long for a signature */}
-        {lateSent.length > 0 && (
-          <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {lateSent.length} {lateSent.length === 1 ? 'contract has' : 'contracts have'} been waiting for a
-                signature for over {LATE_AFTER_DAYS} days.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => setFilter('SENT')}>
-                Show them
-              </Button>
-            </div>
-          </Alert>
-        )}
 
         {/* the table; the pipeline stages are its tabs (they replace the stage cards), each with its count */}
         <div className={`${CARD} p-4`}>
@@ -1034,3 +1053,5 @@ export function ContractsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

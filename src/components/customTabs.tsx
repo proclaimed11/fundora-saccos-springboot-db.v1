@@ -115,13 +115,13 @@ export function CustomTabs({
         ref={listRef}
         role="tablist"
         aria-label={ariaLabel}
-        className={`relative flex min-w-full items-center gap-1 rounded-lg bg-gray-100 p-1 ${fill ? 'w-full' : 'w-max'}`}
+        className={`relative flex min-w-full items-center gap-[3px] rounded-lg bg-gray-100 p-[3px] ${fill ? 'w-full' : 'w-max'}`}
       >
         {/* the white pill behind the selected tab: it glides between tabs (a soft ease-out, 300ms) */}
         <span
           ref={pillRef}
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-1 left-0 top-1 rounded-md bg-white opacity-0 shadow-sm data-[ready=true]:transition-[transform,width] data-[ready=true]:duration-300 data-[ready=true]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:!transition-none"
+          className="pointer-events-none absolute bottom-[3px] left-0 top-[3px] rounded-md bg-white opacity-0 shadow-sm data-[ready=true]:transition-[transform,width] data-[ready=true]:duration-300 data-[ready=true]:ease-[cubic-bezier(0.22,1,0.36,1)] motion-reduce:!transition-none"
         />
         {tabs.map((tab) => {
           const selected = tab.value === value
@@ -137,7 +137,7 @@ export function CustomTabs({
               aria-selected={selected}
               onClick={() => onChange(tab.value)}
               // above the sliding pill; selected = dark text, the others = grey text that darkens on hover (colours fade)
-              className={`relative z-[1] flex cursor-pointer ${fill ? 'min-w-0 flex-1' : 'w-max flex-none'} items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-4 py-1 text-center text-[13px] font-medium leading-tight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
+              className={`relative z-[1] flex cursor-pointer ${fill ? 'min-w-0 flex-1' : 'w-max flex-none'} items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-[3px] text-center text-[12.5px] font-medium leading-tight transition-colors duration-200 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-brand ${
                 selected ? 'text-gray-900' : 'text-gray-500 hover:text-gray-800'
               }`}
             >

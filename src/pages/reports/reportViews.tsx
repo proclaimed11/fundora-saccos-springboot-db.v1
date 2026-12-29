@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  REPORT VIEWS: the five reports (portfolio, NPL, aging, efficiency, trial balance)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link PortfolioView}: the portfolio summary
+ *   2. {@link NplView}: loans and amounts per NPL class
+ *   3. {@link AgingView}: overdue loans grouped by how late they are
+ *   4. {@link EfficiencyView}: how much of what was due was collected
+ *   5. {@link TrialView}: the GL trial balance
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { Badge, Button, Progress, Text } from '@mantine/core'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
@@ -15,10 +33,16 @@ import type {
   TrialBalanceReport,
 } from './reportsData'
 
+// #region Shared types
+
+/** Lets a report link to another page. */
 type Go = { go: (path: string) => void }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One number tile. */
 function Tile({ label, value, hint }: { label: string; value: string | number; hint?: string }) {
   return (
     <div className="rounded-md bg-gray-50 px-4 py-3">
@@ -29,6 +53,7 @@ function Tile({ label, value, hint }: { label: string; value: string | number; h
   )
 }
 
+/** One label and value line. */
 function Field({ label, value, strong = false }: { label: string; value: string; strong?: boolean }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -38,6 +63,7 @@ function Field({ label, value, strong = false }: { label: string; value: string;
   )
 }
 
+/** A small heading inside a report. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -46,10 +72,12 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** A percent with one decimal. */
 const pct = (n: number) => `${n.toFixed(1)}%`
+/** A part as a percent of the whole. */
 const share = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
 
-// the chart needs hex colors, these match the badge colors of NPL_STYLE
+/** the chart needs hex colors, these match the badge colors of NPL_STYLE */
 const CLASS_HEX = {
   CURRENT: '#40c057',
   WATCH: '#fab005',
@@ -58,10 +86,14 @@ const CLASS_HEX = {
   LOSS: '#343a40',
 } as const
 
+/** Chart colours for the aging buckets. */
 const AGING_HEX = ['#fab005', '#fd7e14', '#fa5252', '#343a40']
 
-/* ---------- 1. portfolio summary ---------- */
+// #endregion
 
+// #region 1. portfolio summary
+
+/** Report 1: portfolio summary. */
 export function PortfolioView({ data: p, go }: { data: PortfolioSummary } & Go) {
   const a = p.activity
 
@@ -119,8 +151,11 @@ export function PortfolioView({ data: p, go }: { data: PortfolioSummary } & Go) 
   )
 }
 
-/* ---------- 2. NPL classification ---------- */
+// #endregion
 
+// #region 2. NPL classification
+
+/** Report 2: NPL classification. */
 export function NplView({ data: r, go }: { data: NplReport } & Go) {
   const buckets: Bucket[] = r.buckets.map((b) => ({
     label: NPL_STYLE[b.classification].label,
@@ -163,7 +198,7 @@ export function NplView({ data: r, go }: { data: NplReport } & Go) {
             {r.buckets.map((b) => (
               <tr key={b.classification} className="border-t border-gray-100">
                 <td className="px-3 py-2.5">
-                  <Badge variant="outline" color={NPL_STYLE[b.classification].color} radius="sm" size="sm">
+                  <Badge variant="light" color={NPL_STYLE[b.classification].color} radius="sm" size="sm">
                     {NPL_STYLE[b.classification].label}
                   </Badge>
                 </td>
@@ -189,8 +224,11 @@ export function NplView({ data: r, go }: { data: NplReport } & Go) {
   )
 }
 
-/* ---------- 3. collections aging ---------- */
+// #endregion
 
+// #region 3. collections aging
+
+/** Report 3: collections aging. */
 export function AgingView({ data: r, go }: { data: AgingReport } & Go) {
   const oldest = Math.max(0, ...r.buckets.flatMap((b) => b.loans.map((l) => l.overdueDays)))
   const buckets: Bucket[] = r.buckets.map((b, i) => ({
@@ -278,11 +316,14 @@ export function AgingView({ data: r, go }: { data: AgingReport } & Go) {
   )
 }
 
-/* ---------- 4. collection efficiency ---------- */
+// #endregion
 
-// higher is better, the same thresholds as Portfolio Health
+// #region 4. collection efficiency
+
+/** higher is better, the same thresholds as Portfolio Health */
 const efficiencyColor = (v: number) => (v >= 90 ? 'green' : v >= 70 ? 'yellow' : 'red')
 
+/** Report 4: collection efficiency. */
 export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go) {
   const shortfall = Math.max(0, r.totalExpected - r.totalCollected)
   const paidShare = share(r.paidInstallments, r.dueInstallments)
@@ -348,8 +389,11 @@ export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go)
   )
 }
 
-/* ---------- 5. GL trial balance ---------- */
+// #endregion
 
+// #region 5. GL trial balance
+
+/** The trial balance columns. */
 const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
   // one value per cell (see tables.md), same layout as the GL trial balance
   { accessor: 'accountCode', header: 'Account code' },
@@ -384,6 +428,7 @@ const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
   },
 ]
 
+/** Report 5: GL trial balance. */
 export function TrialView({ data: r, go }: { data: TrialBalanceReport } & Go) {
   return (
     <div className="space-y-4">
@@ -420,3 +465,5 @@ export function TrialView({ data: r, go }: { data: TrialBalanceReport } & Go) {
     </div>
   )
 }
+
+// #endregion

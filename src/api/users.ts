@@ -1,22 +1,47 @@
+/**
+ * ==========================================================================================
+ *  USERS API: reads, saves and removes staff accounts and their signatures
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link useApiRoles}: loads the roles
+ *   2. {@link useApiUsers}: loads the users, and {@link toUser} turns each into the page's shape
+ *   3. {@link useUserMutations}: creates, updates and deletes users ({@link userBody} keeps the other fields)
+ *   4. {@link removeSignature}: clears a user's signature
+ *   5. {@link useUserNames}: user id to name, so pages can show who did something
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { api } from './client'
 import { userSchema, type UserRecord } from './schemas'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import type { User } from '../pages/administration/users/usersData'
 import { formatUserName } from '../utils/userName'
 import { useMemo } from 'react'
-/* ---------- small readers, the response shape is not documented so nothing is trusted blindly ---------- */
+// #region Small readers, the response shape is not documented so nothing is trusted blindly
 
+/** Reads a value as an object, or an empty one. */
 const rec = (v: unknown): Record<string, unknown> =>
   v && typeof v === 'object' && !Array.isArray(v) ? (v as Record<string, unknown>) : {}
+/** Reads a value as text, or empty. */
 const str = (v: unknown) => (typeof v === 'string' ? v : '')
+/** Reads a value as a number, or null. */
 const num = (v: unknown) => (typeof v === 'number' ? v : null)
+/** Reads a value as true or false. */
 const bool = (v: unknown, fallback = false) => (typeof v === 'boolean' ? v : fallback)
 
-// the generic CRUD endpoints answer with a plain array, a wrapped one is accepted too
+/** the generic CRUD endpoints answer with a plain array, a wrapped one is accepted too */
 const asList = (v: unknown): unknown[] => (Array.isArray(v) ? v : Array.isArray(rec(v).data) ? (rec(v).data as unknown[]) : [])
 
-/* ---------- roles ---------- */
+// #endregion
 
+// #region Roles
+
+/** A role as the server sends it. */
 export type ApiRole = {
   id: number
   name: string
@@ -27,6 +52,7 @@ export type ApiRole = {
   created: string
 }
 
+/** Turns a server role into the app's shape. */
 const toRole = (raw: unknown): ApiRole => {
   const r = rec(raw)
   return {
@@ -39,21 +65,24 @@ const toRole = (raw: unknown): ApiRole => {
   }
 }
 
+/** Loads the roles. */
 export const useApiRoles = () =>
   useQuery({
     queryKey: ['roles'],
     queryFn: async () => asList(await api<unknown>('/api/roles')).map(toRole),
   })
 
-/* ---------- users ---------- */
+// #endregion
 
-// the date part of a date-time like 2026-09-30T11:04:21.243346
+// #region Users
+
+/** the date part of a date-time like 2026-09-30T11:04:21.243346 */
 const day = (v: unknown) => {
   const s = str(v)
   return s ? s.slice(0, 10) : null
 }
 
-// turns one row of the users table into what the page shows. password_hash is never read.
+/** turns one row of the users table into what the page shows. password_hash is never read. */
 export function toUser(raw: unknown, roles: ApiRole[]): User {
   const r = rec(raw)
   const roleObj = rec(r.role)
@@ -85,6 +114,7 @@ export function toUser(raw: unknown, roles: ApiRole[]): User {
   }
 }
 
+/** What a user save sends to the server. */
 export type UserPayload = {
   username: string
   firstName: string
@@ -103,7 +133,7 @@ export type UserPayload = {
 // Unknown fields are ignored by default, delete the one you do not need once you know.
 const withRole = (p: UserPayload) => (p.roleId === null ? p : { ...p, role: { id: p.roleId } })
 
-// a full body for PUT, built from the row so a change of one field does not blank the others
+/** a full body for PUT, built from the row so a change of one field does not blank the others */
 export const userBody = (u: User, patch: Partial<UserPayload> = {}) =>
   withRole({
     username: u.username,
@@ -118,12 +148,14 @@ export const userBody = (u: User, patch: Partial<UserPayload> = {}) =>
     ...patch,
   })
 
+/** Loads the users. */
 export const useApiUsers = () =>
   useQuery({
     queryKey: ['users'],
     queryFn: async () => asList(await api<unknown>('/api/users')),
   })
 
+/** Create, update and delete calls for users. */
 export function useUserMutations() {
   const client = useQueryClient()
   const refresh = () => client.invalidateQueries({ queryKey: ['users'] })
@@ -147,10 +179,13 @@ export function useUserMutations() {
   return { create, update, remove }
 }
 
-// raw CRUD, needs the session token
+/** DELETE /api/users/{id}/signature: removes a user's signature, so documents show a plain signature line. */
+export const removeSignature = (id: number) => api<unknown>(`/api/users/${id}/signature`, { method: 'DELETE' })
+
+/** raw CRUD, needs the session token */
 export const getUserRequest = (id: number) => api<UserRecord>(`/api/users/${id}`, { schema: userSchema })
 
-// user id -> display name, so the pages can show who did something
+/** user id -> display name, so the pages can show who did something */
 export function useUserNames() {
   const { data } = useApiUsers()
   return useMemo(() => {
@@ -162,3 +197,5 @@ export function useUserNames() {
     return map
   }, [data])
 }
+
+// #endregion

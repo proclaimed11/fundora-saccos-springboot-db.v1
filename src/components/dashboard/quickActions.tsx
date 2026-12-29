@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  QUICK ACTIONS: the dashboard's row of shortcut tiles, plus a "More actions" panel with every action
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ACTIONS}: one list of every shortcut, each with the permission it needs
+ *   2. {@link readPins} / {@link readFolded}: what this user pinned and whether the card was folded, from this browser
+ *   3. {@link QuickActions}: keeps only the actions this role may do and shows up to {@link MAX_PINNED} pinned tiles
+ *   4. {@link Tile}: one tile (faint border) that lifts with a soft shadow on hover; {@link countFor} adds a red count
+ *   5. "More actions" lists everything (search, ★ to pin); "Customize" reorders or removes the pins ({@link savePins})
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { ActionIcon, Button, Modal, Text, TextInput, Tooltip } from '@mantine/core'
@@ -7,17 +25,16 @@ import { useAuth } from '../../auth/authContext'
 import { useApplicants } from '../../api/applicants'
 import { useAwaitingApprovals } from '../../api/loanApplications'
 
-// The dashboard's "Quick actions", built to scale to many actions:
-// - the row always shows at most MAX_PINNED tiles, so it never grows taller on its own
-// - "More actions" opens a full-width panel below the row (pushing the page down) with every action the role may
-//   do: searchable, grouped in columns, ★ to pin one to the row. It always starts closed and closes on a click.
-// - "Customize" reorders or removes the pinned ones; pins are remembered per user in this browser
-// Each action needs its permission (the same as the sidebar and the pages), so every role sees its own set.
+// #region Actions and colours
 
+/** The three groups the "More actions" panel shows as columns. */
 type Group = 'Create' | 'To do' | 'Go to'
+/** The launcher colours an action can use. */
 type SwatchName = 'navy' | 'teal' | 'green' | 'amber' | 'berry' | 'ink' | 'blue' | 'purple' | 'coral' | 'mist'
+/** The order of the groups. */
 const GROUPS: Group[] = ['Create', 'To do', 'Go to']
 
+/** One shortcut: where it goes and the permission it needs. */
 type Action = {
   key: string
   group: Group
@@ -35,7 +52,7 @@ type Action = {
   pinByDefault?: boolean
 }
 
-// one list for the whole app: adding an action is one line
+/** Every shortcut in the app: adding one is one line. */
 const ACTIONS: Action[] = [
   // Create
   { key: 'new-applicant', group: 'Create', color: 'navy', label: 'New applicant', hint: 'Register a new member', icon: 'user-round-plus', to: '/applicants/new', area: 'applicants', action: 'create', page: 'applicants', pinByDefault: true },
@@ -68,12 +85,12 @@ const ACTIONS: Action[] = [
   { key: 'audit', group: 'Go to', color: 'mist', label: 'Audit log', hint: 'Who did what, and when', icon: 'history', to: '/audit', area: 'administration', action: 'view', page: 'audit' },
 ]
 
-// the row holds this many tiles
+/** The row holds this many tiles, so it never grows taller. */
 const MAX_PINNED = 6
 
-// Each action has its own colour, like an app launcher: a solid square with a white icon. The light ones (amber,
-// mist) use a dark icon so it stays readable.
+/** An icon colour and its ink; the light ones (amber, mist) use a dark icon so it stays readable. */
 type Swatch = { bg: string; ink: string }
+/** Each action's own colour, like an app launcher. */
 const SWATCH: Record<SwatchName, Swatch> = {
   navy: { bg: '#243b74', ink: '#ffffff' },
   teal: { bg: '#2a6b6e', ink: '#ffffff' },
@@ -87,13 +104,19 @@ const SWATCH: Record<SwatchName, Swatch> = {
   mist: { bg: '#eef0f4', ink: '#2b2f36' },
 }
 
+/** The white card around the whole block. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-/* ---------- remembered in this browser (storage can be unavailable, e.g. private mode) ---------- */
+// #endregion
 
+// #region Remembered in this browser (storage can be unavailable, e.g. private mode)
+
+/** Where the folded state is kept. */
 const FOLD_KEY = 'fundora.dashboard.quickActionsFolded'
+/** Where one user's pins are kept. */
 const pinsKey = (userId: number | undefined) => `fundora.dashboard.quickActionPins.${userId ?? 'guest'}`
 
+/** Was the card folded last time? */
 function readFolded() {
   try {
     return window.localStorage.getItem(FOLD_KEY) === '1'
@@ -101,6 +124,7 @@ function readFolded() {
     return false
   }
 }
+/** Remembers the folded state. */
 function saveFolded(folded: boolean) {
   try {
     window.localStorage.setItem(FOLD_KEY, folded ? '1' : '0')
@@ -108,6 +132,7 @@ function saveFolded(folded: boolean) {
     // not remembered; it simply opens next time
   }
 }
+/** This user's pinned actions, or null for the defaults. */
 function readPins(key: string): string[] | null {
   try {
     const parsed: unknown = JSON.parse(window.localStorage.getItem(key) ?? 'null')
@@ -116,6 +141,7 @@ function readPins(key: string): string[] | null {
     return null
   }
 }
+/** Remembers the pins (null resets to the defaults). */
 function savePins(key: string, pins: string[] | null) {
   try {
     if (pins === null) window.localStorage.removeItem(key)
@@ -125,13 +151,17 @@ function savePins(key: string, pins: string[] | null) {
   }
 }
 
-/* ---------- the red counts, each its own component so its request only runs when shown ---------- */
+// #endregion
 
+// #region Red counts (each its own component, so its request only runs when shown)
+
+/** Applicants waiting for KYC. */
 function KycCount() {
   const { data = [] } = useApplicants()
   return <Count n={data.filter((a) => a.status === 'PENDING_KYC').length} />
 }
 
+/** Loans waiting for this user's approval. */
 function ApprovalsCount() {
   const { user } = useAuth()
   const { rows } = useAwaitingApprovals()
@@ -139,6 +169,7 @@ function ApprovalsCount() {
   return <Count n={role ? rows.filter((r) => r.requiredRole.trim() === role).length : 0} />
 }
 
+/** The red number badge in a tile's corner. */
 function Count({ n }: { n: number }) {
   if (n === 0) return null
   return (
@@ -148,11 +179,14 @@ function Count({ n }: { n: number }) {
   )
 }
 
+/** The count for an action, if it has one. */
 const countFor = (key: string) => (key === 'kyc' ? <KycCount /> : key === 'approvals' ? <ApprovalsCount /> : null)
 
-/* ---------- pieces ---------- */
+// #endregion
 
-// the rounded-square icon in the action's own colour (white icon), lifting slightly when its tile is hovered
+// #region Tiles
+
+/** The rounded-square icon in the action's own colour, lifting slightly when its tile is hovered. */
 function IconSquare({ icon, color }: { icon: string; color: SwatchName }) {
   const sw = SWATCH[color]
   return (
@@ -168,9 +202,11 @@ function IconSquare({ icon, color }: { icon: string; color: SwatchName }) {
   )
 }
 
+/** A tile's shape: white with a very faint border; on hover it rises 2px with a soft shadow and a brand tint. */
 const TILE =
-  'group flex min-w-0 items-center gap-2 rounded-md border border-slate-100 bg-white px-2.5 py-1.5 no-underline transition-colors hover:border-[color-mix(in_srgb,var(--app-brand)_35%,#e5e7eb)] hover:bg-[color-mix(in_srgb,var(--app-brand)_4%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand'
+  'group flex min-w-0 items-center gap-2 rounded-md border border-slate-100/70 bg-white px-2.5 py-1.5 no-underline transition-[transform,box-shadow,border-color,background-color] duration-150 motion-safe:hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(15,23,42,0.09)] hover:border-[color-mix(in_srgb,var(--app-brand)_35%,#e5e7eb)] hover:bg-[color-mix(in_srgb,var(--app-brand)_4%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand'
 
+/** One pinned tile: icon, name and count. */
 function Tile({ a }: { a: Action }) {
   return (
     <Link to={a.to} title={a.hint} className={`${TILE} min-w-[9.5rem] flex-1`}>
@@ -181,8 +217,11 @@ function Tile({ a }: { a: Action }) {
   )
 }
 
-/* ---------- the component ---------- */
+// #endregion
 
+// #region Quick actions card
+
+/** The whole Quick actions block on the dashboard. */
 export function QuickActions() {
   const { can } = useRoles()
   const { user } = useAuth()
@@ -417,3 +456,5 @@ export function QuickActions() {
     </section>
   )
 }
+
+// #endregion

@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  KYC REVIEW PAGE: applicants waiting for a KYC decision
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link KycReview}: loads the applicants waiting for KYC and lists them
+ *   2. Each row opens the KYC decision dialog to approve or reject
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
@@ -14,6 +29,9 @@ import { useAllIdentifications, useApplicants, usePendingKycSince } from '../../
 import { useAllApplicantDocuments } from '../../api/applicantRecords'
 import { isImage } from './documentDialogs'
 
+// #region Settings
+
+/** One applicant waiting for KYC. */
 type Row = Applicant & {
   nida: string
   /** null when there is no NIDA row on file */
@@ -25,11 +43,13 @@ type Row = Applicant & {
   waiting: number
 }
 
+/** The New or Returning filter choices. */
 const typeOptions = [
   { value: 'true', label: 'Returning' },
   { value: 'false', label: 'New' },
 ]
 
+/** The KYC Review page. */
 export function KycReview() {
   const navigate = useNavigate()
   const [reviewing, setReviewing] = useState<Row | null>(null)
@@ -108,7 +128,7 @@ export function KycReview() {
       accessor: 'isReturning',
       header: 'Type',
       render: (a) => (
-        <Badge variant="outline" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
+        <Badge variant="light" color={a.isReturning ? 'brand' : 'gray'} radius="sm" size="sm">
           {a.isReturning ? 'Returning' : 'New'}
         </Badge>
       ),
@@ -214,3 +234,5 @@ export function KycReview() {
     </DashboardLayout>
   )
 }
+
+// #endregion

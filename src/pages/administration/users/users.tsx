@@ -1,10 +1,27 @@
+/**
+ * ==========================================================================================
+ *  USERS PAGE: the staff accounts, their roles and whether they are active
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link UsersPage}: loads the users from the server and splits them into tabs (all, active, inactive)
+ *   2. Each row shows the {@link RoleBadge} and {@link StatusBadge}; clicking it opens {@link UserDrawerBody}
+ *   3. {@link SignatureSection}: the user's signature for receipts and contracts; only its owner can change it
+ *   4. Add, edit, activate or deactivate a user; a toast ({@link notify}) says how it went
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { useMemo, useState } from 'react'
 import { notifications } from '@mantine/notifications'
 import { useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
-import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Drawer, FileButton, Menu, Skeleton, Text } from '@mantine/core'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
 import { PageState } from '../../../components/pageState'
 import { CustomTable, type CustomTableColumn } from '../../../components/customTable/customTable'
@@ -12,40 +29,53 @@ import { CustomTabs } from '../../../components/customTabs'
 import { ContractConfirmDialog } from '../../loans/contractDialogs'
 import { initials } from '../../applicants/applicantsData'
 import { useAuth } from '../../../auth/authContext'
-import { useApiRoles, useApiUsers, useUserMutations, toUser, userBody } from '../../../api/users'
+import { removeSignature, useApiRoles, useApiUsers, useUserMutations, toUser, userBody } from '../../../api/users'
+import { uploadStoredFile, useStoredFile } from '../../../api/files'
 import { ResetPasswordDialog, UserDialog, type UserInput } from './userDialogs'
 import { ROLE_STYLE, activityFor, roleStyle, type User } from './usersData'
 import { usePageAccess } from '../../auth/usePageAccess'
 import { Can } from '../../auth/requirePermission'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The user list tabs. */
 type TabKey = 'all' | 'active' | 'inactive'
-// the result of an action, shown as a top-right notification
+/** the result of an action, shown as a top-right notification */
 type Tone = 'success' | 'info' | 'error'
+/** Toast colour and icon for each outcome. */
 const TONE = {
   success: { color: 'brand', icon: 'circle-check' },
   info: { color: 'blue', icon: 'info' },
   error: { color: 'red', icon: 'circle-x' },
 } as const
+/** Shows a toast. */
 function notify(tone: Tone, title: string, message: string) {
   notifications.show({ color: TONE[tone].color, title, message, icon: <AppIcon name={TONE[tone].icon} size={16} /> })
 }
+/** Which form is open, and for which user. */
 type DialogState =
   | { kind: 'create' }
   | { kind: 'edit' | 'password' | 'status' | 'twofa' | 'delete'; id: number }
   | null
 
+/** What each tab says when it is empty. */
 const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No users yet',
   active: 'No active users',
   inactive: 'No inactive users',
 }
 
+/** The error's message, or a fallback. */
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback)
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -55,6 +85,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -63,6 +94,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The user's role badge. */
 function RoleBadge({ role }: { role: User['role'] }) {
   if (!role) {
     return (
@@ -78,6 +110,7 @@ function RoleBadge({ role }: { role: User['role'] }) {
   )
 }
 
+/** Active or inactive badge. */
 function StatusBadge({ active }: { active: boolean }) {
   return (
     <Badge variant="light" color={active ? 'green' : 'gray'} radius="sm" size="sm">
@@ -86,6 +119,7 @@ function StatusBadge({ active }: { active: boolean }) {
   )
 }
 
+/** The round initials avatar. */
 function Avatar({ name, size = 'h-8 w-8 text-xs' }: { name: string; size?: string }) {
   return (
     <div className={`flex shrink-0 items-center justify-center rounded-full bg-brand-subtle font-medium text-brand-dark ${size}`}>
@@ -94,10 +128,144 @@ function Avatar({ name, size = 'h-8 w-8 text-xs' }: { name: string; size?: strin
   )
 }
 
+/** When the user last signed in. */
 const lastSeen = (u: User) => (u.lastLogin ? dayjs(u.lastLogin).format('MMM D, YYYY') : 'Never')
 
-/* ---------- user drawer ---------- */
+// #endregion
 
+// #region User drawer
+
+/** Signature files the server can show on receipts and contracts. */
+const SIGNATURE_TYPES = ['image/png', 'image/jpeg']
+/** The largest signature file allowed (1 MB). */
+const SIGNATURE_MAX = 1024 * 1024
+
+/** A user's signature: everyone sees it, but only the signed-in user can upload, replace or remove their own. */
+function SignatureSection({ user: u }: { user: User }) {
+  const { user: me } = useAuth()
+  const isMe = !!me && me.id === u.id
+  const [rev, setRev] = useState(0)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string>()
+  const [pending, setPending] = useState<File | null>(null)
+  const [confirmRemove, setConfirmRemove] = useState(false)
+  const sig = useStoredFile({ kind: 'signature', id: u.id, rev })
+  const has = !!sig.url
+
+  const upload = async (file: File) => {
+    setBusy(true)
+    try {
+      await uploadStoredFile({ kind: 'signature', id: u.id }, file)
+      setRev((r) => r + 1)
+      notify('success', 'Signature saved', 'Your new signature is used on your receipts and contracts.')
+    } catch (err) {
+      notify('error', 'Signature not saved', messageOf(err, 'The signature could not be uploaded.'))
+    } finally {
+      setBusy(false)
+      setPending(null)
+    }
+  }
+
+  const pick = (file: File | null) => {
+    setError(undefined)
+    if (!file) return
+    if (!SIGNATURE_TYPES.includes(file.type)) return setError('Pick a PNG or JPG image.')
+    if (file.size > SIGNATURE_MAX) return setError('The image must be 1 MB or smaller.')
+    // replacing asks first, because receipts already issued may show the new signature too
+    if (has) setPending(file)
+    else void upload(file)
+  }
+
+  const remove = async () => {
+    setBusy(true)
+    try {
+      await removeSignature(u.id)
+      setRev((r) => r + 1)
+      notify('success', 'Signature removed', 'Your documents now show a plain signature line.')
+    } catch (err) {
+      notify('error', 'Signature not removed', messageOf(err, 'The signature could not be removed.'))
+    } finally {
+      setBusy(false)
+      setConfirmRemove(false)
+    }
+  }
+
+  return (
+    <div>
+      <SectionTitle>Signature</SectionTitle>
+      <div className="space-y-3">
+        {sig.loading ? (
+          <Skeleton height={80} radius="sm" />
+        ) : has ? (
+          <div className="flex h-20 items-center justify-center rounded-md border border-gray-200 bg-white px-3">
+            <img src={sig.url!} alt={`${u.name}'s signature`} className="max-h-16 max-w-full object-contain" />
+          </div>
+        ) : (
+          <div className="flex h-20 items-center justify-center rounded-md border border-dashed border-gray-200 px-3 text-center text-xs text-gray-500">
+            No signature yet. Receipts and contracts show a plain signature line with the name.
+          </div>
+        )}
+        <Text size="xs" c="dimmed">
+          Shown on receipts for payments {u.name} records, and on contracts for their applications. PNG or JPG, up to
+          1 MB, on a white or clear background.
+        </Text>
+        {error && (
+          <Text size="xs" c="red">
+            {error}
+          </Text>
+        )}
+        {isMe ? (
+          <div className="flex flex-wrap gap-2">
+            <FileButton onChange={pick} accept="image/png,image/jpeg">
+              {(props) => (
+                <Button {...props} size="xs" variant="default" loading={busy} leftSection={<AppIcon name="upload" />}>
+                  {has ? 'Replace signature' : 'Upload signature'}
+                </Button>
+              )}
+            </FileButton>
+            {has && (
+              <Button
+                size="xs"
+                variant="subtle"
+                color="red"
+                disabled={busy}
+                leftSection={<AppIcon name="trash-2" />}
+                onClick={() => setConfirmRemove(true)}
+              >
+                Remove
+              </Button>
+            )}
+          </div>
+        ) : (
+          <Text size="xs" c="dimmed">
+            Only {u.name} can change this signature, from their own account.
+          </Text>
+        )}
+      </div>
+      <ContractConfirmDialog
+        opened={!!pending}
+        title="Replace signature"
+        message="Replace your signature? Receipts are made when they are opened, so receipts already issued may show the new signature too."
+        confirmLabel="Replace"
+        loading={busy}
+        onClose={() => setPending(null)}
+        onConfirm={() => pending && void upload(pending)}
+      />
+      <ContractConfirmDialog
+        opened={confirmRemove}
+        title="Remove signature"
+        message="Remove your signature? Your receipts and contracts, including ones already issued, will show a plain signature line."
+        confirmLabel="Remove"
+        danger
+        loading={busy}
+        onClose={() => setConfirmRemove(false)}
+        onConfirm={() => void remove()}
+      />
+    </div>
+  )
+}
+
+/** What the user drawer needs. */
 type DrawerProps = {
   user: User
   blocked: string | null
@@ -106,6 +274,7 @@ type DrawerProps = {
   onStatus: (u: User) => void
 }
 
+/** The details of one user. */
 function UserDrawerBody({ user: u, blocked, onEdit, onReset, onStatus }: DrawerProps) {
   const tiles = [
     { label: 'Role', value: u.role ?? 'Not assigned' },
@@ -150,6 +319,8 @@ function UserDrawerBody({ user: u, blocked, onEdit, onReset, onStatus }: DrawerP
         <Field label="Approval level" value={u.role ? roleStyle(u.role).level : '—'} />
         <Field label="Created" value={u.created ? dayjs(u.created).format('MMM D, YYYY') : '—'} />
       </div>
+
+      <SignatureSection key={u.id} user={u} />
 
       <div>
         <SectionTitle>Recent activity</SectionTitle>
@@ -205,8 +376,11 @@ function UserDrawerBody({ user: u, blocked, onEdit, onReset, onStatus }: DrawerP
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Users page. */
 export function UsersPage() {
   const [params, setParams] = useSearchParams()
   const { user: me } = useAuth()
@@ -233,7 +407,6 @@ export function UsersPage() {
 
   const active = users.filter((u) => u.active)
   const inactive = users.filter((u) => !u.active)
-  const noRole = users.filter((u) => !u.role)
   const tabData: Record<TabKey, User[]> = { all: users, active, inactive }
 
   // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
@@ -433,7 +606,7 @@ export function UsersPage() {
       header: 'Two-factor',
       sortable: false,
       render: (u) => (
-        <Badge variant="outline" color={u.twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
+        <Badge variant="light" color={u.twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
           {u.twoFactor ? 'On' : 'Off'}
         </Badge>
       ),
@@ -539,20 +712,6 @@ export function UsersPage() {
     >
       <PageState loading={loading} error={loadError ? messageOf(loadError, 'Could not load the users.') : null} onRetry={retry}>
         <div className="space-y-4">
-
-          {noRole.length > 0 && (
-            <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Text size="sm">
-                  {noRole.length} {noRole.length === 1 ? 'user has' : 'users have'} no role assigned yet.
-                </Text>
-                <Button size="compact-xs" variant="default" onClick={() => openView(noRole[0].id)}>
-                  Review user
-                </Button>
-              </div>
-            </Alert>
-          )}
-
 
           {/* the table in a plain card; the key figures sit beside the tabs */}
           <div className={`${CARD} p-4`}>
@@ -664,3 +823,5 @@ export function UsersPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  PAYMENTS PAGE: every repayment received, its receipt, and recording new ones
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link PaymentsPage}: loads the loans and lists every payment, with today and this month tabs
+ *   2. {@link ReceiptBody}: the drawer for one payment (how it was applied, details, proof)
+ *   3. {@link ReceiptSection}: the receipt email status, View / print receipt, and the borrower link
+ *   4. {@link ResendModal}: emails the receipt again, to the borrower or another address
+ *   5. {@link ReminderDialog}: emails reminders to borrowers who are due soon or late
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useMemo, useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useNavigate, useSearchParams } from 'react-router-dom'
@@ -13,6 +31,7 @@ import {
   NumberInput,
   Select,
   Text,
+  TextInput,
 } from '@mantine/core'
 import { AppIcon } from '../../components/appIcon'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
@@ -20,7 +39,7 @@ import { CustomTable, type CustomTableColumn } from '../../components/customTabl
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
 import { useApplicants } from '../../api/applicants'
-import { sendReminders, useLoanViews } from '../../api/loans'
+import { receiptLinks, resendReceipt, sendReminders, useLoanViews } from '../../api/loans'
 import { PageState } from '../../components/pageState'
 import { useAuth } from '../../auth/authContext'
 import { errorText, notifyPayment, useRecordPayment } from './recordPayment'
@@ -30,48 +49,62 @@ import {
   type LoanPayment,
   type LoanView,
   type PaymentMethod,
+  type ReceiptEmailStatus,
 } from './loanApplicationsData'
 import { ScheduleDrawer } from './scheduleDrawer'
-import { printReceipt } from './printDocs'
 import { Can } from '../auth/requirePermission'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** One payment row, with its loan and split. */
 type Row = LoanPayment & {
   loanNo: string
   applicantName: string
   penalty: number
   interest: number
   principal: number
-  /** the installments the money went to, like #3 or #3–#5 */
+  /** the installments the money went to, like Installment #1 of 12 */
   applied: string
 }
 
+/** The table tabs. */
 type TabKey = 'all' | 'today' | 'month'
 
+/** The empty message for each tab. */
 const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No payments have been recorded yet',
   today: 'No payments were recorded today',
   month: 'No payments were recorded this month',
 }
 
+/** The payment method filter choices. */
 const methodOptions = (Object.keys(METHOD_LABEL) as PaymentMethod[]).map((k) => ({
   value: k,
   label: METHOD_LABEL[k],
 }))
 
+/** An amount without the currency, or a dash for zero. */
 const n = (x: number) => (x === 0 ? '—' : x.toLocaleString('en-US'))
 
-const appliedTo = (p: LoanPayment) => {
-  const nos = p.allocations.map((a) => a.installmentNo)
+/** Which installments a payment went to, out of the loan's total, like "Installment #1 of 12". */
+const appliedTo = (p: LoanPayment, total: number) => {
+  const nos = [...new Set(p.allocations.map((a) => a.installmentNo))].sort((a, b) => a - b)
   if (nos.length === 0) return '—'
-  return nos.length > 2 ? `#${nos[0]}–#${nos[nos.length - 1]}` : nos.map((x) => `#${x}`).join(', ')
+  if (nos.length === 1) return `Installment #${nos[0]} of ${total}`
+  const which = nos.length > 2 ? `#${nos[0]}–#${nos[nos.length - 1]}` : `#${nos[0]}, #${nos[1]}`
+  return `Installments ${which} of ${total}`
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -81,6 +114,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside the drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -89,32 +123,177 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-// how one payment was split: penalty, interest and principal
-function SplitBar({ r }: { r: Row }) {
-  const total = r.penalty + r.interest + r.principal
-  if (total === 0) return null
-  const parts = [
-    { label: 'Penalty', value: r.penalty, color: 'bg-amber-400' },
-    { label: 'Interest', value: r.interest, color: 'bg-sky-400' },
-    { label: 'Principal', value: r.principal, color: 'bg-brand' },
-  ].filter((p) => p.value > 0)
+// #endregion
+
+// #region Receipt drawer
+
+/** Server timestamps have no time zone and are in UTC; this reads them as UTC so they show in local time. */
+const serverTime = (s: string) => dayjs(/[zZ]$|[+-]\d\d:?\d\d$/.test(s) ? s : `${s}Z`)
+
+/** The receipt PDF the server made, shown in the document viewer (GET /api/payments/{id}/receipt). */
+const receiptDoc = (r: Row): ViewableDocument => ({
+  title: 'Payment receipt',
+  fileName: `receipt-${r.id}.pdf`,
+  subtitle: `${r.applicantName} · ${r.loanNo} · ${dayjs(r.date).format('MMM D, YYYY')}`,
+  stored: { kind: 'receipt', id: r.id },
+})
+
+/** The receipt email badge: its color and words for each status. */
+const EMAIL_BADGE: Record<ReceiptEmailStatus | 'NONE', { color: string; label: string }> = {
+  SENT: { color: 'green', label: 'Emailed' },
+  FAILED: { color: 'red', label: 'Email failed' },
+  NO_EMAIL: { color: 'orange', label: 'No email on file' },
+  NONE: { color: 'gray', label: 'Not emailed' },
+}
+
+/** The receipt block: email status, View receipt, Resend and the borrower's link. */
+function ReceiptSection({ row: r, onView }: { row: Row; onView: () => void }) {
+  const [copied, setCopied] = useState(false)
+  const [resendOpen, setResendOpen] = useState(false)
+  const links = receiptLinks(r.id)
+  const badge = EMAIL_BADGE[r.receiptEmailStatus ?? 'NONE']
+
+  const copy = () => {
+    void navigator.clipboard?.writeText(links.page)
+    setCopied(true)
+    setTimeout(() => setCopied(false), 2000)
+  }
 
   return (
-    <div className="flex h-1.5 w-28 overflow-hidden rounded-full bg-gray-200" aria-hidden="true">
-      {parts.map((p) => (
-        <span
-          key={p.label}
-          title={`${p.label} ${formatTzs(p.value)}`}
-          className={p.color}
-          style={{ width: `${(p.value / total) * 100}%` }}
-        />
-      ))}
+    <div>
+      <SectionTitle>Receipt</SectionTitle>
+      <div className="space-y-3 rounded-md border border-gray-200 px-3 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge variant="light" color={badge.color} radius="sm" size="sm">
+            {badge.label}
+          </Badge>
+          <Text size="xs" c="dimmed" className="min-w-0 break-all">
+            {r.receiptEmailStatus === 'SENT'
+              ? `to ${r.receiptSentTo ?? 'the borrower'}${r.receiptSentAt ? ` · ${serverTime(r.receiptSentAt).format('MMM D, YYYY h:mm A')}` : ''}`
+              : r.receiptEmailStatus === 'NO_EMAIL'
+                ? 'The borrower has no email address. Resend it to another address.'
+                : r.receiptEmailStatus === 'FAILED'
+                  ? 'The email did not go through. Try resending it.'
+                  : 'Resend it to email the borrower.'}
+          </Text>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button size="xs" variant="default" leftSection={<AppIcon name="file-text" />} onClick={onView}>
+            View / print receipt
+          </Button>
+          <Can area="repayments" page="payments" action="create">
+            <Button size="xs" variant="default" leftSection={<AppIcon name="mail" />} onClick={() => setResendOpen(true)}>
+              {r.receiptEmailStatus === 'SENT' ? 'Resend receipt' : 'Send receipt'}
+            </Button>
+          </Can>
+        </div>
+
+        {links.isPublic && (
+          <div className="border-t border-gray-100 pt-3">
+            <div className="text-xs text-gray-500">Borrower link</div>
+            <div className="mt-1 flex items-center gap-2">
+              <span className="min-w-0 flex-1 truncate text-xs text-gray-700">{links.page}</span>
+              <Button
+                size="compact-xs"
+                variant={copied ? 'light' : 'default'}
+                color={copied ? 'green' : undefined}
+                leftSection={<AppIcon name={copied ? 'check' : 'clipboard'} />}
+                onClick={copy}
+              >
+                {copied ? 'Copied' : 'Copy'}
+              </Button>
+            </div>
+            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-gray-400">
+              <span>Opens without a login, so share it only with the borrower.</span>
+              <a className="text-brand hover:underline" href={links.pdf} target="_blank" rel="noreferrer">
+                Download PDF
+              </a>
+              <a className="text-brand hover:underline" href={links.png} target="_blank" rel="noreferrer">
+                Download image
+              </a>
+            </div>
+          </div>
+        )}
+      </div>
+      <ResendModal row={r} opened={resendOpen} onClose={() => setResendOpen(false)} />
     </div>
   )
 }
 
-/* ---------- receipt drawer ---------- */
+/** Emails the receipt again, to the borrower's own address or one typed in. */
+function ResendModal({ row: r, opened, onClose }: { row: Row; opened: boolean; onClose: () => void }) {
+  const [email, setEmail] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string>()
+  const typed = email.trim()
+  const invalid = typed !== '' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(typed)
 
+  const close = () => {
+    setEmail('')
+    setError(undefined)
+    onClose()
+  }
+
+  const send = async () => {
+    if (invalid) return
+    setSending(true)
+    setError(undefined)
+    try {
+      const res = await resendReceipt(r.id, typed || undefined)
+      notifyPayment({
+        color: 'green',
+        title: 'Receipt sent',
+        message: `The receipt for ${formatTzs(r.amount)} was emailed to ${res.sentTo || typed || r.applicantName}.`,
+      })
+      close()
+    } catch (err) {
+      const text = errorText(err)
+      // the mail server's own error is long and technical, so it is replaced with a plain one
+      setError(
+        /could not be sent/i.test(text)
+          ? 'The email could not be sent. Check the address and try again.'
+          : text,
+      )
+    } finally {
+      setSending(false)
+    }
+  }
+
+  return (
+    <Modal opened={opened} onClose={close} title="Send receipt" centered>
+      <div className="space-y-4">
+        <Text size="sm" c="dimmed">
+          Emails the receipt for {formatTzs(r.amount)} ({r.loanNo}) as a PDF. Leave the address empty to use the
+          borrower's email on file.
+        </Text>
+        <TextInput
+          label="Send to another address (optional)"
+          placeholder={r.receiptSentTo ?? 'name@example.com'}
+          value={email}
+          onChange={(e) => setEmail(e.currentTarget.value)}
+          error={invalid ? 'Enter a valid email address' : undefined}
+          type="email"
+        />
+        {error && (
+          <Alert color="red" variant="light" radius="sm">
+            {error}
+          </Alert>
+        )}
+        <div className="flex justify-end gap-2">
+          <Button variant="default" onClick={close} disabled={sending}>
+            Cancel
+          </Button>
+          <Button leftSection={<AppIcon name="send" />} onClick={() => void send()} loading={sending} disabled={invalid}>
+            Send receipt
+          </Button>
+        </div>
+      </div>
+    </Modal>
+  )
+}
+
+/** What the payment drawer needs. */
 type BodyProps = {
   row: Row
   loan: LoanView
@@ -123,17 +302,9 @@ type BodyProps = {
   onSchedule: (r: Row) => void // new
 }
 
+/** The drawer for one payment. */
 function ReceiptBody({ row: r, loan, onPay, onOpenLoan, onSchedule }: BodyProps) {
-  const [copied, setCopied] = useState(false)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
-  // SAMPLE ONLY: the real public link comes from the API (/api/receipts/**)
-  const link = `${window.location.origin}/receipts/${r.id}`
-
-  const copy = () => {
-    navigator.clipboard?.writeText(link)
-    setCopied(true)
-    setTimeout(() => setCopied(false), 2000)
-  }
 
   const tiles = [
     { label: 'Amount received', value: formatTzs(r.amount) },
@@ -244,30 +415,9 @@ function ReceiptBody({ row: r, loan, onPay, onOpenLoan, onSchedule }: BodyProps)
         )}
       </div>
 
-      <div className="rounded-md bg-gray-50 px-3 py-2.5">
-        <div className="text-xs text-gray-500">Receipt link</div>
-        <div className="mt-1 flex items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs text-gray-700">{link}</span>
-          <Button
-            size="compact-xs"
-            variant={copied ? 'light' : 'default'}
-            color={copied ? 'green' : undefined}
-            leftSection={<AppIcon name={copied ? 'check' : 'clipboard'} />}
-            onClick={copy}
-          >
-            {copied ? 'Copied' : 'Copy'}
-          </Button>
-        </div>
-        <div className="mt-1 text-[11px] text-gray-400">
-          Anyone with the link can view this receipt, so send it to the borrower.
-        </div>
-      </div>
+      <ReceiptSection row={r} onView={() => setViewing(receiptDoc(r))} />
 
       <div className="flex flex-wrap gap-2">
-        {/* inactive for now: no click handler until printing is built */}
-        <Button size="xs" variant="default" leftSection={<AppIcon name="printer" />} onClick={() => printReceipt(r, loan)}>
-          Print receipt
-        </Button>
         <Button size="xs" variant="default" leftSection={<AppIcon name="external-link" />} onClick={() => onOpenLoan(loan)}>
           View loan
         </Button>
@@ -287,9 +437,11 @@ function ReceiptBody({ row: r, loan, onPay, onOpenLoan, onSchedule }: BodyProps)
   )
 }
 
-/* ---------- repayment reminders ---------- */
+// #endregion
 
-// the same rule as POST /api/repayment-reminders/send: installments due within the window, or already overdue
+// #region Repayment reminders
+
+/** the same rule as POST /api/repayment-reminders/send: installments due within the window, or already overdue */
 function reminderPlan(views: LoanView[], windowDays: number, hasEmail: (applicantId: number) => boolean) {
   const today = dayjs().startOf('day')
   const open = views.flatMap((v) => v.installments.filter((s) => s.outstanding > 0).map((s) => ({ v, s })))
@@ -308,12 +460,14 @@ function reminderPlan(views: LoanView[], windowDays: number, hasEmail: (applican
   }
 }
 
+/** What the reminder dialog needs. */
 type ReminderProps = {
   opened: boolean
   views: LoanView[]
   onClose: () => void
 }
 
+/** Sends repayment reminder emails. */
 function ReminderDialog({ opened, views, onClose }: ReminderProps) {
   const [days, setDays] = useState<number | ''>(3)
   const [sending, setSending] = useState(false)
@@ -393,8 +547,11 @@ function ReminderDialog({ opened, views, onClose }: ReminderProps) {
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Payments page. */
 export function PaymentsPage() {
   const navigate = useNavigate()
   const { canCreate } = usePageAccess('repayments', 'payments')
@@ -435,7 +592,7 @@ export function PaymentsPage() {
           penalty: sum('penalty'),
           interest: sum('interest'),
           principal: sum('principal'),
-          applied: appliedTo(p),
+          applied: appliedTo(p, v.installments.length),
         }
       }),
     [payments, views],
@@ -530,16 +687,11 @@ export function PaymentsPage() {
     },
     { accessor: 'date', header: 'Date', type: 'date' },
     {
-      // an exception to one value per cell, like the level bar on Approvals: the split bar with a small caption
+      // which installments the money went to, as plain text (the split is in the next three columns)
       accessor: 'applied',
       header: 'Applied to',
       sortable: false,
-      render: (r) => (
-        <div className="whitespace-nowrap">
-          <SplitBar r={r} />
-          <div className="mt-1 text-[11px] text-gray-500">Installment {r.applied}</div>
-        </div>
-      ),
+      render: (r) => <span className="whitespace-nowrap text-sm text-gray-700">{r.applied}</span>,
       exportValue: (r) => r.applied,
     },
     {
@@ -781,3 +933,5 @@ export function PaymentsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

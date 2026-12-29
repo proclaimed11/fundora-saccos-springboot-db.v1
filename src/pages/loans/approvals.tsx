@@ -1,3 +1,20 @@
+/**
+ * ==========================================================================================
+ *  APPROVALS PAGE: loan applications waiting for a decision at each approval level
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ApprovalsPage}: loads the submitted applications and their approval levels
+ *   2. {@link toRow}: works out each one's current level and whether it is your turn
+ *   3. {@link DecisionBadge} and {@link LevelText}: the decision, and the level it is at
+ *   4. {@link ReviewDrawer}: the application details and the {@link DecisionForm} to approve or reject
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useState } from 'react'
@@ -35,13 +52,19 @@ import {
   type LoanDraft,
 } from '../../api/loanApplications'
 
-// our own rule, the API has no deadline: highlight applications waiting longer than this
+// #region Settings
+
+/** our own rule, the API has no deadline: highlight applications waiting longer than this */
 const LATE_AFTER_DAYS = 7
 
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-/* ---------- one application, seen from the approval stage ---------- */
+// #endregion
 
+// #region One application, seen from the approval stage
+
+/** One approval level and its decision. */
 type LevelRow = {
   levelId: number
   levelNo: number
@@ -53,6 +76,7 @@ type LevelRow = {
   comments: string | null
 }
 
+/** One application as this page shows it. */
 type Row = LoanApplication & {
   levels: LevelRow[]
   /** the level that decides next, null when nothing is waiting */
@@ -65,17 +89,19 @@ type Row = LoanApplication & {
   approved: boolean
 }
 
-// a rejection must explain itself, the API keeps the comment with the decision
+/** a rejection must explain itself, the API keeps the comment with the decision */
 const MIN_REJECT_COMMENT = 5
+/** The longest decision comment allowed. */
 const MAX_COMMENT = 500
 
-// the history once wrote "APPROVE" where the status list says "APPROVED"; both mean the same
+/** the history once wrote "APPROVE" where the status list says "APPROVED"; both mean the same */
 const normalizeStatus = (s: string): ApplicationStatus => {
   const up = s.toUpperCase()
   const fixed = up === 'APPROVE' ? 'APPROVED' : up === 'REJECT' ? 'REJECTED' : up
   return (fixed in STATUS ? fixed : 'SUBMITTED') as ApplicationStatus
 }
 
+/** What toRow needs besides the application. */
 type Context = {
   decisions: ApprovalDecision[]
   /** the active levels, in order, of the hierarchy an application follows: its approvePolicyId, else the default */
@@ -87,6 +113,7 @@ type Context = {
   role: string | null
 }
 
+/** Turns an application into a row with its levels and turn. */
 function toRow(d: LoanDraft, ctx: Context): Row | null {
   const status = normalizeStatus(d.status)
   const decided = ctx.decisions.filter((x) => x.applicationId === d.id)
@@ -158,8 +185,10 @@ function toRow(d: LoanDraft, ctx: Context): Row | null {
   }
 }
 
+/** Days since the application was submitted. */
 const waitingDays = (a: LoanApplication) => dayjs().diff(dayjs(a.submittedAt || a.created), 'day')
 
+/** The status filter choices. */
 const statusOptions = [
   { value: 'CREDIT_APPROVED', label: STATUS.CREDIT_APPROVED.label },
   { value: 'PENDING_APPROVAL', label: STATUS.PENDING_APPROVAL.label },
@@ -167,8 +196,10 @@ const statusOptions = [
   { value: 'REJECTED', label: STATUS.REJECTED.label },
 ]
 
+/** The table tabs. */
 type TabKey = 'awaiting' | 'mine' | 'decided' | 'all'
 
+/** The empty message for each tab. */
 const TAB_EMPTY: Record<TabKey, string> = {
   awaiting: 'Nothing is waiting for approval',
   mine: 'Nothing is waiting for your decision',
@@ -176,8 +207,11 @@ const TAB_EMPTY: Record<TabKey, string> = {
   all: 'No applications in the approval stage',
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -187,6 +221,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside the drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -195,8 +230,10 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The colour for each decision. */
 const PILL_COLOR: Record<string, string> = { APPROVED: 'green', PENDING: 'gray', REJECTED: 'red' }
 
+/** A small decision badge. */
 function Pill({ value }: { value: string }) {
   return (
     <Badge variant="light" color={PILL_COLOR[value] ?? 'gray'} radius="sm" size="sm">
@@ -205,7 +242,7 @@ function Pill({ value }: { value: string }) {
   )
 }
 
-// the badge in the Approval column and the drawer header
+/** the badge in the Approval column and the drawer header */
 function DecisionBadge({ r }: { r: Row }) {
   if (r.awaiting) {
     return r.mine ? (
@@ -239,45 +276,42 @@ function DecisionBadge({ r }: { r: Row }) {
   )
 }
 
-// one segment per approval level, the current level is highlighted
-function LevelBar({ r }: { r: Row }) {
-  if (r.levels.length === 0) {
-    return <div className="text-xs text-gray-400">No approval level set up</div>
-  }
+/** The Level cell's two parts: the count ("2 of 3") and the status after it, with the status colour. */
+const levelParts = (r: Row): { count: string | null; status: string; tone: string } => {
+  const total = r.levels.length
+  if (total === 0) return { count: null, status: 'No approval level set up', tone: 'text-gray-500' }
+  // the level's place in the chain (1, 2, 3...), so it always reads "x of total"
+  const place = (l: LevelRow) => r.levels.indexOf(l) + 1
   const rejected = r.levels.find((l) => l.decision === 'REJECTED')
+  if (r.current) return { count: `${place(r.current)} of ${total}`, status: r.current.levelName, tone: 'text-orange-500' }
+  if (rejected) {
+    return { count: `${place(rejected)} of ${total}`, status: `Rejected at ${rejected.levelName}`, tone: 'text-[#E8664A]' }
+  }
+  return { count: `${total} of ${total}`, status: 'Approved', tone: 'text-green-600' }
+}
 
-  const text = r.current
-    ? `Level ${r.current.levelNo} of ${r.levels.length} · ${r.current.levelName}`
-    : rejected
-      ? `Rejected at ${rejected.levelName}`
-      : `${r.levels.length} ${r.levels.length === 1 ? 'level' : 'levels'} approved`
+/** The Level text in one line, like "2 of 3 · Branch Manager" (used for the CSV export). */
+const levelText = (r: Row) => {
+  const { count, status } = levelParts(r)
+  return count ? `${count} · ${status}` : status
+}
 
-  // an exception to one value per cell: the level text sits under its bar, in smaller type
+/** The Level cell: the count in grey, then the status in its colour (orange waiting, coral rejected, green approved). */
+function LevelText({ r }: { r: Row }) {
+  const { count, status, tone } = levelParts(r)
   return (
-    <div className="whitespace-nowrap">
-      <div className="flex w-28 gap-0.5" aria-hidden="true">
-        {r.levels.map((l, i) => (
-          <span
-            key={`${l.levelId}-${i}`}
-            className={`h-1.5 flex-1 rounded-full ${
-              l.decision === 'APPROVED'
-                ? 'bg-brand'
-                : l.decision === 'REJECTED'
-                  ? 'bg-red-400'
-                  : r.current?.levelId === l.levelId
-                    ? 'bg-yellow-400'
-                    : 'bg-gray-200'
-            }`}
-          />
-        ))}
-      </div>
-      <div className="mt-1 text-[11px] text-gray-500">{text}</div>
-    </div>
+    <span className="whitespace-nowrap text-sm text-gray-700">
+      {count && <>{count} · </>}
+      <span className={`font-medium ${tone}`}>{status}</span>
+    </span>
   )
 }
 
-/* ---------- decision drawer ---------- */
+// #endregion
 
+// #region Decision drawer
+
+/** What the review drawer needs. */
 type DrawerProps = {
   row: Row | null
   onClose: () => void
@@ -402,6 +436,7 @@ function DecisionForm({
   )
 }
 
+/** The drawer for one application. */
 function ReviewDrawer({ row, onClose, onDecide }: DrawerProps) {
   const navigate = useNavigate()
   const { canApprove } = usePageAccess('loans', 'approvals')
@@ -589,8 +624,11 @@ function ReviewDrawer({ row, onClose, onDecide }: DrawerProps) {
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Approvals page. */
 export function ApprovalsPage() {
   const { user } = useAuth()
   const role = user?.role ?? null
@@ -692,8 +730,8 @@ export function ApprovalsPage() {
       accessor: 'levels',
       header: 'Level',
       sortable: false,
-      render: (r) => <LevelBar r={r} />,
-      exportValue: (r) => (r.current ? `Level ${r.current.levelNo} of ${r.levels.length}` : ''),
+      render: (r) => <LevelText r={r} />,
+      exportValue: (r) => levelText(r),
     },
     {
       accessor: 'requestedAmount',
@@ -839,3 +877,5 @@ export function ApprovalsPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

@@ -19,7 +19,6 @@
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Menu, Skeleton, Text } from '@mantine/core'
 import {
@@ -127,10 +126,10 @@ function UsedFor() {
       <Text size="xs" c="dimmed">
         Used for
       </Text>
-      <Badge variant="outline" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="hand-coins" size={11} />}>
+      <Badge variant="light" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="hand-coins" size={11} />}>
         Loan approvals
       </Badge>
-      <Badge variant="outline" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="banknote" size={11} />}>
+      <Badge variant="light" color="gray" radius="sm" size="sm" leftSection={<AppIcon name="banknote" size={11} />}>
         Disbursement approvals
       </Badge>
     </div>
@@ -143,8 +142,6 @@ function UsedFor() {
 
 /** Lists the hierarchies and the levels of the selected one, with every action on them. */
 export function ApprovalHierarchyPage() {
-  const navigate = useNavigate()
-
   // UI only: changes made in this session, nothing is saved yet
   const [sampleHierarchies, setHierarchies] = useState<ApprovalHierarchy[]>(SAMPLE_HIERARCHIES)
   // real rows from approval_hierarchy, listed after the samples. Their local id is the server id made
@@ -521,23 +518,6 @@ export function ApprovalHierarchyPage() {
           </Alert>
         )}
 
-
-        {uncovered.length > 0 && (
-          <Alert color="red" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {uncovered.map((l) => `${l.levelName} (${l.requiredRole})`).join(', ')}{' '}
-                {uncovered.length === 1 ? 'has' : 'have'} no active user in the default chain. Applications and disbursements
-                will wait at {uncovered.length === 1 ? 'that level' : 'those levels'} until someone is given the role.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => navigate('/users')}>
-                Open users
-              </Button>
-            </div>
-          </Alert>
-        )}
-
-
         {/* row 2: nothing to list yet (loading, failed or empty) */}
         {hierarchies.length === 0 && (
           <div className={`${CARD} p-5`}>
@@ -701,7 +681,7 @@ export function ApprovalHierarchyPage() {
                   </div>
                 ) : (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Badge variant="outline" color="gray" radius="sm" size="md" tt="none">
+                    <Badge variant="light" color="gray" radius="sm" size="md" tt="none">
                       Submitted
                     </Badge>
                     {chain.map((l) => (

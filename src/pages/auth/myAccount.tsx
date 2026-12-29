@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  MY ACCOUNT PAGE: the signed-in user's details, two-factor sign-in and session limits
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link MyAccountPage}: shows the signed-in user's details
+ *   2. Turns two-factor sign-in on or off
+ *   3. Shows how long a session lasts ({@link IDLE_MINUTES}, {@link ABSOLUTE_HOURS}) and signs out
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Button, Switch, Text } from '@mantine/core'
@@ -7,10 +23,15 @@ import { useAuth } from '../../auth/authContext'
 import { initials } from '../applicants/applicantsData'
 import { useSecuritySettings } from '../../api/security'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The note shown after a change. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
 
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -20,6 +41,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -28,8 +50,10 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The My Account page. */
 export function MyAccountPage() {
 const { logout, user, setTwoFactorEnabled } = useAuth()
+/** The signed-in user's details as shown. */
 const account = {
   name: user?.name ?? '',
   username: user?.username ?? '',
@@ -39,7 +63,9 @@ const account = {
 }
 
 const { data: security } = useSecuritySettings()
+/** Minutes of no activity before the session ends. */
 const IDLE_MINUTES = security?.idleTimeoutMinutes ?? 30
+/** Hours after sign-in before the session ends anyway. */
 const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
 
   // UI only: the switch changes for this session, nothing is saved yet
@@ -120,7 +146,7 @@ const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
                 <Badge variant="light" color="blue" radius="sm" size="sm">
                   {account.role}
                 </Badge>
-                <Badge variant="outline" color={twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
+                <Badge variant="light" color={twoFactor ? 'green' : 'gray'} radius="sm" size="sm">
                   2FA {twoFactor ? 'on' : 'off'}
                 </Badge>
               </div>
@@ -214,3 +240,5 @@ const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
     </DashboardLayout>
   )
 }
+
+// #endregion

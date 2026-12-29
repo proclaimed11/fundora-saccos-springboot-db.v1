@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  SECURITIES PAGE: the collateral and guarantors behind each loan
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link SecuritiesPage}: lists the collateral and the guarantors in two tabs
+ *   2. {@link AssetDrawerBody}: one collateral item, its status and its release
+ *   3. {@link GuarantorDrawerBody}: one guarantor and the loans they back
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useEffect, useMemo, useState } from 'react'
@@ -24,13 +40,21 @@ import {
   type GuarantorRow,
 } from './securitiesData'
 
+// #region Settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The table tabs. */
 type TabKey = 'assets' | 'guarantors'
+/** Where a collateral item stands. */
 type AssetStatus = 'PENDING' | 'HELD' | 'RELEASABLE' | 'RELEASED'
+/** Where a guarantor's liability stands. */
 type LiabilityStatus = 'ACTIVE' | 'RELEASABLE' | 'RELEASED'
+/** When and why a collateral item was released. */
 type Release = { date: string; by: string; remarks: string }
 
+/** One collateral item as the page shows it. */
 type AssetView = AssetRow & {
   status: AssetStatus
   release: Release | null
@@ -40,8 +64,10 @@ type AssetView = AssetRow & {
   documentFile: File | null
 }
 
+/** One loan a guarantor backs. */
 type GuaranteeView = Guaranteed & { key: string; liability: LiabilityStatus; release: Release | null }
 
+/** One guarantor as the page shows it. */
 type GuarantorView = Omit<GuarantorRow, 'guaranteed'> & {
   guaranteed: GuaranteeView[]
   /** live guarantees that are not verified yet */
@@ -50,10 +76,14 @@ type GuarantorView = Omit<GuarantorRow, 'guaranteed'> & {
   releasable: number
 }
 
+/** The forms this page can open. */
 type DialogKind = 'release' | 'verify' | 'document' | 'verify-guarantee' | 'release-liability'
+/** Which form is open, and for which item. */
 type DialogState = { kind: DialogKind; id: string } | null
+/** The note shown after an action. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
 
+/** Label and colour for each collateral status. */
 const ASSET_STATUS: Record<AssetStatus, { label: string; color: string }> = {
   PENDING: { label: 'Not verified', color: 'gray' },
   HELD: { label: 'Held as security', color: 'blue' },
@@ -61,24 +91,30 @@ const ASSET_STATUS: Record<AssetStatus, { label: string; color: string }> = {
   RELEASED: { label: 'Released', color: 'teal' },
 }
 
+/** Label and colour for each liability status. */
 const LIABILITY: Record<LiabilityStatus, { label: string; color: string }> = {
   ACTIVE: { label: 'Active liability', color: 'blue' },
   RELEASABLE: { label: 'Can be released', color: 'yellow' },
   RELEASED: { label: 'Released', color: 'teal' },
 }
 
+/** The status filter choices. */
 const statusOptions = (Object.keys(ASSET_STATUS) as AssetStatus[]).map((s) => ({
   value: s,
   label: ASSET_STATUS[s].label,
 }))
 
+/** The empty message for each tab. */
 const TAB_EMPTY: Record<TabKey, string> = {
   assets: 'No collateral has been recorded yet',
   guarantors: 'No guarantors have been recorded yet',
 }
 
-/* ---------- small pieces ---------- */
+// #endregion
 
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -88,6 +124,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -96,6 +133,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The status badge. */
 function StatusBadge({ status }: { status: AssetStatus }) {
   return (
     <Badge variant="light" color={ASSET_STATUS[status].color} radius="sm" size="sm">
@@ -104,8 +142,11 @@ function StatusBadge({ status }: { status: AssetStatus }) {
   )
 }
 
-/* ---------- collateral drawer ---------- */
+// #endregion
 
+// #region Collateral drawer
+
+/** What the collateral drawer needs. */
 type AssetDrawerProps = {
   row: AssetView
   canEdit: boolean
@@ -117,6 +158,7 @@ type AssetDrawerProps = {
   onOpenLoan: (r: AssetView) => void
 }
 
+/** The drawer for one collateral item. */
 function AssetDrawerBody({
   row: r,
   canEdit,
@@ -241,8 +283,11 @@ function AssetDrawerBody({
   )
 }
 
-/* ---------- guarantor drawer ---------- */
+// #endregion
 
+// #region Guarantor drawer
+
+/** What the guarantor drawer needs. */
 type GuarantorDrawerProps = {
   row: GuarantorView
   canEdit: boolean
@@ -251,6 +296,7 @@ type GuarantorDrawerProps = {
   onOpenApplication: (id: number) => void
 }
 
+/** The drawer for one guarantor. */
 function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenApplication }: GuarantorDrawerProps) {
   const tiles = [
     { label: 'Live exposure', value: formatTzs(g.exposure) },
@@ -317,7 +363,7 @@ function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenAppli
                   {LIABILITY[x.liability].label}
                 </Badge>
                 {x.live && (
-                  <Badge variant="outline" color={x.verified ? 'green' : 'gray'} radius="sm" size="sm">
+                  <Badge variant="light" color={x.verified ? 'green' : 'gray'} radius="sm" size="sm">
                     {x.verified ? 'Verified' : 'Not verified'}
                   </Badge>
                 )}
@@ -348,8 +394,11 @@ function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenAppli
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Securities page. */
 export function SecuritiesPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
@@ -871,3 +920,5 @@ export function SecuritiesPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

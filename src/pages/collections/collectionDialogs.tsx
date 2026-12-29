@@ -25,7 +25,6 @@ import {
   Badge,
   Button,
   Checkbox,
-  FileInput,
   Modal,
   NumberInput,
   Select,
@@ -36,7 +35,9 @@ import {
 } from '@mantine/core'
 import { formatTzs } from '../../utils/format'
 import { CURRENT_USER, JournalPreview } from '../loans/disbursementDialog'
-import { APPROVERS, NPL_STYLE, type JournalLine, type LoanView } from '../loans/loanApplicationsData'
+import { NPL_STYLE, type JournalLine, type LoanView } from '../loans/loanApplicationsData'
+import { useAuth } from '../../auth/authContext'
+import { toUser, useApiUsers } from '../../api/users'
 import {
   ACTIVITY_LABEL,
   OUTCOME,
@@ -274,6 +275,22 @@ type OpenProps = {
 
 type OpenErrors = Partial<Record<'loan' | 'assignee', string>>
 
+/** One loan in the Open case list: borrower and days overdue on top, loan number and amount past due below. */
+function LoanOption({ loan: l }: { loan: LoanView }) {
+  return (
+    <div className="w-full min-w-0 py-0.5">
+      <div className="flex items-center justify-between gap-3">
+        <span className="min-w-0 truncate text-[13px] font-medium text-gray-800">{l.applicantName}</span>
+        <span className="shrink-0 text-[11.5px] font-medium text-red-600">{l.overdueDays} days</span>
+      </div>
+      <div className="flex items-center justify-between gap-3 text-[11.5px] text-gray-500">
+        <span className="min-w-0 truncate tabular-nums">{l.loanNo}</span>
+        <span className="shrink-0 tabular-nums">{formatTzs(l.overdueAmount)} past due</span>
+      </div>
+    </div>
+  )
+}
+
 /** The Open collection case form. */
 export function OpenCaseDialog({ opened, loans, initialLoanId, collectors, defaultAssignee, onClose, onSubmit }: OpenProps) {
   const firstAssignee = () => (collectors.some((c) => c.value === defaultAssignee) ? defaultAssignee : null)
@@ -327,10 +344,14 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, collectors, defau
           size="sm"
           searchable
           nothingFoundMessage="No overdue loans without a case"
-          data={loans.map((l) => ({
-            value: String(l.id),
-            label: `${l.applicantName} · ${l.loanNo} · ${l.overdueDays} days overdue`,
-          }))}
+          // the closed field shows "Borrower · Loan no" (searchable by either); the days and amount show in the list
+          data={loans.map((l) => ({ value: String(l.id), label: `${l.applicantName} · ${l.loanNo}` }))}
+          renderOption={({ option }) => {
+            const l = loans.find((x) => String(x.id) === option.value)
+            return l ? <LoanOption loan={l} /> : option.label
+          }}
+          limit={50}
+          maxDropdownHeight={280}
           allowDeselect={false}
           value={loanId}
           onChange={(v) => {
@@ -352,8 +373,7 @@ export function OpenCaseDialog({ opened, loans, initialLoanId, collectors, defau
             </div>
             <div className="mt-1 flex items-center justify-between gap-4">
               <span className="text-gray-500">Class</span>
-              <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
-                {loan.isNpl ? 'NPL · ' : ''}
+              <Badge variant="light" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
                 {NPL_STYLE[loan.classification].label}
               </Badge>
             </div>
@@ -416,12 +436,11 @@ const RECOVERY_TYPE_OPTIONS = (Object.keys(RECOVERY_ACTION_LABEL) as RecoveryAct
   label: RECOVERY_ACTION_LABEL[k],
 }))
 
+/** What the Log recovery action form sends (no document: the API has no upload for recovery actions yet). */
 export type RecoveryActionInput = {
   type: RecoveryActionType
   description: string
   amount: number
-  documentName: string | null
-  file: File | null
 }
 
 type RecoveryActionProps = {
@@ -429,7 +448,7 @@ type RecoveryActionProps = {
   caseNo: string
   borrower: string
   onClose: () => void
-  onSubmit: (input: RecoveryActionInput) => void
+  onSubmit: (input: RecoveryActionInput) => SubmitResult
 }
 
 type RecoveryActionErrors = Partial<Record<'type' | 'description', string>>
@@ -438,14 +457,13 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
   const [type, setType] = useState<RecoveryActionType | null>(null)
   const [description, setDescription] = useState('')
   const [amount, setAmount] = useState<number | ''>('')
-  const [document, setDocument] = useState<File | null>(null)
   const [errors, setErrors] = useState<RecoveryActionErrors>({})
+  const [busy, setBusy] = useState(false)
 
   const reset = () => {
     setType(null)
     setDescription('')
     setAmount('')
-    setDocument(null)
     setErrors({})
   }
 
@@ -454,28 +472,23 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: RecoveryActionErrors = {}
     if (!type) found.type = 'Select the kind of action'
     if (!description.trim()) found.description = 'Write what was done'
     setErrors(found)
     if (Object.keys(found).length > 0 || !type) return
 
-    // TODO: POST /api/collections-workflow/recovery-cases/{recoveryCaseId}/actions
-    //       { actionType, description, amount, documentPath, performedBy }
-    //       The file upload is not in the API yet, only a documentPath is saved.
-    onSubmit({
-      type,
-      description: description.trim(),
-      amount: amount === '' ? 0 : amount,
-      documentName: document?.name ?? null,
-      file: document,
-    })
+    // POST /api/collections-workflow/recovery-cases/{recoveryCaseId}/actions (the page sends it)
+    setBusy(true)
+    const ok = await onSubmit({ type, description: description.trim(), amount: amount === '' ? 0 : amount })
+    setBusy(false)
+    if (ok === false) return
     reset()
   }
 
   return (
-    <Modal opened={opened} onClose={close} title="Log recovery action" centered>
+    <Modal opened={opened} onClose={busy ? () => {} : close} title="Log recovery action" centered>
       <div className="space-y-4">
         <Text size="sm">
           Record the step taken to recover the money from {borrower} on case <span className="font-medium">{caseNo}</span>.
@@ -524,18 +537,6 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
           <TextInput label="Logged by" description="You, from your session" size="sm" readOnly value={CURRENT_USER} />
         </SimpleGrid>
 
-        <FileInput
-          label="Document (optional)"
-          description="A notice, court paper or signed agreement"
-          placeholder="Upload PDF or image"
-          size="sm"
-          accept="application/pdf,image/*"
-          clearable
-          leftSection={<AppIcon name="upload" />}
-          value={document}
-          onChange={setDocument}
-        />
-
         <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
           <Text size="xs">
             This only logs the step. It does not record any money. When money is actually received, record it on the
@@ -544,10 +545,10 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
         </Alert>
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" disabled={busy} onClick={close}>
             Cancel
           </Button>
-          <Button size="xs" leftSection={<AppIcon name="check" />} onClick={submit}>
+          <Button size="xs" loading={busy} leftSection={<AppIcon name="check" />} onClick={() => void submit()}>
             Log action
           </Button>
         </div>
@@ -560,13 +561,14 @@ export function LogRecoveryActionDialog({ opened, caseNo, borrower, onClose, onS
 
 // #region Write off a loan
 
-export type WriteOffInput = { reason: string; approvedBy: string }
+/** What the write-off form sends: the reason and the approver's user id. */
+export type WriteOffInput = { reason: string; approvedBy: number }
 
 type WriteOffProps = {
   opened: boolean
   loan: LoanView | null
   onClose: () => void
-  onSubmit: (input: WriteOffInput) => void
+  onSubmit: (input: WriteOffInput) => SubmitResult
 }
 
 type WriteOffErrors = Partial<Record<'reason' | 'approver' | 'confirm', string>>
@@ -585,14 +587,23 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
   const [approver, setApprover] = useState<string | null>(null)
   const [confirmed, setConfirmed] = useState(false)
   const [errors, setErrors] = useState<WriteOffErrors>({})
+  const [busy, setBusy] = useState(false)
+  const { user } = useAuth()
+  const usersQuery = useApiUsers()
+
+  // every active user except you can be named as the approver
+  const approvers = (usersQuery.data ?? [])
+    .map((raw) => toUser(raw, []))
+    .filter((u) => u.active && u.id && u.id !== user?.id)
+    .map((u) => ({ value: String(u.id), label: u.name !== 'Unknown' ? u.name : u.username }))
+    .sort((a, b) => a.label.localeCompare(b.label))
 
   if (!loan) return <Modal opened={false} onClose={onClose} />
 
-  // the whole balance is written off: principal, interest and penalty
+  // the same entry POST /api/gl-workflow/write-offs/{id}/post records: the whole balance
   const journal: JournalLine[] = [
-    { side: 'DEBIT', code: 'BAD_DEBT_EXPENSE', name: 'Bad debt expense', amount: loan.outstanding },
-    { side: 'CREDIT', code: 'LOAN_RECEIVABLE', name: 'Loan receivable', amount: loan.outstanding },
     { side: 'DEBIT', code: 'WRITE_OFF_EXPENSE', name: 'Write-off expense', amount: loan.outstanding },
+    { side: 'CREDIT', code: 'LOAN_RECEIVABLE', name: 'Loan receivable', amount: loan.outstanding },
   ]
 
   const reset = () => {
@@ -607,22 +618,25 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: WriteOffErrors = {}
     if (!reason.trim()) found.reason = 'Explain why the loan cannot be recovered'
     if (!approver) found.approver = 'Select who approved the write-off'
-    else if (approver === CURRENT_USER) found.approver = 'The approver must be someone other than you'
+    else if (Number(approver) === user?.id) found.approver = 'The approver must be someone other than you'
     if (!confirmed) found.confirm = 'Confirm that you understand this cannot be undone'
     setErrors(found)
     if (Object.keys(found).length > 0 || !approver) return
 
-    // TODO: POST /api/collections-workflow/loans/{loanId}/write-off { reason, approvedBy }
-    onSubmit({ reason: reason.trim(), approvedBy: approver })
+    // POST /api/collections-workflow/loans/{loanId}/write-off { reason, approvedBy } (the page sends it)
+    setBusy(true)
+    const ok = await onSubmit({ reason: reason.trim(), approvedBy: Number(approver) })
+    setBusy(false)
+    if (ok === false) return
     reset()
   }
 
   return (
-    <Modal opened={opened} onClose={close} title="Write off loan" size={900} centered>
+    <Modal opened={opened} onClose={busy ? () => {} : close} title="Write off loan" size={900} centered>
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_320px]">
         <div className="space-y-4">
           <Alert color="red" variant="light" title="This is the last step for a bad loan" icon={<AppIcon name="triangle-alert" />}>
@@ -648,11 +662,13 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
 
           <Select
             label="Approved by"
-            description="Must be someone other than you"
-            placeholder="Select approver"
+            description="Someone other than you who agreed to it. They are recorded as the approver; the system does not ask them."
+            placeholder={usersQuery.isLoading ? 'Loading users…' : 'Select approver'}
             size="sm"
             allowDeselect={false}
-            data={APPROVERS}
+            searchable
+            nothingFoundMessage="No other active user"
+            data={approvers}
             value={approver}
             onChange={(v) => {
               setApprover(v)
@@ -681,7 +697,7 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
             <Line label="Loan" value={loan.loanNo} />
             <div className="flex items-center justify-between gap-4 border-b border-gray-100 py-2 text-sm">
               <span className="text-gray-500">Class</span>
-              <Badge variant="outline" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
+              <Badge variant="light" color={NPL_STYLE[loan.classification].color} radius="sm" size="sm">
                 {loan.isNpl ? 'NPL · ' : ''}
                 {NPL_STYLE[loan.classification].label}
               </Badge>
@@ -705,10 +721,10 @@ export function WriteOffDialog({ opened, loan, onClose, onSubmit }: WriteOffProp
       </div>
 
       <div className="mt-5 flex justify-end gap-2 border-t border-gray-100 pt-4">
-        <Button size="xs" variant="default" onClick={close}>
+        <Button size="xs" variant="default" disabled={busy} onClick={close}>
           Cancel
         </Button>
-        <Button size="xs" color="red" leftSection={<AppIcon name="check" />} onClick={submit}>
+        <Button size="xs" color="red" loading={busy} leftSection={<AppIcon name="check" />} onClick={() => void submit()}>
           Write off loan
         </Button>
       </div>

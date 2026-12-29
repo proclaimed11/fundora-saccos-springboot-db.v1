@@ -1,9 +1,42 @@
+/**
+ * ==========================================================================================
+ *  NPL PAGE: loans grouped by arrears class (Current to Loss), plus the written-off loans
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link NplPage}: loads the real loans, cases and write-offs, and shows one {@link ClassCard} per class,
+ *      which is also the filter
+ *   2. Each loan shows its {@link ClassBadge} and the follow-up already going on ({@link followUpFor}: an open
+ *      recovery case, an open collection case, or none)
+ *   3. Classify now / Classify all now ask the server to class the loans again (POST .../classify-npl)
+ *   4. Write off loan (NPL only) writes the loan off, then posts it to the ledger
+ *   5. The Written off tab opens {@link WriteOffDrawerBody} with the details of each write-off
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Popover, Switch, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
+import { PageState } from '../../components/pageState'
+import { useAuth } from '../../auth/authContext'
+import { useLoanViews } from '../../api/loans'
+import {
+  classifyLoan,
+  postWriteOffToLedger,
+  useCollectionCases,
+  useRecoveryCases,
+  writeOffLoan,
+  type ApiCollectionCase,
+  type ApiRecoveryCase,
+} from '../../api/collections'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
@@ -11,31 +44,29 @@ import { formatTzs } from '../../utils/format'
 import { JournalPreview } from '../loans/disbursementDialog'
 import { NPL_STYLE, type JournalLine, type LoanView, type NplClass } from '../loans/loanApplicationsData'
 import { WriteOffDialog, type WriteOffInput } from './collectionDialogs'
-import {
-  LOAN_VIEWS,
-  SAMPLE_CASES,
-  SAMPLE_RECOVERY_CASES,
-  //SAMPLE_WRITE_OFFS,
-  type WriteOffEntry,
-} from './collectionsData'
-import { allWriteOffs, saveWriteOff } from './writeOffStore'
+import type { WriteOffEntry } from './collectionsData'
+import { useWriteOffs } from './writeOffStore'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The two tabs. */
 type TabKey = 'loans' | 'written'
+/** What follow-up work a loan already has. */
 type FollowUp = 'RECOVERY' | 'COLLECTION' | 'NONE'
-// RISK = every overdue loan, the default view
+/** RISK = every overdue loan, the default view */
 type ClassFilter = NplClass | 'RISK'
 
-// a loan row with the follow-up work already going on for it
+/** a loan row with the follow-up work already going on for it */
 type NplRow = LoanView & { followUp: FollowUp }
 
-type Notice = { text: string; color: 'green' | 'blue'; showWritten?: boolean } | null
-
+/** The five classes, in order. */
 const CLASSES: NplClass[] = ['CURRENT', 'WATCH', 'SUBSTANDARD', 'DOUBTFUL', 'LOSS']
 
-// the dot on each class card, these match the badge colors of NPL_STYLE
+/** the dot on each class card, these match the badge colors of NPL_STYLE */
 const CLASS_HEX: Record<NplClass, string> = {
   CURRENT: '#40c057',
   WATCH: '#fab005',
@@ -44,7 +75,7 @@ const CLASS_HEX: Record<NplClass, string> = {
   LOSS: '#343a40',
 }
 
-// the same buckets as POST /api/collections-workflow/loans/{loanId}/classify-npl
+/** the same buckets as POST /api/collections-workflow/loans/{loanId}/classify-npl */
 const CLASS_RULES: { cls: NplClass; range: string; short: string }[] = [
   { cls: 'CURRENT', range: 'Nothing overdue', short: 'Not overdue' },
   { cls: 'WATCH', range: '1 to 30 days overdue', short: '1–30 days' },
@@ -53,23 +84,36 @@ const CLASS_RULES: { cls: NplClass; range: string; short: string }[] = [
   { cls: 'LOSS', range: 'More than 180 days overdue', short: '180+ days' },
 ]
 
+/** Label and colour for each follow-up. */
 const FOLLOW_UP: Record<FollowUp, { label: string; color: string }> = {
   RECOVERY: { label: 'In recovery', color: 'orange' },
   COLLECTION: { label: 'In collection', color: 'blue' },
   NONE: { label: 'No case', color: 'gray' },
 }
 
+/** The follow-up filter options. */
 const followOptions = (Object.keys(FOLLOW_UP) as FollowUp[]).map((f) => ({ value: f, label: FOLLOW_UP[f].label }))
 
-// SAMPLE ONLY: read from the sample cases, they are not shared with the other pages in this UI-only version
-const followUpFor = (loanId: number): FollowUp => {
-  if (SAMPLE_RECOVERY_CASES.some((c) => c.loanId === loanId && c.status === 'OPEN')) return 'RECOVERY'
-  if (SAMPLE_CASES.some((c) => c.loanId === loanId && c.status === 'OPEN')) return 'COLLECTION'
+/** The follow-up a loan already has: an open recovery case first, then an open collection case. */
+const followUpFor = (loanId: number, recovery: ApiRecoveryCase[], collection: ApiCollectionCase[]): FollowUp => {
+  if (recovery.some((c) => c.loanId === loanId && c.status === 'OPEN')) return 'RECOVERY'
+  if (collection.some((c) => c.loanId === loanId && c.status === 'OPEN')) return 'COLLECTION'
   return 'NONE'
 }
 
-/* ---------- small pieces ---------- */
+/** A Collections toast, with the Collections hand-helping icon. */
+const notifyCollections = (o: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="hand-helping" size={18} />, ...o })
 
+/** The message of an error, or a fallback. */
+const errorText = (err: unknown, fallback = 'Something went wrong. Please try again.') =>
+  err instanceof Error && err.message ? err.message : fallback
+
+// #endregion
+
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -79,6 +123,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -87,16 +132,17 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
+/** The coloured class badge, with NPL in front when the loan is one. */
 function ClassBadge({ cls, npl = false }: { cls: NplClass; npl?: boolean }) {
   return (
-    <Badge variant="outline" color={NPL_STYLE[cls].color} radius="sm" size="sm">
+    <Badge variant="light" color={NPL_STYLE[cls].color} radius="sm" size="sm">
       {npl ? 'NPL · ' : ''}
       {NPL_STYLE[cls].label}
     </Badge>
   )
 }
 
-// one compact card per class: it is the summary and the filter at the same time
+/** one compact card per class: it is the summary and the filter at the same time */
 type ClassCardProps = {
   cls: NplClass
   count: number
@@ -105,6 +151,7 @@ type ClassCardProps = {
   onClick: () => void
 }
 
+/** One class card: its count and amount; click it to filter. */
 function ClassCard({ cls, count, amount, selected, onClick }: ClassCardProps) {
   const rule = CLASS_RULES.find((r) => r.cls === cls)!
   return (
@@ -129,14 +176,18 @@ function ClassCard({ cls, count, amount, selected, onClick }: ClassCardProps) {
   )
 }
 
-/* ---------- written-off drawer ---------- */
+// #endregion
 
+// #region Written-off drawer
+
+/** What the written-off drawer needs. */
 type DrawerProps = {
   entry: WriteOffEntry
   onOpenLoan: (e: WriteOffEntry) => void
   onOpenBorrower: (e: WriteOffEntry) => void
 }
 
+/** The details of one written-off loan. */
 function WriteOffDrawerBody({ entry: e, onOpenLoan, onOpenBorrower }: DrawerProps) {
   const tiles = [
     { label: 'Written off', value: formatTzs(e.amount) },
@@ -144,11 +195,10 @@ function WriteOffDrawerBody({ entry: e, onOpenLoan, onOpenBorrower }: DrawerProp
     { label: 'Written off on', value: dayjs(e.date).format('MMM D, YYYY') },
   ]
 
-  // the same entry the write-off dialog showed
+  // the entry POST /api/gl-workflow/write-offs/{id}/post records
   const journal: JournalLine[] = [
-    { side: 'DEBIT', code: 'BAD_DEBT_EXPENSE', name: 'Bad debt expense', amount: e.amount },
-    { side: 'CREDIT', code: 'LOAN_RECEIVABLE', name: 'Loan receivable', amount: e.amount },
     { side: 'DEBIT', code: 'WRITE_OFF_EXPENSE', name: 'Write-off expense', amount: e.amount },
+    { side: 'CREDIT', code: 'LOAN_RECEIVABLE', name: 'Loan receivable', amount: e.amount },
   ]
 
   return (
@@ -177,15 +227,8 @@ function WriteOffDrawerBody({ entry: e, onOpenLoan, onOpenBorrower }: DrawerProp
       </div>
 
       <div>
-        <SectionTitle>What was written off</SectionTitle>
-        <Field label="Principal" value={formatTzs(e.principal)} />
-        <Field label="Interest" value={formatTzs(e.interest)} />
-        <Field label="Penalty" value={formatTzs(e.penalty)} />
-        <Field label="Total" value={formatTzs(e.amount)} />
-      </div>
-
-      <div>
         <SectionTitle>Write-off details</SectionTitle>
+        <Field label="Amount written off" value={formatTzs(e.amount)} />
         <Field label="Borrower" value={e.borrower} />
         <Field label="Loan" value={e.loanNo} />
         <Field label="Class at write-off" value={NPL_STYLE[e.classification].label} />
@@ -199,11 +242,9 @@ function WriteOffDrawerBody({ entry: e, onOpenLoan, onOpenBorrower }: DrawerProp
       </div>
 
       <div className="flex flex-wrap gap-2">
-        {e.loanId !== null && (
-          <Button size="xs" variant="default" leftSection={<AppIcon name="hand-coins" />} onClick={() => onOpenLoan(e)}>
-            View loan
-          </Button>
-        )}
+        <Button size="xs" variant="default" leftSection={<AppIcon name="hand-coins" />} onClick={() => onOpenLoan(e)}>
+          View loan
+        </Button>
         {e.applicantId !== null && (
           <Button size="xs" variant="default" leftSection={<AppIcon name="user-round" />} onClick={() => onOpenBorrower(e)}>
             View borrower
@@ -214,39 +255,45 @@ function WriteOffDrawerBody({ entry: e, onOpenLoan, onOpenBorrower }: DrawerProp
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The NPL page. */
 export function NplPage() {
   const navigate = useNavigate()
   const { canEdit } = usePageAccess('collections', 'npl')
   const [params, setParams] = useSearchParams()
 
-  // UI only: write-offs made in this session, nothing is saved yet
- const [written, setWritten] = useState<WriteOffEntry[]>(allWriteOffs)
+  const { user } = useAuth()
+  // the real loans, cases and write-offs (GET /api/loans..., /api/recovery-cases, /api/collection-cases, /api/write-offs)
+  const loans = useLoanViews()
+  const recoveryQuery = useRecoveryCases()
+  const casesQuery = useCollectionCases()
+  const writeOffs = useWriteOffs()
+  const written = writeOffs.entries
   const [tab, setTab] = useState<TabKey>('loans')
   const [classFilter, setClassFilter] = useState<ClassFilter>('RISK')
   const [nplOnly, setNplOnly] = useState(false)
   const [dialogLoanId, setDialogLoanId] = useState<number | null>(null)
-  const [notice, setNotice] = useState<Notice>(null)
+  const [classifying, setClassifying] = useState(false)
 
-  const today = dayjs().format('YYYY-MM-DD')
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
+  const loading = loans.isLoading || recoveryQuery.isLoading || casesQuery.isLoading || writeOffs.isLoading
+  // a failed list shows an error with a retry, never a false "nothing here"
+  const loadError = loans.error ?? recoveryQuery.error ?? casesQuery.error ?? writeOffs.error
+  const retry = () => {
+    void loans.refetch()
+    void recoveryQuery.refetch()
+    void casesQuery.refetch()
+    writeOffs.refetch()
+  }
 
   /* ---------- the loan lists ---------- */
 
-  const writtenLoanIds = written.map((w) => w.loanId).filter((id): id is number => id !== null)
-
   // loans still being repaid and not written off
-  const rows: NplRow[] = LOAN_VIEWS.filter((l) => l.state !== 'CLOSED' && !writtenLoanIds.includes(l.id)).map((l) => ({
-    ...l,
-    followUp: followUpFor(l.id),
-  }))
+  const rows: NplRow[] = loans.views
+    .filter((l) => l.state !== 'CLOSED' && !writeOffs.byLoan.has(l.id))
+    .map((l) => ({ ...l, followUp: followUpFor(l.id, recoveryQuery.data ?? [], casesQuery.data ?? []) }))
 
   const nplRows = rows.filter((r) => r.isNpl)
   const overdueRows = rows.filter((r) => r.classification !== 'CURRENT')
@@ -303,55 +350,89 @@ export function NplPage() {
 
   /* ---------- actions ---------- */
 
-  const classify = (r: NplRow) => {
-    // TODO: POST /api/collections-workflow/loans/{loanId}/classify-npl?classifiedBy=
-    //       the daily job does this for every active loan at 07:00 UTC
-    setNotice({
-      color: 'blue',
-      text: `${r.loanNo} classified as ${NPL_STYLE[r.classification].label} (${r.overdueDays} days overdue).`,
-    })
-  }
-
-  const classifyAll = () => {
-    // TODO: POST /api/collections-workflow/loans/{loanId}/classify-npl for each active loan
-    setNotice({
-      color: 'blue',
-      text: `${rows.length} active ${rows.length === 1 ? 'loan' : 'loans'} classified. ${nplRows.length} ${
-        nplRows.length === 1 ? 'is' : 'are'
-      } non-performing.`,
-    })
-  }
-
-  const writeOff = (input: WriteOffInput) => {
-    if (!dialogLoan || !dialogLoan.isNpl) return
-    // TODO: POST /api/collections-workflow/loans/{loanId}/write-off { reason, approvedBy }
-    //       needs Loan.isNpl and a loan that is not already written off.
-    //       The API zeroes the balances and closes every open case on the loan.
-    const entry: WriteOffEntry = {
-      id: Math.max(0, ...written.map((w) => w.id)) + 1,
-      loanId: dialogLoan.id,
-      applicantId: dialogLoan.applicantId,
-      loanNo: dialogLoan.loanNo,
-      borrower: dialogLoan.applicantName,
-      principal: dialogLoan.outstandingPrincipal,
-      interest: dialogLoan.outstandingInterest,
-      penalty: dialogLoan.outstandingPenalty,
-      amount: dialogLoan.outstanding,
-      overdueDays: dialogLoan.overdueDays,
-      classification: dialogLoan.classification,
-      reason: input.reason,
-      approvedBy: input.approvedBy,
-      date: today,
+  /** Classifies one loan now and shows the server's answer. */
+  const classify = async (r: NplRow) => {
+    if (!user) return
+    try {
+      const message = await classifyLoan(r.id, user.id)
+      notifyCollections({ color: 'blue', title: `${r.loanNo} classified`, message: message || 'The loan was classified.' })
+    } catch (err) {
+      notifyCollections({ color: 'red', title: `${r.loanNo} not classified`, message: errorText(err) })
     }
-    setWritten((list) => [entry, ...list])
-    saveWriteOff(entry)
-    setNotice({
-      color: 'green',
-      text: `${dialogLoan.loanNo} was written off for ${formatTzs(dialogLoan.outstanding)}. Its open cases are closed.`,
-      showWritten: true,
+  }
+
+  /** Classifies every active loan now, one after another (the daily job does the same at 07:00 UTC). */
+  const classifyAll = async () => {
+    if (!user || rows.length === 0) return
+    setClassifying(true)
+    let failed = 0
+    for (const r of rows) {
+      try {
+        await classifyLoan(r.id, user.id)
+      } catch {
+        failed += 1
+      }
+    }
+    setClassifying(false)
+    const done = rows.length - failed
+    notifyCollections({
+      color: failed ? 'orange' : 'blue',
+      title: failed ? 'Some loans not classified' : 'Loans classified',
+      message: `${done} of ${rows.length} active ${rows.length === 1 ? 'loan' : 'loans'} classified.${
+        failed ? ` ${failed} failed; try Classify now on those.` : ''
+      }`,
     })
-    setTab('written')
-    setDialogLoanId(null)
+  }
+
+  /** Posts a write-off to the ledger; a failure keeps the write-off and offers a retry. */
+  const postToLedger = async (writeOffId: number, loanNo: string) => {
+    const toastId = `writeoff-ledger-${writeOffId}`
+    try {
+      await postWriteOffToLedger(writeOffId)
+    } catch (err) {
+      notifyCollections({
+        id: toastId,
+        color: 'orange',
+        title: 'Written off, ledger not updated',
+        autoClose: false,
+        message: (
+          <div className="space-y-2">
+            <Text size="sm">{`${loanNo}: ${errorText(err)}`}</Text>
+            <Button
+              size="compact-xs"
+              variant="light"
+              color="orange"
+              onClick={() => {
+                notifications.hide(toastId)
+                void postToLedger(writeOffId, loanNo)
+              }}
+            >
+              Retry posting
+            </Button>
+          </div>
+        ),
+      })
+    }
+  }
+
+  /** Writes the loan off, then posts it to the ledger. */
+  const writeOff = async (input: WriteOffInput): Promise<boolean> => {
+    if (!dialogLoan || !dialogLoan.isNpl) return false
+    try {
+      const w = await writeOffLoan(dialogLoan.id, input)
+      notifyCollections({
+        color: 'green',
+        title: 'Loan written off',
+        message: `${dialogLoan.loanNo} was written off for ${formatTzs(w.amount || dialogLoan.outstanding)}. Its open cases are closed.`,
+      })
+      if (w.id) void postToLedger(w.id, dialogLoan.loanNo)
+      setTab('written')
+      setDialogLoanId(null)
+      return true
+    } catch (err) {
+      notifyCollections({ color: 'red', title: 'Loan not written off', message: errorText(err) })
+      return false
+    }
   }
 
   /* ---------- columns ---------- */
@@ -449,7 +530,7 @@ export function NplPage() {
                   >
                     {r.isNpl ? 'Write off loan' : 'Write off (NPL only)'}
                   </Menu.Item>
-                  <Menu.Item leftSection={<AppIcon name="refresh-cw" />} onClick={() => classify(r)}>
+                  <Menu.Item leftSection={<AppIcon name="refresh-cw" />} onClick={() => void classify(r)}>
                     Classify now
                   </Menu.Item>
                   <Menu.Divider />
@@ -518,21 +599,6 @@ export function NplPage() {
       header: 'Approved by',
     },
     { accessor: 'date', header: 'Date', type: 'date' },
-    {
-      accessor: 'principal',
-      header: 'Principal',
-      exportValue: (w) => w.principal.toLocaleString('en-US'),
-    },
-    {
-      accessor: 'interest',
-      header: 'Interest',
-      exportValue: (w) => w.interest.toLocaleString('en-US'),
-    },
-    {
-      accessor: 'penalty',
-      header: 'Penalty',
-      exportValue: (w) => w.penalty.toLocaleString('en-US'),
-    },
   ]
 
   return (
@@ -570,54 +636,22 @@ export function NplPage() {
           </Popover>
 
           {canEdit && (
-            <Button size="xs" variant="default" leftSection={<AppIcon name="refresh-cw" />} onClick={classifyAll}>
+            <Button
+              size="xs"
+              variant="default"
+              loading={classifying}
+              disabled={loading || rows.length === 0}
+              leftSection={<AppIcon name="refresh-cw" />}
+              onClick={() => void classifyAll()}
+            >
               Classify all now
             </Button>
           )}
         </>
       }
     >
+      <PageState loading={loading} error={loadError ? errorText(loadError, 'The loans could not be loaded.') : null} onRetry={retry}>
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.showWritten && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    setTab('written')
-                    setNotice(null)
-                  }}
-                >
-                  View write-offs
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
-        {noCase.length > 0 && (
-          <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {noCase.length} non-performing {noCase.length === 1 ? 'loan has' : 'loans have'} no collection or
-                recovery case.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => navigate('/collection-cases')}>
-                Collection cases
-              </Button>
-            </div>
-          </Alert>
-        )}
-
-
         {/* row 1: the classes, they summarise the portfolio and filter the table */}
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
           {classTotals.map((c) => (
@@ -724,6 +758,7 @@ export function NplPage() {
           )}
         </div>
       </div>
+      </PageState>
 
       {/* written-off details drawer */}
       <Drawer opened={!!selected} onClose={closeView} position="right" size="lg" title={selected?.borrower ?? ''}>
@@ -745,3 +780,5 @@ export function NplPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

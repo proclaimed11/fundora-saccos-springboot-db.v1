@@ -1,14 +1,45 @@
+/**
+ * ==========================================================================================
+ *  RECOVERY CASES PAGE: loans sent to recovery, with their legal and recovery actions
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link RecoveryCasesPage}: loads the real recovery cases (GET /api/recovery-cases) and joins each to its loan,
+ *      its actions (GET /api/recovery-actions), the collection case it came from, and any write-off
+ *   2. Each row shows the overdue days ({@link OverdueDays}), past due and the class badge
+ *   3. {@link CaseDrawerBody}: the case details, its {@link Timeline} of actions and the {@link nextStep} hint
+ *   4. From the drawer staff log an action, close the case or write the loan off (then it is posted to the ledger)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
+import { PageState } from '../../components/pageState'
+import { useAuth } from '../../auth/authContext'
+import { useLoanViews } from '../../api/loans'
+import { useUserNames } from '../../api/users'
+import {
+  closeRecoveryCase,
+  logRecoveryAction,
+  postWriteOffToLedger,
+  useCollectionCases,
+  useRecoveryActions,
+  useRecoveryCases,
+  writeOffLoan,
+} from '../../api/collections'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
-import { CURRENT_USER } from '../loans/disbursementDialog'
 import { NPL_STYLE, type LoanView } from '../loans/loanApplicationsData'
 import {
   LogRecoveryActionDialog,
@@ -18,28 +49,29 @@ import {
   type WriteOffInput,
 } from './collectionDialogs'
 import {
-  LOAN_VIEWS,
-  RECOVERY_ACTION_ICON,
-  RECOVERY_ACTION_LABEL,
   RECOVERY_STALE_AFTER_DAYS,
   RECOVERY_STATUS,
-  SAMPLE_RECOVERY_ACTIONS,
-  SAMPLE_RECOVERY_CASES,
-  caseNoFor,
+  recoveryActionIcon,
+  recoveryActionLabel,
+  recoveryNoFor,
   type RecoveryAction,
   type RecoveryCase,
   type RecoveryStatus,
-  type WriteOffRecord,
+  type WriteOffEntry,
 } from './collectionsData'
-import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
-import { allWriteOffs, nextWriteOffId, saveWriteOff, writeOffFor } from './writeOffStore'
+import { useWriteOffs } from './writeOffStore'
 import { Can } from '../auth/requirePermission'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Types and settings
+
+/** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
+/** The case tabs. */
 type TabKey = 'open' | 'closed' | 'all'
 
+/** A recovery case joined with its loan and actions. */
 type RecoveryRow = RecoveryCase & {
   loan: LoanView
   loanNo: string
@@ -53,30 +85,43 @@ type RecoveryRow = RecoveryCase & {
   /** days since the last action, or since the case opened when there has been none */
   idleDays: number
   stale: boolean
-  writeOff: WriteOffRecord | null
+  writeOff: WriteOffEntry | null
   /** the collection case it was escalated from */
   sourceCaseNo: string
 }
 
-type Notice = { text: string; color: 'green' | 'blue'; viewId?: number } | null
-
+/** Which form is open, and for which case. */
 type DialogState = { kind: 'action' | 'close' | 'writeoff'; caseId: number } | null
 
+/** What each tab says when it is empty. */
 const TAB_EMPTY: Record<TabKey, string> = {
   open: 'No recovery cases are open',
   closed: 'No recovery cases have been closed yet',
   all: 'No recovery cases yet',
 }
 
+/** The status filter options. */
 const statusOptions = (Object.keys(RECOVERY_STATUS) as RecoveryStatus[]).map((s) => ({
   value: s,
   label: RECOVERY_STATUS[s].label,
 }))
 
+/** How long ago, in words. */
 const ago = (n: number) => (n <= 0 ? 'today' : n === 1 ? 'yesterday' : `${n} days ago`)
 
-/* ---------- small pieces ---------- */
+/** A Collections toast, with the Collections hand-helping icon. */
+const notifyCollections = (o: Parameters<typeof notifications.show>[0]) =>
+  notifications.show({ icon: <AppIcon name="hand-helping" size={18} />, ...o })
 
+/** The message of an error, or a fallback. */
+const errorText = (err: unknown, fallback = 'Something went wrong. Please try again.') =>
+  err instanceof Error && err.message ? err.message : fallback
+
+// #endregion
+
+// #region Small pieces
+
+/** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2.5 text-sm">
@@ -86,6 +131,7 @@ function Field({ label, value }: { label: string; value: string }) {
   )
 }
 
+/** A small heading inside a drawer. */
 function SectionTitle({ children }: { children: string }) {
   return (
     <Text size="sm" fw={600} mb={4}>
@@ -94,7 +140,7 @@ function SectionTitle({ children }: { children: string }) {
   )
 }
 
-// one value per cell (see tables.md): overdue days, past due and the arrears class are separate columns
+/** one value per cell (see tables.md): overdue days, past due and the arrears class are separate columns */
 const overdueText = (r: RecoveryRow) =>
   r.writeOff
     ? 'Loan written off'
@@ -104,6 +150,7 @@ const overdueText = (r: RecoveryRow) =>
         ? 'Not overdue now'
         : `${r.loan.overdueDays} days`
 
+/** The overdue days, in red. */
 function OverdueDays({ r }: { r: RecoveryRow }) {
   const late = !r.writeOff && r.loan.state !== 'CLOSED' && r.loan.overdueDays > 0
   return (
@@ -113,7 +160,8 @@ function OverdueDays({ r }: { r: RecoveryRow }) {
   )
 }
 
-function Timeline({ list, onView }: { list: RecoveryAction[]; onView: (a: RecoveryAction) => void }) {
+/** The case's recovery actions as a timeline. */
+function Timeline({ list }: { list: RecoveryAction[] }) {
   if (list.length === 0) {
     return (
       <div className="rounded-md border border-dashed border-gray-200 px-4 py-5 text-center text-xs text-gray-500">
@@ -127,25 +175,16 @@ function Timeline({ list, onView }: { list: RecoveryAction[]; onView: (a: Recove
       {list.map((a) => (
         <li key={a.id} className="flex gap-3">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
-            <AppIcon name={RECOVERY_ACTION_ICON[a.type]} />
+            <AppIcon name={recoveryActionIcon(a.type)} />
           </div>
           <div className="min-w-0 flex-1">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <span className="text-sm font-medium text-gray-800">{RECOVERY_ACTION_LABEL[a.type]}</span>
+              <span className="text-sm font-medium text-gray-800">{recoveryActionLabel(a.type)}</span>
               <span className="shrink-0 text-xs text-gray-400">{dayjs(a.date).format('MMM D, YYYY')}</span>
             </div>
             <div className="mt-1 text-xs text-gray-600">{a.description}</div>
             {a.amount > 0 && (
               <div className="mt-1 text-xs font-medium text-gray-800">Amount: {formatTzs(a.amount)}</div>
-            )}
-            {a.documentName && (
-              <div className="mt-1.5 flex items-center gap-2 rounded-md border border-gray-200 px-2.5 py-1.5">
-                <AppIcon name="file-text" className="text-gray-400" />
-                <span className="min-w-0 flex-1 truncate text-xs text-gray-600">{a.documentName}</span>
-                <Button size="compact-xs" variant="subtle" color="brand" onClick={() => onView(a)}>
-                  View
-                </Button>
-              </div>
             )}
             <div className="text-[11px] text-gray-400">By {a.performedBy}</div>
           </div>
@@ -155,6 +194,7 @@ function Timeline({ list, onView }: { list: RecoveryAction[]; onView: (a: Recove
   )
 }
 
+/** A short hint for what to do next on a case. */
 function nextStep(r: RecoveryRow): string {
   if (!r.last) return 'No recovery action has been logged yet. Log the first step, such as a demand letter.'
   if (r.stale) return `Nothing has been done for ${r.idleDays} days. Log the next step or close the case.`
@@ -164,8 +204,11 @@ function nextStep(r: RecoveryRow): string {
   return 'Log every legal step so the history stays complete. If the loan cannot be recovered, it can be written off.'
 }
 
-/* ---------- case drawer ---------- */
+// #endregion
 
+// #region Case drawer
+
+/** What the case drawer needs. */
 type DrawerProps = {
   row: RecoveryRow
   onLog: (r: RecoveryRow) => void
@@ -175,9 +218,9 @@ type DrawerProps = {
   onOpenBorrower: (r: RecoveryRow) => void
   onSourceCase: (r: RecoveryRow) => void
   onPayments: () => void
-  onViewDocument: (a: RecoveryAction) => void
 }
 
+/** The details of one recovery case. */
 function CaseDrawerBody({
   row: r,
   onLog,
@@ -187,7 +230,6 @@ function CaseDrawerBody({
   onOpenBorrower,
   onSourceCase,
   onPayments,
-  onViewDocument
 }: DrawerProps) {
   const isOpen = r.status === 'OPEN'
   const settlement = r.actions.filter((a) => a.type === 'NEGOTIATED_SETTLEMENT').reduce((s, a) => s + a.amount, 0)
@@ -210,13 +252,13 @@ function CaseDrawerBody({
           </Badge>
         ) : (
           r.loan.isNpl && (
-            <Badge variant="outline" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
+            <Badge variant="light" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
               NPL · {NPL_STYLE[r.loan.classification].label}
             </Badge>
           )
         )}
         <Text size="xs" c="dimmed">
-          {r.caseNo} · {r.loanNo} · Assigned to {r.assignedTo}
+          {r.caseNo} · {r.loanNo} · Collector {r.assignedTo}
         </Text>
       </div>
 
@@ -258,8 +300,7 @@ function CaseDrawerBody({
           <Text size="sm">
             {r.writeOff
               ? `The loan was written off on ${dayjs(r.writeOff.date).format('MMM D, YYYY')}. ${r.writeOff.reason}`
-              : 'This recovery case is closed.'}
-            {!r.writeOff && r.closeRemarks ? ` "${r.closeRemarks}"` : ''}
+              : `This recovery case was closed${r.closed ? ` on ${dayjs(r.closed).format('MMM D, YYYY')}` : ''}.`}
           </Text>
         </Alert>
       )}
@@ -295,7 +336,7 @@ function CaseDrawerBody({
       <div>
         <SectionTitle>{`Recovery actions (${r.actions.length})`}</SectionTitle>
         <div className="mt-3">
-          <Timeline list={r.actions} onView={onViewDocument} />
+          <Timeline list={r.actions} />
         </div>
       </div>
 
@@ -305,7 +346,7 @@ function CaseDrawerBody({
         <Field label="Escalated from" value={r.sourceCaseNo} />
         <Field label="Borrower" value={r.borrower} />
         <Field label="Loan" value={r.loanNo} />
-        <Field label="Assigned to" value={r.assignedTo} />
+        <Field label="Collector (from the collection case)" value={r.assignedTo} />
         <Field label="Opened" value={dayjs(r.opened).format('MMM D, YYYY')} />
         {r.closed && <Field label="Closed" value={dayjs(r.closed).format('MMM D, YYYY')} />}
         {r.remarks && <Field label="Remarks" value={r.remarks} />}
@@ -329,79 +370,86 @@ function CaseDrawerBody({
   )
 }
 
-/* ---------- page ---------- */
+// #endregion
 
+// #region Page
+
+/** The Recovery Cases page. */
 export function RecoveryCasesPage() {
   const navigate = useNavigate()
   const { canEdit } = usePageAccess('collections', 'recovery-cases')
   const [params, setParams] = useSearchParams()
 
-  // UI only: changes made in this session, nothing is saved yet
-  const [cases, setCases] = useState<RecoveryCase[]>(() =>
-  SAMPLE_RECOVERY_CASES.map((c) => {
-    const w = writeOffFor(c.loanId)
-    return w && c.status === 'OPEN'
-      ? { ...c, status: 'CLOSED' as const, closed: w.date, closeRemarks: 'Loan written off' }
-      : c
-  }),
-)
-  const [actions, setActions] = useState<RecoveryAction[]>(SAMPLE_RECOVERY_ACTIONS)
-  const [writeOffs, setWriteOffs] = useState<Record<number, WriteOffRecord>>(() =>
-  Object.fromEntries(
-    allWriteOffs()
-      .filter((w) => w.loanId !== null)
-      .map((w) => [
-        w.loanId as number,
-        { loanId: w.loanId as number, amount: w.amount, reason: w.reason, approvedBy: w.approvedBy, date: w.date },
-      ]),
-  ),
-)
+  const { user } = useAuth()
+  const userNames = useUserNames()
+  // the real cases, steps, loans, collection cases and write-offs
+  const casesQuery = useRecoveryCases()
+  const actionsQuery = useRecoveryActions()
+  const collectionQuery = useCollectionCases()
+  const loans = useLoanViews()
+  const writeOffs = useWriteOffs()
   const [tab, setTab] = useState<TabKey>('open')
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
-  const [viewing, setViewing] = useState<ViewableDocument | null>(null)
-  
 
-const viewDocument = (a: RecoveryAction) => {
-  if (!a.documentName) return
-  setViewing({
-    title: RECOVERY_ACTION_LABEL[a.type],
-    fileName: a.documentName,
-    subtitle: `Logged by ${a.performedBy} on ${dayjs(a.date).format('MMM D, YYYY')}`,
-    notes: a.description,
-    file: a.file,
-  })
-}
+  const loading =
+    casesQuery.isLoading || actionsQuery.isLoading || collectionQuery.isLoading || loans.isLoading || writeOffs.isLoading
+  // a failed list shows an error with a retry, never a false "nothing here"
+  const loadError = casesQuery.error ?? actionsQuery.error ?? collectionQuery.error ?? loans.error ?? writeOffs.error
+  const retry = () => {
+    void casesQuery.refetch()
+    void actionsQuery.refetch()
+    void collectionQuery.refetch()
+    void loans.refetch()
+    writeOffs.refetch()
+  }
 
-  const today = dayjs().format('YYYY-MM-DD')
-  const nextId = (list: { id: number }[]) => Math.max(0, ...list.map((x) => x.id)) + 1
+  const nameOf = (id: number | null) => (id ? (userNames.get(id) ?? `User #${id}`) : '—')
 
+  // a case whose loan is not in the loan list (not loaded, or not disbursed) is left out
   const rows = useMemo<RecoveryRow[]>(
     () =>
-      cases.map((c) => {
-        const loan = LOAN_VIEWS.find((l) => l.id === c.loanId)!
-        const list = actions
-          .filter((a) => a.recoveryCaseId === c.id)
+      (casesQuery.data ?? []).flatMap((raw) => {
+        const loan = loans.views.find((l) => l.id === raw.loanId)
+        if (!loan) return []
+        const source = (collectionQuery.data ?? []).find((c) => c.id === raw.collectionCaseId) ?? null
+        const c: RecoveryCase = {
+          id: raw.id,
+          caseNo: recoveryNoFor(raw.id),
+          loanId: raw.loanId,
+          sourceCaseId: raw.collectionCaseId,
+          status: raw.status,
+          assignedTo: source ? nameOf(source.assignedTo) : '—',
+          opened: raw.opened,
+          closed: raw.closed,
+          remarks: raw.remarks,
+        }
+        const list: RecoveryAction[] = (actionsQuery.data ?? [])
+          .filter((a) => a.recoveryCaseId === raw.id)
+          .map((a) => ({ ...a, performedBy: nameOf(a.performedBy) }))
           .sort((a, b) => b.date.localeCompare(a.date) || b.id - a.id)
         const last = list[0] ?? null
         const idleDays = dayjs().diff(dayjs(last?.date ?? c.opened), 'day')
-        const writeOff = writeOffs[c.loanId] ?? null
-        return {
-          ...c,
-          loan,
-          loanNo: loan.loanNo,
-          borrower: loan.applicantName,
-          overdueDays: loan.overdueDays,
-          outstanding: writeOff ? 0 : loan.outstanding,
-          actions: list,
-          last,
-          idleDays,
-          stale: c.status === 'OPEN' && idleDays > RECOVERY_STALE_AFTER_DAYS,
-          writeOff,
-          sourceCaseNo: c.sourceCaseId ? caseNoFor(c.sourceCaseId) : '—',
-        }
+        const writeOff = writeOffs.byLoan.get(c.loanId) ?? null
+        return [
+          {
+            ...c,
+            loan,
+            loanNo: loan.loanNo,
+            borrower: loan.applicantName,
+            overdueDays: loan.overdueDays,
+            outstanding: writeOff ? 0 : loan.outstanding,
+            actions: list,
+            last,
+            idleDays,
+            stale: c.status === 'OPEN' && idleDays > RECOVERY_STALE_AFTER_DAYS,
+            writeOff,
+            sourceCaseNo: source?.caseNo ?? '—',
+          },
+        ]
       }),
-    [cases, actions, writeOffs],
+    // nameOf only reads userNames
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [casesQuery.data, actionsQuery.data, collectionQuery.data, loans.views, writeOffs.byLoan, userNames],
   )
 
   const openRows = rows.filter((r) => r.status === 'OPEN')
@@ -430,102 +478,91 @@ const viewDocument = (a: RecoveryAction) => {
 
   const dialogCase = dialog ? rows.find((r) => r.id === dialog.caseId) : undefined
 
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
-
   /* ---------- actions ---------- */
 
-  const logAction = (input: RecoveryActionInput) => {
-    if (!dialogCase) return
-    // TODO: POST /api/collections-workflow/recovery-cases/{recoveryCaseId}/actions
-    //       { actionType, description, amount, documentPath, performedBy }
-    setActions((list) => [
-      ...list,
-      {
-        id: nextId(list),
-        recoveryCaseId: dialogCase.id,
-        type: input.type,
+  /** Logs a step on the case (POST .../recovery-cases/{id}/actions). */
+  const logAction = async (input: RecoveryActionInput): Promise<boolean> => {
+    if (!dialogCase || !user) return false
+    try {
+      await logRecoveryAction(dialogCase.id, {
+        actionType: input.type,
         description: input.description,
         amount: input.amount,
-        documentName: input.documentName,
-        file: input.file,
-        performedBy: CURRENT_USER,
-        date: today,
-      },
-    ])
-    setNotice({ color: 'green', text: `Recovery action logged on ${dialogCase.caseNo}.`, viewId: dialogCase.id })
-    setDialog(null)
+        performedBy: user.id,
+      })
+      notifyCollections({ color: 'green', title: 'Recovery action logged', message: `Logged on ${dialogCase.caseNo}.` })
+      setDialog(null)
+      return true
+    } catch (err) {
+      notifyCollections({ color: 'red', title: 'Action not logged', message: errorText(err) })
+      return false
+    }
   }
 
-  const closeCase = (remarks: string) => {
-    if (!dialogCase) return
-    // TODO: POST /api/collections-workflow/recovery-cases/{recoveryCaseId}/close { remarks }
-    setCases((list) =>
-      list.map((c) => (c.id === dialogCase.id ? { ...c, status: 'CLOSED', closed: today, closeRemarks: remarks } : c)),
-    )
-    setNotice({ color: 'blue', text: `Recovery case ${dialogCase.caseNo} is closed.` })
-    setTab('closed')
-    setDialog(null)
+  /** Closes the case (POST .../recovery-cases/{id}/close). */
+  const closeCase = async (remarks: string): Promise<boolean> => {
+    if (!dialogCase) return false
+    try {
+      await closeRecoveryCase(dialogCase.id, remarks)
+      notifyCollections({ color: 'blue', title: 'Recovery case closed', message: `${dialogCase.caseNo} is closed.` })
+      setTab('closed')
+      setDialog(null)
+      return true
+    } catch (err) {
+      notifyCollections({ color: 'red', title: 'Case not closed', message: errorText(err) })
+      return false
+    }
   }
 
-  const writeOff = (input: WriteOffInput) => {
-    if (!dialogCase || !dialogCase.loan.isNpl) return
-    // TODO: POST /api/collections-workflow/loans/{loanId}/write-off { reason, approvedBy }
-    //       needs Loan.isNpl and a loan that is not already written off.
-    //       The API zeroes the balances and closes every open case on the loan.
+  /** Posts a write-off to the ledger; a failure keeps the write-off and offers a retry. */
+  const postToLedger = async (writeOffId: number, loanNo: string) => {
+    const toastId = `writeoff-ledger-${writeOffId}`
+    try {
+      await postWriteOffToLedger(writeOffId)
+    } catch (err) {
+      notifyCollections({
+        id: toastId,
+        color: 'orange',
+        title: 'Written off, ledger not updated',
+        autoClose: false,
+        message: (
+          <div className="space-y-2">
+            <Text size="sm">{`${loanNo}: ${errorText(err)}`}</Text>
+            <Button
+              size="compact-xs"
+              variant="light"
+              color="orange"
+              onClick={() => {
+                notifications.hide(toastId)
+                void postToLedger(writeOffId, loanNo)
+              }}
+            >
+              Retry posting
+            </Button>
+          </div>
+        ),
+      })
+    }
+  }
 
-    const loan = dialogCase.loan
-    const amount = loan.outstanding
-
-    // Persist to the shared write-off store (visible on other pages)
-    saveWriteOff({
-      id: nextWriteOffId(),
-      loanId: loan.id,
-      applicantId: loan.applicantId,
-      loanNo: loan.loanNo,
-      borrower: loan.applicantName,
-      principal: loan.outstandingPrincipal,
-      interest: loan.outstandingInterest,
-      penalty: loan.outstandingPenalty,
-      amount: loan.outstanding,
-      overdueDays: loan.overdueDays,
-      classification: loan.classification,
-      reason: input.reason,
-      approvedBy: input.approvedBy,
-      date: today,
-    })
-
-    // Keep the local UI state in sync for this page
-    setWriteOffs((w) => ({
-      ...w,
-      [dialogCase.loanId]: {
-        loanId: dialogCase.loanId,
-        amount,
-        reason: input.reason,
-        approvedBy: input.approvedBy,
-        date: today,
-      },
-    }))
-
-    setCases((list) =>
-      list.map((c) =>
-        c.loanId === dialogCase.loanId && c.status === 'OPEN'
-          ? { ...c, status: 'CLOSED', closed: today, closeRemarks: 'Loan written off' }
-          : c,
-      ),
-    )
-
-    setNotice({
-      color: 'green',
-      text: `${dialogCase.loanNo} was written off for ${formatTzs(amount)}. The recovery case is now closed.`,
-      viewId: dialogCase.id,
-    })
-    setTab('closed')
-    setDialog(null)
+  /** Writes the loan off (the server closes its open cases), then posts it to the ledger. */
+  const writeOff = async (input: WriteOffInput): Promise<boolean> => {
+    if (!dialogCase || !dialogCase.loan.isNpl) return false
+    try {
+      const w = await writeOffLoan(dialogCase.loanId, input)
+      notifyCollections({
+        color: 'green',
+        title: 'Loan written off',
+        message: `${dialogCase.loanNo} was written off for ${formatTzs(w.amount || dialogCase.outstanding)}. The recovery case is closed.`,
+      })
+      if (w.id) void postToLedger(w.id, dialogCase.loanNo)
+      setTab('closed')
+      setDialog(null)
+      return true
+    } catch (err) {
+      notifyCollections({ color: 'red', title: 'Loan not written off', message: errorText(err) })
+      return false
+    }
   }
 
   /* ---------- columns ---------- */
@@ -557,8 +594,8 @@ const viewDocument = (a: RecoveryAction) => {
       exportValue: (r) => overdueText(r),
     },
     {
-      // "closeRemarks" is only the accessor, the column is not sortable
-      accessor: 'closeRemarks',
+      // "remarks" is only the accessor, the column is not sortable
+      accessor: 'remarks',
       header: 'Past due',
       sortable: false,
       exportValue: (r) => (!r.writeOff && r.loan.overdueAmount > 0 ? formatTzs(r.loan.overdueAmount) : '—'),
@@ -569,7 +606,7 @@ const viewDocument = (a: RecoveryAction) => {
       header: 'Classification',
       sortable: false,
       render: (r) => (
-        <Badge variant="outline" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
+        <Badge variant="light" color={NPL_STYLE[r.loan.classification].color} radius="sm" size="sm">
           {r.loan.isNpl ? 'NPL · ' : ''}
           {NPL_STYLE[r.loan.classification].label}
         </Badge>
@@ -603,11 +640,11 @@ const viewDocument = (a: RecoveryAction) => {
         const late = r.last ? r.stale : r.status === 'OPEN'
         return (
           <Text size="sm" fw={late ? 500 : 400} c={late ? 'orange.7' : undefined}>
-            {r.last ? `${RECOVERY_ACTION_LABEL[r.last.type]} · ${ago(r.idleDays)}` : `No action yet · opened ${ago(r.idleDays)}`}
+            {r.last ? `${recoveryActionLabel(r.last.type)} · ${ago(r.idleDays)}` : `No action yet · opened ${ago(r.idleDays)}`}
           </Text>
         )
       },
-      exportValue: (r) => (r.last ? `${RECOVERY_ACTION_LABEL[r.last.type]} ${r.last.date}` : 'No action'),
+      exportValue: (r) => (r.last ? `${recoveryActionLabel(r.last.type)} ${r.last.date}` : 'No action'),
     },
     {
       // "last" is only the accessor, the column is not sortable
@@ -625,7 +662,7 @@ const viewDocument = (a: RecoveryAction) => {
     },
     {
       accessor: 'assignedTo',
-      header: 'Assigned to',
+      header: 'Collector',
     },
     {
       accessor: 'loanNo',
@@ -716,60 +753,8 @@ const viewDocument = (a: RecoveryAction) => {
       subtitle="Legal and recovery steps for loans that stopped paying"
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Collections' }, { label: 'Recovery Cases' }]}
     >
+      <PageState loading={loading} error={loadError ? errorText(loadError, 'The recovery cases could not be loaded.') : null} onRetry={retry}>
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">{notice.text}</Text>
-              {notice.viewId && (
-                <Button
-                  size="compact-xs"
-                  onClick={() => {
-                    openView(notice.viewId!)
-                    setNotice(null)
-                  }}
-                >
-                  View case
-                </Button>
-              )}
-            </div>
-          </Alert>
-        )}
-
-        {/* recovery cases are not opened by hand, they come from escalation */}
-        <Alert color="blue" variant="light" icon={<AppIcon name="info" />}>
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <Text size="sm">
-              A recovery case is created when a collection case on a non-performing loan (90+ days overdue) is
-              escalated.
-            </Text>
-            <Button size="compact-xs" variant="default" onClick={() => navigate('/collection-cases')}>
-              Collection cases
-            </Button>
-          </div>
-        </Alert>
-
-        {stale.length > 0 && (
-          <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <Text size="sm">
-                {stale.length} open {stale.length === 1 ? 'case has' : 'cases have'} had no action for over{' '}
-                {RECOVERY_STALE_AFTER_DAYS} days.
-              </Text>
-              <Button size="compact-xs" variant="default" onClick={() => openView(stale[0].id)}>
-                Review case
-              </Button>
-            </div>
-          </Alert>
-        )}
-
-
         {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
@@ -806,6 +791,7 @@ const viewDocument = (a: RecoveryAction) => {
           />
         </div>
       </div>
+      </PageState>
 
       {/* case drawer */}
       <Drawer opened={!!selected} onClose={closeView} position="right" size="lg" title={selected?.borrower ?? ''}>
@@ -819,7 +805,6 @@ const viewDocument = (a: RecoveryAction) => {
             onOpenBorrower={(r) => navigate(`/applicants/${r.loan.applicantId}`)}
             onSourceCase={(r) => navigate(`/collection-cases?case=${r.sourceCaseId}`)}
             onPayments={() => navigate('/payments')}
-            onViewDocument={viewDocument}
           />
         )}
       </Drawer>
@@ -849,7 +834,8 @@ const viewDocument = (a: RecoveryAction) => {
         onSubmit={writeOff}
       />
 
-      <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
     </DashboardLayout>
   )
 }
+
+// #endregion
