@@ -1001,7 +1001,8 @@ export function CustomTable<T extends object>({
                 leftSectionPointerEvents="none"
                 value={search}
                 onChange={(e) => setSearch(e.currentTarget.value)}
-                w={280}
+                // 240px (was 280): enough for a name or number without crowding the filters beside it
+                w={240}
                 classNames={{ input: 'border-slate-200 placeholder:text-slate-400' }}
                 // the typed text and the placeholder a little larger than the xs default (12px)
                 // the magnifier's outline takes the theme colour
