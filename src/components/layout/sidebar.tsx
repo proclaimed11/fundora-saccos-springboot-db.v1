@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  SIDEBAR: the left menu, grouped into sections, with the current page highlighted and red counts for waiting work
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link Sidebar}: shows the sections the signed-in role may see, under their group labels
+ *   2. {@link Sidebar}: a section with many links folds; the one holding the current page opens, and its header
+ *      and links share one highlighted block (both rows use the same margins, so its edges line up)
+ *   3. {@link CountPill} / {@link SectionDot}: red counts for KYC and approvals waiting on you
+ *   4. {@link RailSection}: on the collapsed icon rail, each section's links open in a small menu beside its icon
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../appIcon'
 import { Menu, ScrollArea, Text, UnstyledButton } from '@mantine/core'
 import { useState } from 'react'
@@ -7,6 +25,9 @@ import { useApplicants } from '../../api/applicants'
 import { useAwaitingApprovals } from '../../api/loanApplications'
 import { useAuth } from '../../auth/authContext'
 
+// #region Waiting counts
+
+/** The number of applicants waiting for a KYC decision. */
 // the number of applicants waiting for a KYC decision, from GET /api/applicants (shared with the pages' cache)
 function useKycPendingCount() {
   const { data = [] } = useApplicants()
@@ -14,6 +35,7 @@ function useKycPendingCount() {
 }
 
 // the applications waiting at a level that the signed-in user's role decides ("Needs my decision" on the Approvals page)
+/** The applications waiting on the signed-in user's role. */
 function useMyApprovalsCount() {
   const { user } = useAuth()
   const { rows } = useAwaitingApprovals()
@@ -22,36 +44,46 @@ function useMyApprovalsCount() {
 }
 
 // Each count is its own component so its requests only run for roles that can see that link
+/** The KYC count pill. */
 function KycPendingCount({ collapsed, open }: { collapsed: boolean; open: boolean }) {
   return <CountPill count={useKycPendingCount()} what="waiting for KYC review" collapsed={collapsed} open={open} />
 }
 
+/** The approvals count pill. */
 function ApprovalsMineCount({ collapsed, open }: { collapsed: boolean; open: boolean }) {
   return <CountPill count={useMyApprovalsCount()} what="waiting for your approval" collapsed={collapsed} open={open} />
 }
 
 // a red dot on a closed section's header while one of its links has something waiting
+/** A red dot while KYC has items waiting. */
 function KycDot() {
   return useKycPendingCount() > 0 ? <SectionDot /> : null
 }
+/** A red dot while approvals have items waiting. */
 function ApprovalsDot() {
   return useMyApprovalsCount() > 0 ? <SectionDot /> : null
 }
+/** The red dot itself. */
 function SectionDot() {
   return <span aria-label="Has items waiting" className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
 }
 
-/* ---------- the icon rail: one icon per main nav, its sub navs in a menu beside it ---------- */
+// #endregion
+
+// #region Icon rail: one icon per main nav, its sub navs in a menu beside it
 
 // the red count shown next to a link inside the rail menu
+/** The KYC count inside the rail menu. */
 function KycMenuCount() {
   const n = useKycPendingCount()
   return n > 0 ? <MenuCount n={n} /> : null
 }
+/** The approvals count inside the rail menu. */
 function ApprovalsMenuCount() {
   const n = useMyApprovalsCount()
   return n > 0 ? <MenuCount n={n} /> : null
 }
+/** A red count in the rail menu. */
 function MenuCount({ n }: { n: number }) {
   return (
     <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white">
@@ -60,6 +92,7 @@ function MenuCount({ n }: { n: number }) {
   )
 }
 
+/** One section on the icon rail, with its links in a menu. */
 function RailSection({
   section,
   active,
@@ -140,13 +173,17 @@ function RailSection({
   )
 }
 
-/* ---------- folding sections ---------- */
+// #endregion
+
+// #region Folding sections
 
 // a role that sees this many links or fewer keeps every section open: folding a short list only adds clicks
 const FOLD_FROM_ITEMS = 9
+/** The section a link belongs to. */
 const sectionOf = (sections: NavSection[], key: string) => sections.find((s) => s.items.some((i) => i.key === key))
 
 // the red count pill at the end of a menu row (a dot on the icon when the sidebar is collapsed)
+/** The red count pill at the end of a menu row. */
 function CountPill({ count, what, collapsed, open }: { count: number; what: string; collapsed: boolean; open: boolean }) {
   if (count === 0) return null
 
@@ -175,6 +212,11 @@ function CountPill({ count, what, collapsed, open }: { count: number; what: stri
   )
 }
 
+// #endregion
+
+// #region Sidebar
+
+/** What the sidebar needs from the layout. */
 type SidebarProps = {
   active: string
   onChange: (key: string) => void
@@ -185,6 +227,7 @@ type SidebarProps = {
   collapsed: boolean
 }
 
+/** The left menu. */
 export function Sidebar({
   active,
   onChange,
@@ -294,7 +337,7 @@ export function Sidebar({
                     aria-expanded={isOpen}
                     // the section holding the current page shows the same active state as a single nav (Dashboard):
                     // the highlighted pill and the filled theme-coloured icon chip
-                    className={`group flex ml-5 mr-2 w-[calc(100%-28px)] rounded-md items-center gap-3 pl-1.5 pr-3 py-[3px] text-left transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${
+                    className={`group flex ml-5 mr-2 w-[calc(100%-1.75rem)] rounded-md items-center gap-3 pl-1.5 pr-3 py-[3px] text-left transition-colors hover:bg-sidebar-highlight hover:text-sidebar-highlight-text ${
                       keys.includes(active) ? 'bg-sidebar-highlight text-sidebar-highlight-text' : 'text-sidebar-text'
                     } ${grouped ? 'rounded-b-none' : ''} ${expandedOnly}`}
                   >
@@ -369,7 +412,7 @@ export function Sidebar({
                       // is a soft pill (no bar on the left edge any more)
                       // the highlight starts 6px before the icon chip; on the icon rail it is centred instead
                       className={`group relative ${
-                        grouped ? 'w-full' : 'ml-5 mr-2 w-[calc(100%-28px)]'
+                        grouped ? 'w-full' : 'ml-5 mr-2 w-[calc(100%-1.75rem)]'
                       } rounded-md flex items-center text-left transition-colors ${
                         foldable ? 'gap-2 py-[5px] pl-[50px] pr-3' : 'gap-3 pl-1.5 pr-3 py-[3px]'
                       } ${collapsed ? 'lg:mx-2 lg:w-[calc(100%-1rem)]' : ''} ${
@@ -449,3 +492,5 @@ export function Sidebar({
     </>
   )
 }
+
+// #endregion
