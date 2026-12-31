@@ -1,3 +1,20 @@
+/**
+ * ==========================================================================================
+ *  APP ROUTES: which page opens at which address, and who may open it
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoginRoute} / {@link TwoFactorRoute}: sign in, then the emailed code when 2FA is on
+ *   2. {@link ForgotPasswordRoute} / {@link ResetPasswordRoute}: get back into an account
+ *   3. {@link ProtectedRoute}: every other page needs a signed-in user
+ *   4. {@link App}: the address of every page, each behind the permission it needs (RequirePermission)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { Navigate, Outlet, Route, Routes, useLocation, useNavigate } from 'react-router-dom'
 import { useAuth } from './auth/authContext'
 import { RequirePermission } from './pages/auth/requirePermission'
@@ -31,6 +48,7 @@ import { RecoveryCasesPage } from './pages/collections/recoveryCases'
 import { NplPage } from './pages/collections/npl'
 import { ChartOfAccountsPage } from './pages/accounting/chartOfAccounts'
 import { GlTransactionsPage } from './pages/accounting/glTransactions'
+import { BalanceSheetPage, ProfitLossPage, TrialBalancePage } from './pages/accounting/financialStatements'
 import { ReportsPage } from './pages/reports/reports'
 import { UsersPage } from './pages/administration/users/users'
 import { RolesPage } from './pages/administration/roles/roles'
@@ -43,12 +61,15 @@ import { SecuritiesPage } from './pages/loans/securities'
 import { SessionWatcher } from './auth/sessionWatcher'
 import { ErrorBoundary } from './components/errorBoundary'
 
-// pages inside this route need a logged-in user
+// #region Route guards
+
+/** Pages inside this route need a logged-in user. */
 function ProtectedRoute() {
   const { isAuthenticated } = useAuth()
   return isAuthenticated ? <Outlet /> : <Navigate to="/login" replace />
 }
 
+/** The sign-in page (a signed-in user goes straight to the dashboard). */
 function LoginRoute() {
   const { isAuthenticated, login } = useAuth()
   const navigate = useNavigate()
@@ -75,6 +96,7 @@ function LoginRoute() {
   )
 }
 
+/** The page that asks for the emailed sign-in code. */
 function TwoFactorRoute() {
   const { isAuthenticated } = useAuth()
   const state = useLocation().state as { twoFactorToken?: string } | null
@@ -84,18 +106,25 @@ function TwoFactorRoute() {
   return <TwoFactor />
 }
 
+/** The page that sends a password reset link. */
 function ForgotPasswordRoute() {
   const { isAuthenticated } = useAuth()
   if (isAuthenticated) return <Navigate to="/" replace />
   return <ForgotPassword />
 }
 
+/** The page that sets a new password from the link. */
 function ResetPasswordRoute() {
   const { isAuthenticated } = useAuth()
   if (isAuthenticated) return <Navigate to="/" replace />
   return <ResetPassword />
 }
 
+// #endregion
+
+// #region Routes
+
+/** Every page and its address. */
 function App() {
   const { isAuthenticated } = useAuth()
   const { pathname } = useLocation()
@@ -181,6 +210,15 @@ function App() {
           <Route element={<RequirePermission area="accounting" page="gl-transactions" />}>
             <Route path="/gl-transactions" element={<GlTransactionsPage />} />
           </Route>
+          <Route element={<RequirePermission area="accounting" page="trial-balance" />}>
+            <Route path="/trial-balance" element={<TrialBalancePage />} />
+          </Route>
+          <Route element={<RequirePermission area="accounting" page="balance-sheet" />}>
+            <Route path="/balance-sheet" element={<BalanceSheetPage />} />
+          </Route>
+          <Route element={<RequirePermission area="accounting" page="profit-loss" />}>
+            <Route path="/profit-loss" element={<ProfitLossPage />} />
+          </Route>
 
           {/* reports: one page, so the guard asks about the area */}
           <Route element={<RequirePermission area="reports" />}>
@@ -219,5 +257,7 @@ function App() {
     </>
   )
 }
+
+// #endregion
 
 export default App

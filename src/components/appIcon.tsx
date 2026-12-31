@@ -105,7 +105,11 @@ import {
   FileCheck2,
   FileUser,
   ChevronUp,
-  SaveCheck
+  SaveCheck,
+  BanknoteArrowDown,
+  BanknoteArrowUp,
+  BanknoteCheck,
+  BanknoteX,
 } from 'lucide-react'
 
 // #region Icons
@@ -201,7 +205,11 @@ const icons = {
  'file-check': FileCheck2,
  'file-user': FileUser,
  'chevron-up': ChevronUp,
- 'save-check': SaveCheck
+ 'save-check': SaveCheck,
+  'banknote-arrow-down': BanknoteArrowDown,
+  'banknote-arrow-up': BanknoteArrowUp,
+  'banknote-check': BanknoteCheck,
+  'banknote-x': BanknoteX,
 } satisfies Record<string, LucideIcon>
 
 /** One allowed icon name. */

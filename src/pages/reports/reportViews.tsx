@@ -1,6 +1,6 @@
 /**
  * ==========================================================================================
- *  REPORT VIEWS: the five reports (portfolio, NPL, aging, efficiency, trial balance)
+ *  REPORT VIEWS: the four loan reports (portfolio, NPL, aging, efficiency)
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
@@ -9,8 +9,6 @@
  *   2. {@link NplView}: loans and amounts per NPL class
  *   3. {@link AgingView}: overdue loans grouped by how late they are
  *   4. {@link EfficiencyView}: how much of what was due was collected
- *   5. {@link TrialView}: the GL trial balance
- *   6. {@link IncomeView} / {@link BalanceView}: the income statement and balance sheet, built from the trial balance
  */
 
 // ==========================================================================================
@@ -19,23 +17,12 @@
 
 import { AppIcon } from '../../components/appIcon'
 import { Badge, Button, Progress, Text } from '@mantine/core'
-import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { BucketChart, type Bucket } from '../../components/dashboard/bucketChart'
 import { LoansByStatus } from '../../components/dashboard/loansByStatus'
 import { PortfolioHealth } from '../../components/dashboard/portfolioHealth'
 import { formatTzs } from '../../utils/format'
 import { NPL_STYLE } from '../loans/loanApplicationsData'
-import { ACCOUNT_TYPE, type TrialBalanceRow } from '../accounting/accountingData'
-import type {
-  AgingReport,
-  BalanceSheet,
-  EfficiencyReport,
-  IncomeStatement,
-  StatementLine,
-  NplReport,
-  PortfolioSummary,
-  TrialBalanceReport,
-} from './reportsData'
+import type { AgingReport, EfficiencyReport, NplReport, PortfolioSummary } from './reportsData'
 
 // #region Shared types
 
@@ -379,192 +366,6 @@ export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go)
           Open penalties &amp; grace
         </Button>
       </div>
-    </div>
-  )
-}
-
-// #endregion
-
-// #region 5. GL trial balance
-
-/** The trial balance columns. */
-const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
-  // one value per cell (see tables.md), same layout as the GL trial balance
-  { accessor: 'accountCode', header: 'Account code' },
-  { accessor: 'accountName', header: 'Account name' },
-  {
-    accessor: 'accountType',
-    header: 'Type',
-    render: (r) => (
-      <Badge variant="light" color={ACCOUNT_TYPE[r.accountType].color} radius="sm" size="sm">
-        {ACCOUNT_TYPE[r.accountType].label}
-      </Badge>
-    ),
-    exportValue: (r) => ACCOUNT_TYPE[r.accountType].label,
-  },
-  { accessor: 'netBalance', header: 'Net balance', exportValue: (r) => formatTzs(Math.abs(r.netBalance)) },
-  {
-    // "id" is only the accessor, the column is not sortable
-    accessor: 'id',
-    header: 'Side',
-    sortable: false,
-    exportValue: (r) => (r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'),
-  },
-  {
-    accessor: 'totalDebit',
-    header: 'Total debit',
-    exportValue: (r) => (r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'),
-  },
-  {
-    accessor: 'totalCredit',
-    header: 'Total credit',
-    exportValue: (r) => (r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'),
-  },
-]
-
-/** Report 5: GL trial balance. */
-export function TrialView({ data: r, go }: { data: TrialBalanceReport } & Go) {
-  return (
-    <div className="space-y-4">
-      <div className="flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-4 py-3">
-        <Badge variant="light" color={r.balanced ? 'green' : 'red'} radius="sm" size="sm">
-          {r.balanced ? 'Balanced' : 'Not balanced'}
-        </Badge>
-        <span className="text-sm text-gray-700">
-          Total debit <span className="font-medium">{formatTzs(r.totalDebit)}</span>
-        </span>
-        <span className="text-sm text-gray-700">
-          Total credit <span className="font-medium">{formatTzs(r.totalCredit)}</span>
-        </span>
-        <Button size="compact-xs" variant="default" className="sm:ml-auto" onClick={() => go('/gl-transactions')}>
-          Open GL transactions
-        </Button>
-      </div>
-
-      <CustomTable<TrialBalanceRow>
-        size="md"
-        data={r.accountBalances}
-        columns={trialColumns}
-        searchInput
-        searchPlaceholder="Search account"
-        searchKeys={['accountCode', 'accountName']}
-        defaultSort={{ accessor: 'accountCode', direction: 'asc' }}
-        noRecordText="No entries were posted in this period"
-        onRowClick={(row) => go(`/gl-transactions?account=${row.accountCode}`)}
-        exportCsv
-        exportFileName="gl-trial-balance"
-        print
-        printTitle="GL Trial Balance"
-      />
-    </div>
-  )
-}
-
-// #endregion
-
-// #region Financial statements
-
-/** One section of a statement: its account lines (each opens that account's entries) and a total line. */
-function StatementSection({
-  title,
-  lines,
-  totalLabel,
-  total,
-  empty,
-  go,
-}: {
-  title: string
-  lines: StatementLine[]
-  totalLabel: string
-  total: number
-  empty: string
-} & Go) {
-  return (
-    <div>
-      <SectionTitle>{title}</SectionTitle>
-      {lines.length === 0 ? (
-        <div className="border-b border-gray-100 py-2.5 text-xs text-gray-400">{empty}</div>
-      ) : (
-        lines.map((l) => (
-          <button
-            key={l.accountCode}
-            type="button"
-            onClick={() => go(`/gl-transactions?account=${l.accountCode}`)}
-            title="Open this account's entries"
-            className="flex w-full justify-between gap-4 border-b border-gray-100 py-2.5 text-left text-sm hover:bg-gray-50"
-          >
-            <span className="min-w-0 text-gray-600">
-              {l.accountName} <span className="text-xs text-gray-400">· {l.accountCode}</span>
-            </span>
-            <span className="whitespace-nowrap font-medium text-gray-800">{formatTzs(l.amount)}</span>
-          </button>
-        ))
-      )}
-      <Field label={totalLabel} value={formatTzs(total)} strong />
-    </div>
-  )
-}
-
-/** Report 6: income statement (profit and loss). */
-export function IncomeView({ data: r, go }: { data: IncomeStatement } & Go) {
-  const loss = r.netProfit < 0
-  const margin = r.totalIncome > 0 ? pct((r.netProfit / r.totalIncome) * 100) : '—'
-  return (
-    <div className="space-y-6">
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-        <Tile label="Total income" value={formatTzs(r.totalIncome)} hint="Interest, penalties and other income" />
-        <Tile label="Total expenses" value={formatTzs(r.totalExpenses)} hint="Write-offs and other expenses" />
-        <Tile label={loss ? 'Net loss' : 'Net profit'} value={formatTzs(r.netProfit)} hint={`Margin ${margin}`} />
-      </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <StatementSection title="Income" lines={r.income} totalLabel="Total income" total={r.totalIncome} empty="No income posted yet" go={go} />
-        <StatementSection title="Expenses" lines={r.expenses} totalLabel="Total expenses" total={r.totalExpenses} empty="No expenses posted yet" go={go} />
-      </div>
-      <div className={`flex items-center justify-between rounded-md px-4 py-3 ${loss ? 'bg-red-50' : 'bg-green-50'}`}>
-        <span className="text-sm font-medium text-gray-700">{loss ? 'Net loss' : 'Net profit'}</span>
-        <span className={`text-base font-semibold ${loss ? 'text-red-700' : 'text-green-700'}`}>{formatTzs(r.netProfit)}</span>
-      </div>
-      <p className="text-[11px] text-gray-400">
-        Built from the posted ledger entries (the trial balance). Entries waiting to be posted are not included.
-      </p>
-    </div>
-  )
-}
-
-/** Report 7: balance sheet. */
-export function BalanceView({ data: r, go }: { data: BalanceSheet } & Go) {
-  return (
-    <div className="space-y-6">
-      <div className="flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-4 py-3">
-        <Badge variant="light" color={r.balanced ? 'green' : 'red'} radius="sm" size="sm">
-          {r.balanced ? 'Balanced' : 'Not balanced'}
-        </Badge>
-        <span className="text-sm text-gray-700">
-          Assets <span className="font-medium">{formatTzs(r.totalAssets)}</span>
-        </span>
-        <span className="text-sm text-gray-700">
-          Liabilities and equity <span className="font-medium">{formatTzs(r.totalLiabilitiesAndEquity)}</span>
-        </span>
-      </div>
-      <div className="grid gap-6 lg:grid-cols-2">
-        <StatementSection title="Assets" lines={r.assets} totalLabel="Total assets" total={r.totalAssets} empty="No assets posted yet" go={go} />
-        <div className="space-y-6">
-          <StatementSection title="Liabilities" lines={r.liabilities} totalLabel="Total liabilities" total={r.totalLiabilities} empty="No liabilities posted yet" go={go} />
-          <div>
-            <StatementSection title="Equity" lines={r.equity} totalLabel="Total equity" total={r.totalEquity} empty="No equity posted yet" go={go} />
-            {Math.abs(r.openingEquity) >= 0.005 && (
-              <Field label="Opening balance equity (other side of the opening balances)" value={formatTzs(r.openingEquity)} />
-            )}
-            <Field label="Profit to date (from the income statement)" value={formatTzs(r.currentProfit)} />
-            <Field label="Total liabilities and equity" value={formatTzs(r.totalLiabilitiesAndEquity)} strong />
-          </div>
-        </div>
-      </div>
-      <p className="text-[11px] text-gray-400">
-        Built from the posted ledger entries plus each account&apos;s opening balance (the money it held before the
-        system started), matched by an opening balance equity line. Profit to date sits under equity until the books
-        are closed.
-      </p>
     </div>
   )
 }

@@ -9,6 +9,8 @@
  *      reports get the chosen period, the previous one and the change
  *   2. {@link downloadReportExcel}: loads exceljs only now (so pages stay light), writes the company block, the
  *      date box, the title bar and the rows with fills, borders and number formats, then downloads the file
+ *   3. {@link downloadModelExcel}: the same file from a layout a page has already built (the financial statements,
+ *      so the file always matches the screen, however many periods are compared)
  */
 
 // ==========================================================================================
@@ -23,16 +25,16 @@ import type { BalanceSheet, Generated, IncomeStatement, ReportInfo, StatementLin
 // #region Layout model
 
 /** How a row looks: a dark section bar, a bold sub-heading, a normal line, a total, the grand total, a note or a gap. */
-type RowStyle = 'section' | 'sub' | 'line' | 'total' | 'grand' | 'note' | 'blank'
+export type RowStyle = 'section' | 'sub' | 'line' | 'total' | 'grand' | 'note' | 'blank'
 
-/** One row: its look and its cells (text or numbers, in column order). */
-type Row = { style: RowStyle; cells: (string | number | null)[] }
+/** One row: its look and its cells (text or numbers, in column order; a percent column holds a fraction, 0.125 = 12.5%). */
+export type Row = { style: RowStyle; cells: (string | number | null)[] }
 
-/** One column: its heading, width and whether it holds amounts. */
-type Column = { header: string; width: number; numeric: boolean }
+/** One column: its heading, width, whether it holds numbers, and whether those are percentages. */
+export type Column = { header: string; width: number; numeric: boolean; percent?: boolean }
 
 /** A report laid out for Excel. */
-type Model = { columns: Column[]; rows: Row[]; landscape?: boolean }
+export type Model = { columns: Column[]; rows: Row[]; landscape?: boolean }
 
 /** The company shown at the top. */
 export type ExcelCompany = { name: string; location: string; phone: string; email: string }
@@ -283,7 +285,7 @@ const COLORS = {
 const fill = (argb: string) => ({ type: 'pattern' as const, pattern: 'solid' as const, fgColor: { argb } })
 
 /** Writes the company block, date box and title bar; returns the next free row. */
-function writeHeader(ws: Worksheet, input: ExcelInput, width: number): number {
+function writeHeader(ws: Worksheet, input: ModelExcelInput, width: number): number {
   ws.getCell(1, 1).value = input.company.name || 'Company'
   ws.getCell(1, 1).font = { size: 16, bold: true, color: { argb: COLORS.text } }
   ws.getCell(2, 1).value = input.company.location
@@ -335,7 +337,7 @@ function writeRows(ws: Worksheet, model: Model, start: number) {
       const value = row.cells[col - 1]
       if (value !== undefined && value !== null) c.value = value
       c.font = { size: 10, color: { argb: COLORS.text } }
-      if (spec.numeric && typeof value === 'number') c.numFmt = money
+      if (spec.numeric && typeof value === 'number') c.numFmt = spec.percent ? '+0.0%;[Red]-0.0%;"-"' : money
       if (spec.numeric) c.alignment = { horizontal: 'right' }
 
       if (row.style === 'section') {
@@ -363,8 +365,20 @@ function writeRows(ws: Worksheet, model: Model, start: number) {
 
 /** Builds the styled Excel file and downloads it. */
 export async function downloadReportExcel(input: ExcelInput) {
+  await writeWorkbook(input, modelFor(input))
+}
+
+/** What a ready-made layout needs besides its rows: the title, company, date box and file name. */
+export type ModelExcelInput = Pick<ExcelInput, 'info' | 'company' | 'dateBox' | 'fileName'>
+
+/** Builds the styled Excel file from a layout the page has already built, and downloads it. */
+export async function downloadModelExcel(input: ModelExcelInput, model: Model) {
+  await writeWorkbook(input, model)
+}
+
+/** Writes the workbook (header, rows, footer) and downloads it. */
+async function writeWorkbook(input: ModelExcelInput, model: Model) {
   const ExcelJS = (await import('exceljs')).default
-  const model = modelFor(input)
   const wb = new ExcelJS.Workbook()
   wb.creator = input.company.name || 'Fundora'
   wb.created = new Date()

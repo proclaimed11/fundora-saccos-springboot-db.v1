@@ -5,7 +5,7 @@
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link header}: the company heading at the top of the page
+ *   1. {@link header}: the company heading at the top of the page (from GET /api/company-profiles/current)
  *   2. {@link printVoucher}: builds the voucher (amount, accounts, journal) and opens the print window
  */
 
@@ -16,7 +16,7 @@
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
 import { escapeHtml as e, printHtml } from '../../utils/printHtml'
-import { SAMPLE_PROFILE } from '../administration/companyProfile/companyProfileData'
+import { loadCurrentCompany, type CurrentCompany } from '../../api/companyProfile'
 import {
   METHOD_LABEL,
   journalFor,
@@ -28,13 +28,16 @@ import {
 
 // #region Shared pieces
 
-/** TODO: the company details come from GET /api/company-profiles/current */
-const header = (title: string) => `
+/** The company heading at the top of the page (just the title when the company profile could not be loaded). */
+const header = (title: string, c: CurrentCompany | null) => {
+  const contacts = c ? [c.location, c.phone, c.email].filter(Boolean).map(e).join(' · ') : ''
+  return `
   <div class="head">
-    <div class="co">${e(SAMPLE_PROFILE.companyName)}</div>
-    <div class="muted">${e(SAMPLE_PROFILE.location)} · ${e(SAMPLE_PROFILE.phone)} · ${e(SAMPLE_PROFILE.email)}</div>
+    ${c?.companyName ? `<div class="co">${e(c.companyName)}</div>` : ''}
+    ${contacts ? `<div class="muted">${contacts}</div>` : ''}
     <h1>${e(title)}</h1>
   </div>`
+}
 
 /** One label and value row of a table. */
 const row = (label: string, value: string) => `<tr><td class="k">${e(label)}</td><td>${e(value)}</td></tr>`
@@ -43,13 +46,14 @@ const row = (label: string, value: string) => `<tr><td class="k">${e(label)}</td
 
 // #region Disbursement voucher
 
-/** Prints the disbursement voucher for an application. */
-export function printVoucher(
+/** Prints the disbursement voucher for an application, headed with the company details from the company profile. */
+export async function printVoucher(
   a: LoanApplication,
   record: DisbursementRecord,
   source?: CompanyAccount,
   member?: MemberAccount,
 ) {
+  const company = await loadCurrentCompany().catch(() => null)
   const journal = journalFor(record.amount, source)
     .map(
       (l) => `<tr>
@@ -61,7 +65,7 @@ export function printVoucher(
     .join('')
 
   const body = `
-    ${header('Disbursement voucher')}
+    ${header('Disbursement voucher', company)}
     <table>
       ${row('Voucher for', a.applicationNo)}
       ${row('Borrower', a.applicantName)}

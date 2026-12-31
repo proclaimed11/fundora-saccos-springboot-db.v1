@@ -1,6 +1,23 @@
+/**
+ * ==========================================================================================
+ *  CONTRACT TEMPLATE: the wording, the filled-in values and the print-out of a loan contract
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link PLACEHOLDERS}: the {{key}} fields a clause can use
+ *   2. {@link valuesFor}: the real values for one application (the company name comes from the company profile)
+ *   3. {@link defaultContent}: the standard wording under the {@link CONTRACT_TITLE} heading
+ *   4. {@link validateContent}: checks an edited contract still has the required figures
+ *   5. {@link printContract}: prints the contract exactly as the review dialog shows it
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
-import { SAMPLE_PROFILE } from '../administration/companyProfile/companyProfileData'
 import {
   contractFor,
   estimateInstallment,
@@ -12,10 +29,17 @@ import {
 } from './loanApplicationsData'
 import { escapeHtml, printHtml } from '../../utils/printHtml'
 
+// #region Contract shape and placeholders
+
+/** The heading of every loan contract (the backend has no field for it yet, BACKEND_ISSUES #36). */
+export const CONTRACT_TITLE = 'LOAN AGREEMENT'
+
+/** One numbered clause of the contract. */
 export type ContractClause = { id: number; title: string; body: string }
+/** The contract's title and its clauses. */
 export type ContractContent = { title: string; clauses: ContractClause[] }
 
-// the fields a clause can use, written as {{key}}
+/** The fields a clause can use, written as {{key}}. */
 export const PLACEHOLDERS = [
   { key: 'companyName', label: 'Company name' },
   { key: 'borrowerName', label: 'Borrower name' },
@@ -32,18 +56,21 @@ export const PLACEHOLDERS = [
   { key: 'penaltyRate', label: 'Penalty rate' },
 ] as const
 
-// these must stay in the contract so the figures always match the loan
+/** These must stay in the contract so the figures always match the loan. */
 const REQUIRED = ['principal', 'interestRate', 'tenure'] as const
 
+/** The readable name of a placeholder. */
 const labelOf = (key: string) => PLACEHOLDERS.find((p) => p.key === key)?.label ?? key
 
-// the application's contract: the real one from GET /api/loan-contracts when the screen loaded it
-// (null = none generated yet), else the sample one (sample screens never set a.contract)
+// #endregion
+
+// #region Contract values
+
+/** The application's contract: the real one from GET /api/loan-contracts when the screen loaded it (null = none generated yet), else the sample one (sample screens never set a.contract). */
 export const contractOf = (a: LoanApplication): ContractRow | null =>
   a.contract !== undefined ? a.contract : contractFor(a)
 
-// the application with the terms written on its contract (finalAmount / finalInterestRate / finalTenure),
-// so the amounts, installment and total match the contract even if they differ from what was requested
+/** The application with the terms written on its contract (finalAmount / finalInterestRate / finalTenure), so the amounts, installment and total match the contract even if they differ from what was requested. */
 export function withContractTerms(a: LoanApplication): LoanApplication {
   const c = contractOf(a)
   return {
@@ -54,8 +81,8 @@ export function withContractTerms(a: LoanApplication): LoanApplication {
   }
 }
 
-// the real values for one application; companyName comes from GET /api/company-profiles/current (useCompanyName)
-export function valuesFor(application: LoanApplication, companyName = SAMPLE_PROFILE.companyName): Record<string, string> {
+/** The real values for one application; companyName comes from GET /api/company-profiles/current (useCompanyName). */
+export function valuesFor(application: LoanApplication, companyName: string): Record<string, string> {
   const contract = contractOf(application)
   const a = withContractTerms(application)
   const firstDue = scheduleFor(a)[0]?.dueDate
@@ -76,11 +103,15 @@ export function valuesFor(application: LoanApplication, companyName = SAMPLE_PRO
   }
 }
 
-// swaps {{key}} for its value, an unknown key is left as it is
+/** Swaps {{key}} for its value, an unknown key is left as it is. */
 export const fillPlaceholders = (text: string, values: Record<string, string>) =>
   text.replace(/\{\{(\w+)\}\}/g, (match, key: string) => values[key] ?? match)
 
-// the default wording, used until someone edits this contract
+// #endregion
+
+// #region Contract wording
+
+/** The default wording, used until someone edits this contract. */
 export function defaultContent(a: LoanApplication): ContractContent {
   const clauses: Omit<ContractClause, 'id'>[] = [
     {
@@ -114,12 +145,12 @@ export function defaultContent(a: LoanApplication): ContractContent {
   }
 
   return {
-    title: SAMPLE_PROFILE.contractTitle, // TODO: from the company profile
+    title: CONTRACT_TITLE,
     clauses: clauses.map((c, i) => ({ id: i + 1, ...c })),
   }
 }
 
-// the problems that stop an edited contract from being saved, empty means it is fine
+/** The problems that stop an edited contract from being saved, empty means it is fine. */
 export function validateContent(c: ContractContent): string[] {
   const problems: string[] = []
 
@@ -147,17 +178,22 @@ export function validateContent(c: ContractContent): string[] {
   return problems
 }
 
+/** True when two contracts have the same wording. */
 export const sameContent = (a: ContractContent, b: ContractContent) =>
   JSON.stringify({ t: a.title, c: a.clauses.map((x) => [x.title, x.body]) }) ===
   JSON.stringify({ t: b.title, c: b.clauses.map((x) => [x.title, x.body]) })
 
-// **word** becomes bold, new lines are kept
+// #endregion
+
+// #region Printing
+
+/** **word** becomes bold, new lines are kept. */
 const rich = (text: string) =>
   escapeHtml(text)
     .replace(/\*\*([^*]+)\*\*/g, '<b>$1</b>')
     .replace(/\n/g, '<br/>')
 
-// prints the contract exactly as the review dialog shows it
+/** Prints the contract exactly as the review dialog shows it. */
 export function printContract(
   content: ContractContent,
   values: Record<string, string>,
@@ -181,3 +217,5 @@ export function printContract(
 
   printHtml(`Contract ${contractNo}`, body, 'body { font-family: Georgia, serif; font-size: 13px; }')
 }
+
+// #endregion

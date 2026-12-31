@@ -1,11 +1,12 @@
 /**
  * ==========================================================================================
- *  REPORTS DATA: the list of reports, the shape of each report and its CSV download
+ *  REPORTS DATA: the list of reports and statements, the shape of each one and its CSV download
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link REPORTS}: the reports, each with its group, icon, source and which dates it uses ({@link ReportPeriod})
+ *   1. {@link REPORTS}: the loan reports on the Reports page; {@link STATEMENTS}: the three financial statements, each
+ *      on its own Accounting page (src/pages/accounting/financialStatements.tsx)
  *   2. {@link rangeFor} / {@link presetGroups}: the period choices (months, quarters, years, custom)
  *   3. {@link trialFromLedger}: the trial balance for a period, added up from the posted ledger entries
  *   4. {@link PortfolioSummary} / {@link NplReport} / {@link AgingReport} / {@link EfficiencyReport} /
@@ -46,20 +47,26 @@ export type ReportInfo = {
   period: ReportPeriod
 }
 
-/** The reports. The accounting ones work for any period, from the posted ledger entries; the others are live
- *  "as of now" from the server until it supports dates (BACKEND_ISSUES #33). */
+/** The loan reports on the Reports page, live "as of now" from the server until it supports dates (BACKEND_ISSUES #33). */
 export const REPORTS: ReportInfo[] = [
   { key: 'portfolio', label: 'Portfolio summary', group: 'Portfolio', icon: 'file-check', description: 'The loan book at a glance: how much was lent, what is still owed and how risky it is', endpoint: '/api/reports/portfolio-summary', period: 'now' },
   { key: 'npl', label: 'NPL classification', group: 'Portfolio', icon: 'triangle-alert', description: 'Active loans grouped by how late they are, from Current to Loss', endpoint: '/api/reports/npl', period: 'now' },
   { key: 'aging', label: 'Collections aging', group: 'Collections', icon: 'clock', description: 'Overdue loans grouped by how many days they are late', endpoint: '/api/reports/collections-aging', period: 'now' },
   { key: 'efficiency', label: 'Collection efficiency', group: 'Collections', icon: 'hand-helping', description: 'How much of the money that has fallen due so far was collected', endpoint: '/api/reports/collection-efficiency', period: 'now' },
-  { key: 'trial', label: 'GL trial balance', group: 'Accounting', icon: 'scale', description: 'Debit and credit totals for every account with entries posted in the period', endpoint: '/api/gl-transactions', period: 'range' },
-  { key: 'income', label: 'Income statement', group: 'Accounting', icon: 'chart-column-increasing', description: 'Income earned minus expenses in the period, and the profit or loss', endpoint: '/api/gl-transactions', period: 'range' },
-  { key: 'balance', label: 'Balance sheet', group: 'Accounting', icon: 'landmark', description: 'What the SACCO owns against what it owes, plus its equity, on the end date', endpoint: '/api/gl-transactions', period: 'asOf' },
 ]
 
+/** Which financial statement. */
+export type StatementKey = 'trial' | 'income' | 'balance'
+
+/** The three financial statements, worked out for any period from the posted ledger entries. */
+export const STATEMENTS: Record<StatementKey, ReportInfo> = {
+  trial: { key: 'trial', label: 'Trial Balance', group: 'Accounting', icon: 'scale', description: 'Debit and credit totals for every account with entries posted in the period', endpoint: '/api/gl-transactions', period: 'range' },
+  income: { key: 'income', label: 'Profit & Loss', group: 'Accounting', icon: 'chart-column-increasing', description: 'Income earned minus expenses in the period, and the profit or loss', endpoint: '/api/gl-transactions', period: 'range' },
+  balance: { key: 'balance', label: 'Balance Sheet', group: 'Accounting', icon: 'landmark', description: 'What the SACCO owns against what it owes, plus its equity, on a given day', endpoint: '/api/gl-transactions', period: 'asOf' },
+}
+
 /** The picker's group order. */
-export const REPORT_GROUPS: ReportGroup[] = ['Accounting', 'Portfolio', 'Collections']
+export const REPORT_GROUPS: ReportGroup[] = ['Portfolio', 'Collections']
 
 /** The report picker's options, grouped. */
 export const reportPickerData = REPORT_GROUPS.map((g) => ({

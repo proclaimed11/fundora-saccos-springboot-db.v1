@@ -1,11 +1,11 @@
 /**
  * ==========================================================================================
- *  GL TRANSACTIONS PAGE: every posted ledger entry, with the trial balance
+ *  GENERAL LEDGER PAGE: every posted ledger entry (the Trial Balance has its own page)
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link GlTransactionsPage}: loads the ledger and works out the totals and trial balance
+ *   1. {@link GlTransactionsPage}: loads the ledger and works out the totals
  *   2. The table lists each transaction with its {@link TypeBadge}; clicking one opens {@link TransactionDrawerBody}
  *   3. A posted entry is final; a mistake is fixed with a reversing entry
  */
@@ -23,23 +23,13 @@ import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/c
 import { notifications, type NotificationData } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
-import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
 import { JournalPreview } from '../loans/disbursementDialog'
 import { type JournalLine } from '../loans/loanApplicationsData'
 import { PageState } from '../../components/pageState'
 import { useLedger } from '../../api/ledger'
 import { JournalEntryDialog, type JournalEntryInput } from './journalEntryDialog'
-import {
-  ACCOUNT_TYPE,
-  GL_TYPE,
-  GL_TYPES,
-  trialBalanceFor,
-  type GlEntry,
-  type GlTransaction,
-  type GlTransactionType,
-  type TrialBalanceRow,
-} from './accountingData'
+import { GL_TYPE, GL_TYPES, type GlEntry, type GlTransaction, type GlTransactionType } from './accountingData'
 import { usePageAccess } from '../auth/usePageAccess'
 
 // #region Types and settings
@@ -47,8 +37,6 @@ import { usePageAccess } from '../auth/usePageAccess'
 /** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-/** The page tabs. */
-type TabKey = 'transactions' | 'trial'
 /** every accounting toast carries the Accounting menu icon (calculator) */
 const notifyAccounting = (options: NotificationData) =>
   notifications.show({ icon: <AppIcon name="calculator" size={18} />, ...options })
@@ -217,13 +205,12 @@ function TransactionDrawerBody({ transaction: t, onOpenLoan, onOpenPayment, onOp
 
 // #region Page
 
-/** The GL Transactions page. */
+/** The General Ledger page. */
 export function GlTransactionsPage() {
   const navigate = useNavigate()
   const { canCreate } = usePageAccess('accounting', 'gl-transactions')
   const [params, setParams] = useSearchParams()
 
-  const [tab, setTab] = useState<TabKey>('transactions')
   const [entryOpen, setEntryOpen] = useState(false)
 
   // the real ledger: GET /api/gl-transactions + /api/gl-entries, names joined in (src/api/ledger.ts)
@@ -253,22 +240,13 @@ export function GlTransactionsPage() {
   const totalCredit = allEntries.filter((e) => e.entryType === 'CREDIT').reduce((s, e) => s + e.amount, 0)
   const balanced = totalDebit === totalCredit
 
-  // the trial balance covers the same ledger
-  const trialRows: TrialBalanceRow[] = trialBalanceFor(all).sort((a, b) => a.accountCode.localeCompare(b.accountCode))
-
-  // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  // the key figures beside the heading (they replace the stat cards)
   const totals: TableTotal[] = [
     { label: 'Total posted', value: totalDebit, money: true },
-    { label: 'Trial balance', value: balanced ? 'Balanced' : 'Not balanced', tone: balanced ? 'good' : 'bad' },
+    { label: 'Debits vs credits', value: balanced ? 'Balanced' : 'Not balanced', tone: balanced ? 'good' : 'bad' },
   ]
 
   const clearFilters = () => update({ account: null })
-
-  // a trial balance row shows that account's transactions
-  const showAccount = (code: string) => {
-    update({ account: code, view: null })
-    setTab('transactions')
-  }
 
   const filterLabel = accountFilter ? `Transactions on ${accountFilter}` : 'All transactions'
 
@@ -382,55 +360,11 @@ export function GlTransactionsPage() {
     },
   ]
 
-  const trialColumns: CustomTableColumn<TrialBalanceRow>[] = [
-    // one value per cell (see tables.md)
-    {
-      accessor: 'accountCode',
-      header: 'Account code',
-    },
-    {
-      accessor: 'accountName',
-      header: 'Account name',
-    },
-    {
-      accessor: 'accountType',
-      header: 'Type',
-      render: (r) => (
-        <Badge variant="light" color={ACCOUNT_TYPE[r.accountType].color} radius="sm" size="sm">
-          {ACCOUNT_TYPE[r.accountType].label}
-        </Badge>
-      ),
-      exportValue: (r) => ACCOUNT_TYPE[r.accountType].label,
-    },
-    {
-      accessor: 'netBalance',
-      header: 'Net balance',
-      exportValue: (r) => formatTzs(Math.abs(r.netBalance)),
-    },
-    {
-      // "id" is only the accessor, the column is not sortable
-      accessor: 'id',
-      header: 'Side',
-      sortable: false,
-      exportValue: (r) => (r.netBalance === 0 ? 'Nil' : r.netBalance > 0 ? 'Debit' : 'Credit'),
-    },
-    {
-      accessor: 'totalDebit',
-      header: 'Total debit',
-      exportValue: (r) => (r.totalDebit > 0 ? formatTzs(r.totalDebit) : '—'),
-    },
-    {
-      accessor: 'totalCredit',
-      header: 'Total credit',
-      exportValue: (r) => (r.totalCredit > 0 ? formatTzs(r.totalCredit) : '—'),
-    },
-  ]
-
   return (
     <DashboardLayout
-      title="GL Transactions"
+      title="General Ledger"
       subtitle="Every double-entry posting, from loan events and from other entries made by hand"
-      breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Accounting' }, { label: 'GL Transactions' }]}
+      breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Accounting' }, { label: 'General Ledger' }]}
       actions={
         <>
           <Button size="xs" variant="default" leftSection={<AppIcon name="list-ordered" />} onClick={() => navigate('/chart-of-accounts')}>
@@ -446,22 +380,13 @@ export function GlTransactionsPage() {
     >
       <div className="space-y-4">
 
-        {/* the table in a plain card; the key figures sit beside the tabs */}
+        {/* the table in a plain card; the key figures sit beside the heading */}
         <div className={`${CARD} p-4`}>
           <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
-            <CustomTabs
-              ariaLabel="Accounting tabs"
-              className="w-fit p-0"
-              value={tab}
-              onChange={(value) => setTab(value as TabKey)}
-              tabs={[
-                { value: 'transactions', label: `Transactions (${all.length})` },
-                { value: 'trial', label: `Trial balance (${trialRows.length})` },
-              ]}
-            />
+            <div className="text-sm font-semibold text-gray-800">Transactions ({all.length})</div>
             <TableTotals items={totals} />
 
-            {tab === 'transactions' && accountFilter && (
+            {accountFilter && (
               <Button size="compact-xs" variant="subtle" color="gray" onClick={clearFilters}>
                 Clear filter
               </Button>
@@ -476,11 +401,10 @@ export function GlTransactionsPage() {
           {!ledger.entriesFound && (
             <Text size="xs" c="orange.7" fw={500} mb="xs">
               The debit and credit lines could not be loaded (the server has no GL entries list yet), so the totals
-              and the trial balance are incomplete.
+              are incomplete.
             </Text>
           )}
-          {tab === 'transactions' ? (
-            <>
+          <>
               <Text size="xs" c="dimmed" mb="xs">
                 {filterLabel} · showing {visible.length} of {all.length} · Posted entries cannot be edited
               </Text>
@@ -499,46 +423,11 @@ export function GlTransactionsPage() {
                 noRecordText="No transactions match this filter"
                 onRowClick={(row) => update({ view: String(row.id) })}
                 exportCsv
-                exportFileName="gl-transactions"
+                exportFileName="general-ledger"
                 print
-                printTitle="GL Transactions"
+                printTitle="General Ledger"
               />
             </>
-          ) : (
-            <>
-              <div className="mb-3 flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-4 py-3">
-                <Badge variant="light" color={balanced ? 'green' : 'red'} radius="sm" size="sm">
-                  {balanced ? 'Balanced' : 'Not balanced'}
-                </Badge>
-                <span className="text-sm text-gray-700">
-                  Total debit <span className="font-medium">{formatTzs(totalDebit)}</span>
-                </span>
-                <span className="text-sm text-gray-700">
-                  Total credit <span className="font-medium">{formatTzs(totalCredit)}</span>
-                </span>
-                <Text size="xs" c="dimmed" className="sm:ml-auto">
-                  Built from posted entries only, so it differs from the account balances on the chart. Click an account
-                  to see its transactions.
-                </Text>
-              </div>
-
-              <CustomTable<TrialBalanceRow>
-                size="md"
-                data={trialRows}
-                columns={trialColumns}
-                searchInput
-                searchPlaceholder="Search account"
-                searchKeys={['accountCode', 'accountName']}
-                defaultSort={{ accessor: 'accountCode', direction: 'asc' }}
-                noRecordText="No entries have been posted yet"
-                onRowClick={(row) => showAccount(row.accountCode)}
-                exportCsv
-                exportFileName="gl-trial-balance"
-                print
-                printTitle="GL Trial Balance"
-              />
-            </>
-          )}
           </PageState>
         </div>
       </div>
@@ -550,7 +439,7 @@ export function GlTransactionsPage() {
             transaction={selected}
             onOpenLoan={(t) => navigate(`/loans/${t.loanId}`)}
             onOpenPayment={(t) => navigate(`/payments?view=${t.paymentId}`)}
-            onOpenAccount={(code) => showAccount(code)}
+            onOpenAccount={(code) => update({ account: code, view: null })}
           />
         )}
       </Drawer>

@@ -1,22 +1,42 @@
+/**
+ * ==========================================================================================
+ *  ROLES DATA: the areas and pages a role can be given, and how permissions are read and changed
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link MODULES}: the areas of the system and their pages, following the sidebar
+ *   2. {@link toPermissions}: turns the server's grant rows into area and page keys
+ *   3. {@link permits}: the one rule behind every "can this role do this?" check
+ *   4. {@link toggleArea} / {@link togglePage}: tick and untick boxes in the role dialog
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import type { Permission } from '../../../api/schemas'
 
-// a page inside an area, with the actions that make sense for it
+// #region Areas and pages
+
+/** A page inside an area, with the actions that make sense for it. */
 export type PageKind = 'stat' | 'chart' | 'list'
 
-// the tag shown next to a dashboard item in the role forms
+/** The tag shown next to a dashboard item in the role forms. */
 export const KIND: Record<PageKind, { label: string; color: string }> = {
   stat: { label: 'Stat card', color: 'blue' },
   chart: { label: 'Chart', color: 'grape' },
   list: { label: 'List', color: 'orange' },
 }
 
-// a page inside an area, with the actions that make sense for it
+/** A page inside an area, with the actions that make sense for it. */
 export type PageDef = { key: string; label: string; actions: string[]; kind?: PageKind }
 
-// an area of the system. Areas with pages can be given out page by page
+/** An area of the system. Areas with pages can be given out page by page. */
 export type Module = { key: string; label: string; actions: string[]; pages?: PageDef[]; unit?: 'pages' | 'widgets' }
 
 
+/** Every action a role can be given, in display order. */
 export const ACTIONS = [
   { key: 'view', label: 'View' },
   { key: 'create', label: 'Create' },
@@ -27,12 +47,13 @@ export const ACTIONS = [
   { key: 'change-hierarchy', label: 'Change hierarchy', short: 'Hierarchy' },
 ]
 
+/** The readable name of an action. */
 export const actionLabel = (key: string) => ACTIONS.find((a) => a.key === key)?.label ?? key
 
-// keeps actions in the order of ACTIONS, so saved data is always tidy
+/** Keeps actions in the order of ACTIONS, so saved data is always tidy. */
 const order = (list: string[]) => ACTIONS.map((a) => a.key).filter((k) => list.includes(k))
 
-// the area's own actions are the actions of its pages put together
+/** The area's own actions are the actions of its pages put together. */
 function areaWithPages(key: string, label: string, pages: PageDef[], unit?: Module['unit']): Module {
   return { key, label, pages, unit, actions: order(pages.flatMap((p) => p.actions)) }
 }
@@ -81,7 +102,10 @@ function areaWithPages(key: string, label: string, pages: PageDef[], unit?: Modu
   ]),
   areaWithPages('accounting', 'Accounting', [
     { key: 'chart-of-accounts', label: 'Chart of Accounts', actions: ['view', 'create', 'edit', 'delete'] },
-    { key: 'gl-transactions', label: 'GL Transactions', actions: ['view', 'create'] },
+    { key: 'gl-transactions', label: 'General Ledger', actions: ['view', 'create'] },
+    { key: 'trial-balance', label: 'Trial Balance', actions: ['view'] },
+    { key: 'balance-sheet', label: 'Balance Sheet', actions: ['view'] },
+    { key: 'profit-loss', label: 'Profit & Loss', actions: ['view'] },
   ]),
   // one page only, so there is nothing to split
   { key: 'reports', label: 'Reports', actions: ['view'] },
@@ -96,13 +120,13 @@ function areaWithPages(key: string, label: string, pages: PageDef[], unit?: Modu
   ]),
 ]
 
-// the approval chain: each level needs a user whose role covers it
+/** The approval chain: each level needs a user whose role covers it. */
 export const LEVELS = ['Level 1 · Admin', 'Level 2 · Manager', 'Level 3 · Committee']
 
-// 'loans' -> the actions on the whole area, 'loans.approvals' -> the actions on one page
+/** 'loans' -> the actions on the whole area, 'loans.approvals' -> the actions on one page. */
 export type Permissions = Record<string, string[]>
 
-// the API sends one row per grant { area, page, action }, the UI checks the 'area' and 'area.page' keys
+/** The API sends one row per grant { area, page, action }, the UI checks the 'area' and 'area.page' keys. */
 export function toPermissions(grants: Permission[]): Permissions {
   const out: Permissions = {}
   grants.forEach((g) => {
@@ -113,6 +137,7 @@ export function toPermissions(grants: Permission[]): Permissions {
   return out
 }
 
+/** One role as the app uses it. */
 export type Role = {
   id: number
   name: string
@@ -123,18 +148,23 @@ export type Role = {
   created: string // ISO date
 }
 
-/* ---------- reading permissions ---------- */
+// #endregion
 
+// #region Reading permissions
+
+/** The key of one page inside an area. */
 const pageKey = (area: string, page: string) => `${area}.${page}`
 
+/** The area part of a key. */
 export const areaOfKey = (key: string) => key.split('.')[0]
 
+/** Whether the area is split into pages. */
 export const hasPages = (m: Module) => !!m.pages && m.pages.length > 0
 
-// how many grants are saved (the count shown on the Roles page)
+/** How many grants are saved (the count shown on the Roles page). */
 export const permissionCount = (p: Permissions) => Object.values(p).reduce((s, list) => s + list.length, 0)
 
-// how many areas the role touches, a page-level key counts for its area
+/** How many areas the role touches, a page-level key counts for its area. */
 export const areaCount = (p: Permissions) =>
   new Set(
     Object.entries(p)
@@ -142,16 +172,16 @@ export const areaCount = (p: Permissions) =>
       .map(([key]) => areaOfKey(key)),
   ).size
 
-// true when the area was given out page by page instead of as a whole
+/** True when the area was given out page by page instead of as a whole. */
 export const isSplit = (p: Permissions, m: Module) => Object.keys(p).some((k) => k.startsWith(`${m.key}.`))
 
-// what a role may do on one page: the page's own grant wins, otherwise the area grant applies
+/** What a role may do on one page: the page's own grant wins, otherwise the area grant applies. */
 export function pageActions(p: Permissions, m: Module, page: PageDef): string[] {
   const own = p[pageKey(m.key, page.key)]
   return (own ?? p[m.key] ?? []).filter((a) => page.actions.includes(a))
 }
 
-// how many pages of the area the role can open
+/** How many pages of the area the role can open. */
 export const pagesWithAccess = (p: Permissions, m: Module) =>
   (m.pages ?? []).filter((page) => pageActions(p, m, page).includes('view')).length
 
@@ -173,11 +203,14 @@ export function permits(p: Permissions, area: string, action: string, page?: str
   return (mod?.pages ?? []).some((x) => (p[pageKey(area, x.key)] ?? []).includes(action))
 }
 
-/* ---------- editing permissions (used by the role dialog) ---------- */
+// #endregion
 
-// a box in the matrix: all pages have it, some do, none do, or it does not apply
+// #region Editing permissions
+
+/** A box in the matrix: all pages have it, some do, none do, or it does not apply. */
 export type Tri = 'all' | 'some' | 'none' | 'na'
 
+/** The state of an area box in the matrix. */
 export function areaCell(p: Permissions, m: Module, action: string): Tri {
   if (!hasPages(m)) {
     if (!m.actions.includes(action)) return 'na'
@@ -189,14 +222,16 @@ export function areaCell(p: Permissions, m: Module, action: string): Tri {
   return granted === 0 ? 'none' : granted === pages.length ? 'all' : 'some'
 }
 
+/** The state of a page box in the matrix. */
 export function pageCell(p: Permissions, m: Module, page: PageDef, action: string): Tri {
   if (!page.actions.includes(action)) return 'na'
   return pageActions(p, m, page).includes(action) ? 'all' : 'none'
 }
 
+/** Whether two action lists hold the same actions. */
 const same = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x))
 
-// ticking an action also ticks View (nothing works without it), unticking View clears everything
+/** Ticking an action also ticks View (nothing works without it), unticking View clears everything. */
 function change(current: string[], allowed: string[], action: string, on: boolean): string[] {
   const next = new Set(current)
   if (on) {
@@ -210,7 +245,7 @@ function change(current: string[], allowed: string[], action: string, on: boolea
   return order([...next])
 }
 
-// what every page of the area allows right now
+/** What every page of the area allows right now. */
 function pageSets(p: Permissions, m: Module): Record<string, string[]> {
   return Object.fromEntries((m.pages ?? []).map((x) => [x.key, pageActions(p, m, x)]))
 }
@@ -244,6 +279,7 @@ function store(p: Permissions, m: Module, sets: Record<string, string[]>): Permi
   return next
 }
 
+/** Ticks or unticks an action for the whole area. */
 export function toggleArea(p: Permissions, m: Module, action: string, on: boolean): Permissions {
   if (!hasPages(m)) {
     const next = change(p[m.key] ?? [], m.actions, action, on)
@@ -260,6 +296,7 @@ export function toggleArea(p: Permissions, m: Module, action: string, on: boolea
   return store(p, m, sets)
 }
 
+/** Ticks or unticks an action for one page. */
 export function togglePage(p: Permissions, m: Module, pageKeyName: string, action: string, on: boolean): Permissions {
   const page = m.pages?.find((x) => x.key === pageKeyName)
   if (!page || !page.actions.includes(action)) return p
@@ -269,3 +306,4 @@ export function togglePage(p: Permissions, m: Module, pageKeyName: string, actio
   return store(p, m, sets)
 }
 
+// #endregion

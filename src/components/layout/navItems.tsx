@@ -1,17 +1,38 @@
+/**
+ * ==========================================================================================
+ *  SIDEBAR MENU: every section and link in the sidebar, and which one to highlight
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link navSections}: the sections and their links (each link names the permission it needs)
+ *   2. {@link visibleSections}: keeps only what the signed-in role may see
+ *   3. {@link getActiveKey}: picks the link to highlight from the address
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
+// #region Menu
+
+/** One link in the sidebar. */
 export type NavItem = {
   key: string
   label: string
   icon: string
+  /** where it goes; may carry a query (e.g. /reports?report=aging), matched in full by getActiveKey */
   path: string
   /** a MODULES key from rolesData.ts. No area = every role can see it */
   area?: string
   /** a page key inside that area, so a role can be given some pages of an area and not others */
   page?: string
 }
-// icon: shown on the section's own row when it folds (the main nav); its links then show no icon (the sub navs).
-// group: the small grey label above a run of sections (Overview, Operations...), never the same word as a nav
+/** A folding group of links. icon: shown on the section's own row when it folds (its links then show no icon);
+ *  group: the small grey label above a run of sections (Overview, Operations...), never the same word as a nav. */
 export type NavSection = { label: string; group: string; icon?: string; items: NavItem[] }
 
+/** Every sidebar section and link, in order. */
 export const navSections: NavSection[] = [
   {
     label: 'Main', group: 'Overview',
@@ -54,7 +75,10 @@ export const navSections: NavSection[] = [
     label: 'Accounting', group: 'Accounting & Reports', icon: 'calculator',
     items: [
       { key: 'chart-of-accounts', label: 'Chart of Accounts', icon: 'list-ordered', path: '/chart-of-accounts', area: 'accounting', page: 'chart-of-accounts' },
-      { key: 'gl-transactions', label: 'GL Transactions', icon: 'book', path: '/gl-transactions', area: 'accounting', page: 'gl-transactions' },
+      { key: 'gl-transactions', label: 'General Ledger', icon: 'book', path: '/gl-transactions', area: 'accounting', page: 'gl-transactions' },
+      { key: 'trial-balance', label: 'Trial Balance', icon: 'scale', path: '/trial-balance', area: 'accounting', page: 'trial-balance' },
+      { key: 'balance-sheet', label: 'Balance Sheet', icon: 'landmark', path: '/balance-sheet', area: 'accounting', page: 'balance-sheet' },
+      { key: 'profit-loss', label: 'Profit & Loss', icon: 'chart-column-increasing', path: '/profit-loss', area: 'accounting', page: 'profit-loss' },
     ],
   },
   {
@@ -78,7 +102,7 @@ export const navSections: NavSection[] = [
   },
 ]
 
-// the sections and items a role may see, a section with no visible item is dropped
+/** The sections and links a role may see; a section with no visible link is dropped. */
 export function visibleSections(
   can: (area?: string | null, action?: string, page?: string) => boolean,
 ): NavSection[] {
@@ -87,13 +111,23 @@ export function visibleSections(
     .filter((section) => section.items.length > 0)
 }
 
-// finds the nav item whose path matches, including sub-routes like /applicants/new
-export function getActiveKey(pathname: string): string {
+/** Finds the link to highlight: sub-routes like /applicants/new count, and a link with a query (a report
+ *  shortcut) wins only when the address has that same query. */
+export function getActiveKey(pathname: string, search = ''): string {
+  const full = pathname + search
   const match = navItems
-    .filter((i) => (i.path === '/' ? pathname === '/' : pathname === i.path || pathname.startsWith(`${i.path}/`)))
+    .filter((i) =>
+      i.path.includes('?')
+        ? full === i.path
+        : i.path === '/'
+          ? pathname === '/'
+          : pathname === i.path || pathname.startsWith(`${i.path}/`),
+    )
     .sort((a, b) => b.path.length - a.path.length)[0]
   return match?.key ?? ''
 }
 
-// flat list, handy for looking up an item by key or path
+/** Every link in one flat list, for looking one up by key or path. */
 export const navItems: NavItem[] = navSections.flatMap((s) => s.items)
+
+// #endregion

@@ -5,9 +5,11 @@
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link CompanyProfilePage}: the details form (name, contacts, currency, contract text) with live previews
- *   2. {@link LogoSection}: the real logo from the server, with Upload, Replace and Remove
- *   3. Save changes still only keeps the details for this session (sample) until the profile save is connected
+ *   1. {@link CompanyProfilePage}: loads the profile (GET /api/company-profiles/current), with loading and error states
+ *   2. {@link ProfileForm}: the details form (name, contacts, currency, language)
+ *   3. {@link checkValues}: checks the fields before saving
+ *   4. Save changes sends them to the server ({@link useSaveCompany}, PUT /api/company-profiles/{id})
+ *   5. {@link LogoSection}: the real logo from the server, with Upload, Replace and Remove
  */
 
 // ==========================================================================================
@@ -16,13 +18,13 @@
 
 import { AppIcon } from '../../../components/appIcon'
 import { useState } from 'react'
-import { Alert, Button, FileButton, Select, SimpleGrid, Skeleton, Text, TextInput, Textarea } from '@mantine/core'
+import { Alert, Button, FileButton, Select, SimpleGrid, Skeleton, Text, TextInput } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { removeCompanyLogo, useCurrentCompany } from '../../../api/companyProfile'
+import { removeCompanyLogo, useCurrentCompany, useSaveCompany, type CompanyDetails, type CurrentCompany } from '../../../api/companyProfile'
 import { uploadStoredFile, useStoredFile } from '../../../api/files'
 import { ContractConfirmDialog } from '../../loans/contractDialogs'
-import { CURRENCIES, EMAIL, LANGUAGES, SAMPLE_PROFILE, isPhone, type CompanyProfile } from './companyProfileData'
+import { CURRENCIES, EMAIL, LANGUAGES, isPhone } from './companyProfileData'
 import { usePageAccess } from '../../auth/usePageAccess'
 
 // #region Settings
@@ -31,7 +33,7 @@ import { usePageAccess } from '../../auth/usePageAccess'
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 /** The form fields. */
-type Values = Omit<CompanyProfile, 'id'>
+type Values = CompanyDetails
 /** A message per field that is wrong. */
 type Errors = Partial<Record<keyof Values, string>>
 /** The note shown after saving. */
@@ -46,21 +48,52 @@ function notify(n: Notice) {
 
 // #endregion
 
-/** The profile without its id, as form values. */
-const toValues = (p: CompanyProfile): Values => {
-  const rest: Partial<CompanyProfile> = { ...p }
-  delete rest.id
-  return rest as Values
+/** The profile's editable details, as form values. */
+const toValues = (p: CurrentCompany): Values => ({
+  companyName: p.companyName,
+  email: p.email,
+  phone: p.phone,
+  location: p.location,
+  currency: p.currency || 'TZS',
+  language: p.language || 'English',
+})
+
+/** The values with spaces trimmed, as they are saved. */
+const trimmed = (v: Values): Values => ({ ...v, companyName: v.companyName.trim(), email: v.email.trim(), phone: v.phone.trim(), location: v.location.trim() })
+
+/** Finds the fields that are wrong (empty means the values can be saved). */
+function checkValues(values: Values): Errors {
+  const v = trimmed(values)
+  const found: Errors = {}
+  if (!v.companyName) found.companyName = 'Enter the company name'
+  if (!v.email) found.email = 'Enter an email address'
+  else if (!EMAIL.test(v.email)) found.email = 'Enter a valid email address'
+  if (!v.phone) found.phone = 'Enter a phone number'
+  else if (!isPhone(v.phone)) found.phone = 'Use +255 700 000 000 or 0700000000'
+  if (!v.location) found.location = 'Enter the location'
+  if (!v.currency) found.currency = 'Select the currency'
+  if (!v.language) found.language = 'Select the language'
+  return found
 }
 
-/** A small heading inside a card. */
-function SectionTitle({ children }: { children: string }) {
+/** A section heading inside the form card, with an optional one-line hint below it. */
+function SectionTitle({ children, hint }: { children: string; hint?: string }) {
   return (
-    <Text size="sm" fw={600} mb={4}>
-      {children}
-    </Text>
+    <div className="mb-3">
+      <Text size="sm" fw={600}>
+        {children}
+      </Text>
+      {hint && (
+        <Text size="xs" c="dimmed">
+          {hint}
+        </Text>
+      )}
+    </div>
   )
 }
+
+/** One form section, divided from the next by a thin line. */
+const SECTION = 'py-5 first:pt-0 last:pb-0'
 
 /** Logo files the server can put on receipts and contracts. */
 const LOGO_TYPES = ['image/png', 'image/jpeg']
@@ -123,8 +156,8 @@ function LogoSection({ canEdit }: { canEdit: boolean }) {
   }
 
   return (
-    <div>
-      <SectionTitle>Logo</SectionTitle>
+    <div className={SECTION}>
+      <SectionTitle hint="Printed at the top of every payment receipt and contract">Logo</SectionTitle>
       <div className="flex flex-wrap items-center gap-4 rounded-md border border-gray-200 px-4 py-3">
         {company.isLoading || logo.loading ? (
           <Skeleton height={64} width={128} radius="sm" />
@@ -141,7 +174,7 @@ function LogoSection({ canEdit }: { canEdit: boolean }) {
           <Text size="xs" c="dimmed">
             {company.isError || (!company.isLoading && !id)
               ? 'The company profile could not be loaded, so the logo cannot be shown or changed. Refresh the page to try again.'
-              : 'Printed at the top of every payment receipt and contract. PNG or JPG, up to 2 MB, ideally square on a white or clear background.'}
+              : 'PNG or JPG, up to 2 MB, ideally square on a white or clear background.'}
           </Text>
           {error && (
             <Text size="xs" c="red">
@@ -196,71 +229,10 @@ function LogoSection({ canEdit }: { canEdit: boolean }) {
   )
 }
 
-/** The Company Profile page. */
+/** The Company Profile page: loads the profile, then shows the form. */
 export function CompanyProfilePage() {
-  // UI only: the saved profile changes for this session, nothing is stored yet
-  const [saved, setSaved] = useState<CompanyProfile>(SAMPLE_PROFILE)
-  const [values, setValues] = useState<Values>(toValues(SAMPLE_PROFILE))
-  const [errors, setErrors] = useState<Errors>({})
-  const { canEdit } = usePageAccess('administration', 'company-profile') // 'security' in security.tsx
-
-  const dirty = JSON.stringify(values) !== JSON.stringify(toValues(saved))
-
-  const set = <K extends keyof Values>(key: K, value: Values[K]) => {
-    setValues((v) => ({ ...v, [key]: value }))
-    setErrors((e) => ({ ...e, [key]: undefined }))
-  }
-
-  const text = (key: 'companyName' | 'email' | 'phone' | 'location' | 'contractTitle') => ({
-    size: 'sm' as const,
-    value: values[key],
-    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(key, e.currentTarget.value),
-    error: errors[key],
-  })
-
-  const discard = () => {
-    setValues(toValues(saved))
-    setErrors({})
-  }
-
-  const save = () => {
-    const found: Errors = {}
-    if (!values.companyName.trim()) found.companyName = 'Enter the company name'
-    if (!values.email.trim()) found.email = 'Enter an email address'
-    else if (!EMAIL.test(values.email.trim())) found.email = 'Enter a valid email address'
-    if (!values.phone.trim()) found.phone = 'Enter a phone number'
-    else if (!isPhone(values.phone.trim())) found.phone = 'Use +255 700 000 000 or 0700000000'
-    if (!values.location.trim()) found.location = 'Enter the location'
-    if (!values.currency) found.currency = 'Select the currency'
-    if (!values.language) found.language = 'Select the language'
-    if (!values.contractTitle.trim()) found.contractTitle = 'Enter the contract title'
-    if (!values.emailMessage.trim()) found.emailMessage = 'Enter the email message'
-
-    setErrors(found)
-    if (Object.keys(found).length > 0) return
-
-    // TODO: PUT /api/company-profiles/{id} { companyName, email, phone, location, currency, language }
-    const next: CompanyProfile = {
-    id: saved.id,
-    companyName: values.companyName.trim(),
-    email: values.email.trim(),
-    phone: values.phone.trim(),
-    location: values.location.trim(),
-    currency: values.currency,
-    language: values.language,
-    contractTitle: values.contractTitle.trim(),
-    emailMessage: values.emailMessage.trim(),
-    }
-    setSaved(next)
-    setValues(toValues(next))
-    notify({ color: 'green', text: 'The company profile was saved. New contracts and notices use these details.' })
-  }
-
-  // the preview follows what is typed, with a fallback while a field is empty
-  const name = values.companyName.trim() || 'Company name'
-  const email = values.email.trim() || 'email'
-  const phone = values.phone.trim() || 'phone'
-  const location = values.location.trim() || 'location'
+  const company = useCurrentCompany()
+  const data = company.data
 
   return (
     <DashboardLayout
@@ -268,10 +240,79 @@ export function CompanyProfilePage() {
       subtitle="The company details printed on contracts and sent in notices"
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Administration' }, { label: 'Company Profile' }]}
     >
-      <div className="space-y-4">
+      {company.isLoading ? (
+        <div>
+          <div className={`${CARD} space-y-4 p-5`}>
+            <Skeleton height={40} width={220} />
+            <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
+              {Array.from({ length: 6 }, (_, k) => (
+                <Skeleton key={k} height={56} />
+              ))}
+            </SimpleGrid>
+            <Skeleton height={88} />
+          </div>
+        </div>
+      ) : company.isError || !data || data.id === null ? (
+        <div className={`${CARD} flex flex-col items-center gap-3 px-6 py-12 text-center`}>
+          <AppIcon name="building-2" size={28} strokeWidth={1.25} className="text-gray-400" />
+          <Text size="sm" c="dimmed">
+            {company.isError
+              ? `The company profile could not be loaded${company.error instanceof Error ? `: ${company.error.message}` : '.'}`
+              : 'No company profile was found on the server.'}
+          </Text>
+          <Button size="xs" variant="default" leftSection={<AppIcon name="refresh-cw" />} loading={company.isFetching} onClick={() => void company.refetch()}>
+            Try again
+          </Button>
+        </div>
+      ) : (
+        <ProfileForm key={JSON.stringify(data)} company={data} />
+      )}
+    </DashboardLayout>
+  )
+}
 
-        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
-          {/* the form */}
+/** The details form, filled from the saved profile; it starts fresh each time the saved profile changes. */
+function ProfileForm({ company }: { company: CurrentCompany }) {
+  const [values, setValues] = useState<Values>(toValues(company))
+  const [errors, setErrors] = useState<Errors>({})
+  const { canEdit } = usePageAccess('administration', 'company-profile') // 'security' in security.tsx
+  const saveCompany = useSaveCompany()
+
+  const dirty = JSON.stringify(trimmed(values)) !== JSON.stringify(toValues(company))
+
+  const set = <K extends keyof Values>(key: K, value: Values[K]) => {
+    setValues((v) => ({ ...v, [key]: value }))
+    setErrors((e) => ({ ...e, [key]: undefined }))
+  }
+
+  const text = (key: 'companyName' | 'email' | 'phone' | 'location') => ({
+    size: 'sm' as const,
+    value: values[key],
+    onChange: (e: React.ChangeEvent<HTMLInputElement>) => set(key, e.currentTarget.value),
+    error: errors[key],
+    disabled: !canEdit || saveCompany.isPending,
+  })
+
+  const discard = () => {
+    setValues(toValues(company))
+    setErrors({})
+  }
+
+  const save = () => {
+    const found = checkValues(values)
+    setErrors(found)
+    if (Object.keys(found).length > 0) return
+    saveCompany.mutate(
+      { current: company, details: trimmed(values) },
+      {
+        onSuccess: () => notify({ color: 'green', text: 'The company profile was saved. New contracts, receipts and notices use these details.' }),
+        onError: (err) =>
+          notifyProfile('red', 'Company profile not saved', err instanceof Error ? err.message : 'Please try again.'),
+      },
+    )
+  }
+
+  return (
           <div className="space-y-4">
             {!canEdit && (
               <Alert color="gray" variant="light" icon={<AppIcon name="lock-keyhole" />}>
@@ -279,27 +320,27 @@ export function CompanyProfilePage() {
               </Alert>
             )}
             <div className={`${CARD} p-5`}>
-            <div className="mb-4 flex items-center gap-3">
+            <div className="mb-5 flex items-center gap-3 border-b border-gray-100 pb-4">
               <div className="flex h-10 w-10 items-center justify-center rounded-full bg-brand-subtle text-brand-dark">
                 <AppIcon name="building-2" size={20} strokeWidth={1.25} />
               </div>
               <div>
-                <div className="text-base font-semibold text-gray-800">{saved.companyName}</div>
+                <div className="text-base font-semibold text-gray-800">{company.companyName}</div>
                 <div className="text-xs text-gray-500">{dirty ? 'You have unsaved changes' : 'All changes saved'}</div>
               </div>
             </div>
 
-            <div className="space-y-5">
-              <div>
-                <SectionTitle>Business details</SectionTitle>
+            <div className="divide-y divide-gray-100">
+              <div className={SECTION}>
+                <SectionTitle hint="The name and address printed on contracts, receipts and vouchers">Business details</SectionTitle>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
                   <TextInput label="Company name" placeholder="Fundora Credit Solutions" {...text('companyName')} />
                   <TextInput label="Location" placeholder="Dar es Salaam, Tanzania" {...text('location')} />
                 </SimpleGrid>
               </div>
 
-              <div>
-                <SectionTitle>Contact</SectionTitle>
+              <div className={SECTION}>
+                <SectionTitle hint="How borrowers reach the company, shown on notices and documents">Contact</SectionTitle>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
                   <TextInput
                     label="Email"
@@ -318,30 +359,8 @@ export function CompanyProfilePage() {
                 </SimpleGrid>
               </div>
 
-              <div>
-                <SectionTitle>Document wording</SectionTitle>
-                <div className="space-y-3">
-                    <TextInput
-                    label="Contract title"
-                    description="The heading printed at the top of every loan contract"
-                    placeholder="LOAN AGREEMENT"
-                    {...text('contractTitle')}
-                    />
-                    <Textarea
-                    label="Email message"
-                    description="The message borrowers get when a contract is sent to them"
-                    size="sm"
-                    autosize
-                    minRows={2}
-                    value={values.emailMessage}
-                    onChange={(e) => set('emailMessage', e.currentTarget.value)}
-                    error={errors.emailMessage}
-                    />
-                </div>
-                </div>
-
-              <div>
-                <SectionTitle>Regional settings</SectionTitle>
+              <div className={SECTION}>
+                <SectionTitle hint="The currency and language saved on the profile">Regional settings</SectionTitle>
                 <SimpleGrid cols={{ base: 1, sm: 2 }} spacing="md">
                   <Select
                     label="Currency"
@@ -349,6 +368,7 @@ export function CompanyProfilePage() {
                     data={CURRENCIES}
                     allowDeselect={false}
                     value={values.currency}
+                    disabled={!canEdit || saveCompany.isPending}
                     onChange={(v) => v && set('currency', v)}
                     error={errors.currency}
                   />
@@ -358,6 +378,7 @@ export function CompanyProfilePage() {
                     data={LANGUAGES}
                     allowDeselect={false}
                     value={values.language}
+                    disabled={!canEdit || saveCompany.isPending}
                     onChange={(v) => v && set('language', v)}
                     error={errors.language}
                   />
@@ -376,57 +397,15 @@ export function CompanyProfilePage() {
             </div>
 
             <div className="mt-6 flex justify-end gap-2 border-t border-gray-100 pt-4">
-              <Button size="xs" variant="default" disabled={!dirty || !canEdit} onClick={discard}>
+              <Button size="xs" variant="default" disabled={!dirty || !canEdit || saveCompany.isPending} onClick={discard}>
                 Discard changes
               </Button>
-              <Button size="xs" disabled={!dirty || !canEdit} leftSection={<AppIcon name="check" />} onClick={save}>
+              <Button size="xs" disabled={!dirty || !canEdit} loading={saveCompany.isPending} leftSection={<AppIcon name="check" />} onClick={save}>
                 Save changes
               </Button>
             </div>
           </div>
           </div>
-
-          {/* where it appears, follows the form as you type */}
-          <div className="space-y-4">
-            <div className={`${CARD} p-4`}>
-              <SectionTitle>On a loan contract</SectionTitle>
-              <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
-                <div className="bg-white p-4 text-center font-serif shadow-[0_6px_20px_rgba(0,0,0,0.08)]">
-                  <div className="text-[11px] uppercase tracking-[0.2em] text-gray-500">{name}</div>
-                  <div className="mt-1 text-base font-bold tracking-wide text-gray-900">
-                    {values.contractTitle.trim() || 'LOAN AGREEMENT'}
-                  </div>
-                  <div className="mt-1 text-[11px] text-gray-500">Contract No. CT-0000000000000</div>
-                  <div className="mt-3 border-t border-gray-200 pt-2 text-[11px] text-gray-500">
-                    {location} · {phone} · {email}
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <div className={`${CARD} p-4`}>
-              <SectionTitle>In an email to a borrower</SectionTitle>
-              <div className="rounded-md border border-gray-200 bg-gray-50 p-3">
-                <div className="rounded bg-white p-4 text-xs text-gray-700 shadow-[0_6px_20px_rgba(0,0,0,0.08)]">
-                  <div className="font-medium text-gray-800">Loan contract ready for download</div>
-                  <p className="mt-2 whitespace-pre-line">{values.emailMessage.trim() || 'Email message'}</p>
-                  <div className="mt-3 border-t border-gray-200 pt-2 text-[11px] text-gray-500">
-                    <div className="font-medium text-gray-700">{name}</div>
-                    <div>{location}</div>
-                    <div>
-                      {phone} · {email}
-                    </div>
-                  </div>
-                </div>
-              </div>
-              <Text size="xs" c="dimmed" mt="xs">
-                Currency: {values.currency} · Language: {values.language}
-              </Text>
-            </div>
-          </div>
-        </div>
-      </div>
-    </DashboardLayout>
   )
 }
 

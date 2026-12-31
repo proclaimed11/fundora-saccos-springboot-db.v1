@@ -1,19 +1,16 @@
 /**
  * ==========================================================================================
- *  REPORTS PAGE: pick a report and a period, see it and download it
+ *  REPORTS PAGE: pick a loan report, see it and download it
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link ReportsPage}: reads the chosen report from the address ({@link isReport}), /reports?report=aging,
- *      and the period (month, quarter, year or custom dates)
- *   2. Accounting reports ({@link LedgerReport}): the trial balance, income statement and balance sheet for that period,
- *      added up from the posted ledger entries ({@link trialFromLedger})
- *   3. Other reports ({@link ServerReport}): live from the server, always as of now (the API has no dates yet,
+ *   1. {@link ReportsPage}: reads the chosen report from the address ({@link isReport}), /reports?report=aging
+ *   2. {@link ServerReport}: loads it live from the server, always as of now (the API has no dates yet,
  *      BACKEND_ISSUES #33); {@link AgingWithNames} adds the loan numbers and borrowers to the aging report
- *   4. {@link Viewer}: the report card with its dates, Refresh and Export: a styled Excel file ({@link downloadReportExcel};
- *      accounting reports also show the previous period and the change) or a plain CSV ({@link downloadCsv});
- *      a placeholder while loading and a retry on error
+ *   3. {@link Viewer}: the report card with its time, Refresh and Export: a styled Excel file ({@link downloadReportExcel})
+ *      or a plain CSV ({@link downloadCsv}); a placeholder while loading and a retry on error
+ *   (The Trial Balance, Balance Sheet and Profit & Loss have their own Accounting pages: financialStatements.tsx)
  */
 
 // ==========================================================================================
@@ -24,35 +21,13 @@ import { AppIcon } from '../../components/appIcon'
 import { useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import { useNavigate, useSearchParams } from 'react-router-dom'
-import { Badge, Button, Menu, Select, Skeleton, Text } from '@mantine/core'
+import { Button, Menu, Select, Skeleton, Text } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
-import { DateInput } from '@mantine/dates'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
-import { AgingView, BalanceView, EfficiencyView, IncomeView, NplView, PortfolioView, TrialView } from './reportViews'
-import {
-  REPORTS,
-  balanceSheetFrom,
-  csvFor,
-  dateText,
-  effectiveTo,
-  incomeStatementFrom,
-  periodLabel,
-  presetGroups,
-  previousRange,
-  rangeFor,
-  rangeText,
-  reportPickerData,
-  trialFromLedger,
-  type AgingReport,
-  type Generated,
-  type PresetKey,
-  type Range,
-  type ReportInfo,
-  type ReportKey,
-} from './reportsData'
+import { AgingView, EfficiencyView, NplView, PortfolioView } from './reportViews'
+import { REPORTS, csvFor, reportPickerData, type AgingReport, type Generated, type ReportInfo, type ReportKey } from './reportsData'
 import { useReport } from '../../api/reports'
 import { useLoanViews } from '../../api/loans'
-import { useLedger } from '../../api/ledger'
 import { useCurrentCompany } from '../../api/companyProfile'
 import { downloadReportExcel } from './reportExcel'
 
@@ -60,7 +35,7 @@ import { downloadReportExcel } from './reportExcel'
 
 /** The white card style used on this page. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
-/** The date format the filters use. */
+/** The date format of the file names. */
 const FMT = 'YYYY-MM-DD'
 
 /** A CSV file built in the browser and downloaded. */
@@ -76,8 +51,11 @@ function downloadCsv(fileName: string, rows: (string | number)[][]) {
   URL.revokeObjectURL(url)
 }
 
-/** Whether a value names a known report. */
-const isReport = (v: string | null): v is ReportKey => REPORTS.some((r) => r.key === v)
+/** The reports on this page (the financial statements have their own pages). */
+type LoanReportKey = Exclude<ReportKey, 'trial' | 'income' | 'balance'>
+
+/** Whether a value names a report on this page. */
+const isReport = (v: string | null): v is LoanReportKey => REPORTS.some((r) => r.key === v)
 
 /** Lets a report link to another page. */
 type Go = (path: string) => void
@@ -89,15 +67,11 @@ type Go = (path: string) => void
 /** What the report card needs. */
 type ViewerProps = {
   info: ReportInfo
-  /** the dates line, e.g. "Jan 1, 2026 – Mar 31, 2026" or "As of Dec 31, 2026 · 14:20" */
+  /** when the figures were loaded, e.g. "As of Dec 31, 2026 · 14:20" */
   dates: string
-  /** shown beside the dates, e.g. "Up to today" */
-  note?: string
-  /** the date part of the CSV file name */
+  /** the date part of the file names */
   stamp: string
   generated: Generated | null
-  /** the previous period and the column names, for the Excel comparison (accounting reports only) */
-  compare?: { previous: Generated | null; currentLabel: string; previousLabel: string }
   /** the date box at the top right of the Excel file */
   dateBox: [string, string][]
   loading: boolean
@@ -109,7 +83,7 @@ type ViewerProps = {
 }
 
 /** The report card: title, dates, Refresh and Export CSV, then the report (or loading / error). */
-function Viewer({ info, dates, note, stamp, generated, compare, dateBox, loading, fetching, error, refresh, efficiency, go }: ViewerProps) {
+function Viewer({ info, dates, stamp, generated, dateBox, loading, fetching, error, refresh, efficiency, go }: ViewerProps) {
   const company = useCurrentCompany().data
   const [making, setMaking] = useState(false)
 
@@ -121,11 +95,9 @@ function Viewer({ info, dates, note, stamp, generated, compare, dateBox, loading
         info,
         company: { name: company?.companyName ?? '', location: company?.location ?? '', phone: company?.phone ?? '', email: company?.email ?? '' },
         current: generated,
-        previous: compare?.previous ?? null,
-        currentLabel: compare?.currentLabel ?? (dates || 'Amount'),
-        previousLabel: compare?.previousLabel,
+        currentLabel: dates || 'Amount',
         dateBox: [['Date prepared', dayjs().format('MMM D, YYYY')], ...dateBox],
-        fileName: `${info.key === 'trial' ? 'gl-trial-balance' : info.label.toLowerCase().replace(/\s+/g, '-')}-${stamp}.xlsx`,
+        fileName: `${info.label.toLowerCase().replace(/\s+/g, '-')}-${stamp}.xlsx`,
       })
     } catch (err) {
       notifications.show({
@@ -167,11 +139,6 @@ function Viewer({ info, dates, note, stamp, generated, compare, dateBox, loading
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {note && (
-              <Badge variant="light" color="gray" radius="sm" size="sm" tt="none">
-                {note}
-              </Badge>
-            )}
             <Button size="xs" variant="default" leftSection={<AppIcon name="refresh-cw" />} loading={fetching} onClick={refresh}>
               Refresh
             </Button>
@@ -261,12 +228,8 @@ function ReportBody({ generated, efficiency, go }: { generated: Generated; effic
       return <AgingWithNames data={generated.data} go={go} />
     case 'efficiency':
       return <EfficiencyView data={generated.data} go={go} />
-    case 'income':
-      return <IncomeView data={generated.data} go={go} />
-    case 'balance':
-      return <BalanceView data={generated.data} go={go} />
     default:
-      return <TrialView data={generated.data} go={go} />
+      return null
   }
 }
 
@@ -274,59 +237,8 @@ function ReportBody({ generated, efficiency, go }: { generated: Generated; effic
 
 // #region Report sources
 
-/** An accounting report for a period, added up from the posted ledger entries (its own component, so the ledger
- *  only loads when an accounting report is picked). */
-function LedgerReport({ info, from, to, go }: { info: ReportInfo; from: string; to: string; go: Go }) {
-  const ledger = useLedger()
-  const end = effectiveTo(to)
-  const upToToday = end !== to
-
-  const range: Range = useMemo(() => ({ from, to }), [from, to])
-  const prev = useMemo(() => previousRange(range), [range])
-
-  // the report for a period; the balance sheet is a position on the end date, so it counts every entry up to then
-  const build = useMemo(
-    () =>
-      (r: Range): Generated => {
-        const upTo = effectiveTo(r.to)
-        const trial = trialFromLedger(ledger.transactions, ledger.accounts, info.period === 'asOf' ? null : r.from, upTo)
-        if (info.key === 'income') return { key: 'income', data: incomeStatementFrom(trial) }
-        if (info.key === 'balance') return { key: 'balance', data: balanceSheetFrom(trial, ledger.accounts) }
-        return { key: 'trial', data: trial }
-      },
-    [ledger.transactions, ledger.accounts, info],
-  )
-  const ready = !ledger.isLoading && !ledger.error
-  const generated = useMemo(() => (ready ? build(range) : null), [ready, build, range])
-  const previous = useMemo(() => (ready ? build(prev) : null), [ready, build, prev])
-
-  const asAt = (d: string) => `As at ${dayjs(d).format('MMM D, YYYY')}`
-  const currentLabel = info.period === 'asOf' ? asAt(end) : periodLabel({ from, to: end })
-  const previousLabel = info.period === 'asOf' ? asAt(prev.to) : periodLabel(prev)
-
-  return (
-    <Viewer
-      info={info}
-      dates={info.period === 'asOf' ? `As at ${dateText(end)}` : rangeText({ from, to: end })}
-      note={upToToday ? 'Up to today' : undefined}
-      stamp={info.period === 'asOf' ? `as-at-${end}` : `${from}-to-${end}`}
-      generated={generated}
-      compare={{ previous, currentLabel, previousLabel }}
-      dateBox={[
-        [info.period === 'asOf' ? 'As at' : 'Period', info.period === 'asOf' ? dateText(end) : rangeText({ from, to: end })],
-        ['Compared with', info.period === 'asOf' ? dateText(prev.to) : rangeText(prev)],
-      ]}
-      loading={ledger.isLoading}
-      fetching={false}
-      error={ledger.error}
-      refresh={() => void ledger.refetch()}
-      go={go}
-    />
-  )
-}
-
 /** A report live from the server, as of now. */
-function ServerReport({ info, go }: { info: ReportInfo & { key: Exclude<ReportKey, 'trial' | 'income' | 'balance'> }; go: Go }) {
+function ServerReport({ info, go }: { info: ReportInfo & { key: LoanReportKey }; go: Go }) {
   const report = useReport(info.key)
   // the portfolio's health card also shows collection efficiency, from its own report
   const efficiency = useReport(info.key === 'portfolio' ? 'efficiency' : null)
@@ -361,45 +273,14 @@ function ServerReport({ info, go }: { info: ReportInfo & { key: Exclude<ReportKe
 export function ReportsPage() {
   const navigate = useNavigate()
   const [params, setParams] = useSearchParams()
-  const start = rangeFor('this-quarter')
 
-  // /reports?report=aging picks that report; nothing loads until a report is picked
+  // the address picks the report (/reports?report=aging); nothing loads until a report is picked
   const urlKey = params.get('report')
-  const [reportKey, setReportKey] = useState<ReportKey | null>(() => (isReport(urlKey) ? urlKey : null))
-  const [preset, setPreset] = useState<PresetKey>('this-quarter')
-  const [from, setFrom] = useState(start.from)
-  const [to, setTo] = useState(start.to)
-
+  const reportKey: LoanReportKey | null = isReport(urlKey) ? urlKey : null
   const info = REPORTS.find((r) => r.key === reportKey)
-  const usesDates = info ? info.period !== 'now' : true
-  const invalid = info?.period === 'range' && dayjs(from).isAfter(dayjs(to), 'day')
 
   const pickReport = (v: string | null) => {
-    setReportKey(isReport(v) ? v : null)
     setParams(isReport(v) ? { report: v } : {}, { replace: true })
-  }
-
-  const pickPreset = (v: string | null) => {
-    if (!v) return
-    const p = v as PresetKey
-    setPreset(p)
-    if (p !== 'custom') {
-      const r = rangeFor(p)
-      setFrom(r.from)
-      setTo(r.to)
-    }
-  }
-
-  const changeFrom = (v: string | null) => {
-    if (!v) return
-    setFrom(dayjs(v).format(FMT))
-    setPreset('custom')
-  }
-
-  const changeTo = (v: string | null) => {
-    if (!v) return
-    setTo(dayjs(v).format(FMT))
-    setPreset('custom')
   }
 
   const go = (path: string) => navigate(path)
@@ -407,7 +288,7 @@ export function ReportsPage() {
   return (
     <DashboardLayout
       title="Reports"
-      subtitle="Pick a report and a period"
+      subtitle="Loan portfolio and collections reports, live as of now"
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Reports' }]}
     >
       <div className="space-y-4">
@@ -424,56 +305,11 @@ export function ReportsPage() {
               onChange={pickReport}
               clearable
             />
-            <Select
-              label="Period"
-              size="sm"
-              className="w-full sm:w-52"
-              data={presetGroups()}
-              allowDeselect={false}
-              value={preset}
-              onChange={pickPreset}
-              disabled={!usesDates}
-            />
-            <DateInput
-              label="From"
-              size="sm"
-              className="w-full sm:w-40"
-              valueFormat="MMM D, YYYY"
-              value={from}
-              maxDate={to}
-              onChange={changeFrom}
-              disabled={!usesDates || info?.period === 'asOf'}
-            />
-            <DateInput
-              label="To"
-              size="sm"
-              className="w-full sm:w-40"
-              valueFormat="MMM D, YYYY"
-              value={to}
-              minDate={info?.period === 'range' ? from : undefined}
-              onChange={changeTo}
-              disabled={!usesDates}
-            />
           </div>
-          <div className="mt-2">
-            {invalid ? (
-              <Text size="xs" c="red">
-                The start date must be before the end date.
-              </Text>
-            ) : !usesDates ? (
-              <Text size="xs" c="dimmed">
-                This report is live as of now. Periods for it need the server to support dates, which has been requested.
-              </Text>
-            ) : info?.period === 'asOf' ? (
-              <Text size="xs" c="dimmed">
-                A position on the end date: every entry posted up to then counts, so the start date is not used.
-              </Text>
-            ) : info ? (
-              <Text size="xs" c="dimmed">
-                Only entries posted between the two dates count. Use a quarter or a year for a period close.
-              </Text>
-            ) : null}
-          </div>
+          <Text size="xs" c="dimmed" mt="xs">
+            These reports are live as of now. Periods for them need the server to support dates, which has been requested.
+            The Trial Balance, Balance Sheet and Profit &amp; Loss are under Accounting.
+          </Text>
         </div>
 
         {/* nothing is picked yet */}
@@ -484,15 +320,12 @@ export function ReportsPage() {
             </div>
             <div className="mt-3 text-base font-medium text-gray-800">No report selected</div>
             <div className="mt-1 max-w-sm text-sm text-gray-500">
-              Pick a report above. Accounting reports open for this quarter, and you can change the period.
+              Pick a report above to see the loan book and collections as they are right now.
             </div>
           </div>
         )}
 
-        {info && !invalid && info.period !== 'now' && <LedgerReport info={info} from={from} to={to} go={go} />}
-        {info && info.period === 'now' && (
-          <ServerReport info={info as ReportInfo & { key: Exclude<ReportKey, 'trial' | 'income' | 'balance'> }} go={go} />
-        )}
+        {info && <ServerReport info={info as ReportInfo & { key: LoanReportKey }} go={go} />}
       </div>
     </DashboardLayout>
   )

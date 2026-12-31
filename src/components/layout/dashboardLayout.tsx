@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  DASHBOARD LAYOUT: the frame around every signed-in page (sidebar, header, content)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link DashboardLayout}: highlights the sidebar link for the current address ({@link getActiveKey})
+ *   2. A click on a link opens its page; on phones the menu drawer then closes
+ *   3. The header and the page content are drawn beside the sidebar
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
+// #region Layout
+
 import { useState, type ReactNode } from 'react'
 import { useLocation, useNavigate } from 'react-router-dom'
 import { getActiveKey, navItems } from './navItems'
@@ -5,6 +23,7 @@ import { useAuth } from '../../auth/authContext'
 import { Sidebar } from './sidebar'
 import { DashboardHeader, type DashboardHeaderProps } from './dashboardHeader'
 
+/** The page's header details and content (the menu and sign-out are handled here). */
 type DashboardLayoutProps = Omit<
   DashboardHeaderProps,
   'collapsed' | 'onMenuClick' | 'onNavigate' | 'sidebar' | 'user' | 'onSettings' | 'onLogout'
@@ -16,6 +35,7 @@ type DashboardLayoutProps = Omit<
   children: ReactNode
 }
 
+/** The frame around every signed-in page: sidebar, header and the page content. */
 export function DashboardLayout({
   title,
   breadcrumbs,
@@ -27,13 +47,13 @@ export function DashboardLayout({
   children,
 }: DashboardLayoutProps) {
     const { logout, user } = useAuth()
-  const { pathname } = useLocation()
+  const { pathname, search } = useLocation()
   const navigate = useNavigate()
   const [menuOpen, setMenuOpen] = useState(false) // mobile drawer
   const [collapsed, setCollapsed] = useState(false) // desktop icon rail
 
   // the highlighted item comes from the URL, so refresh and back/forward stay correct
-  const active = getActiveKey(pathname)
+  const active = getActiveKey(pathname, search)
 
   const handleMenuClick = () => {
     if (window.matchMedia('(min-width: 1024px)').matches) {
@@ -76,3 +96,5 @@ export function DashboardLayout({
     </DashboardHeader>
   )
 }
+
+// #endregion
