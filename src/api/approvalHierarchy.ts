@@ -1,8 +1,29 @@
+/**
+ * ==========================================================================================
+ *  APPROVAL HIERARCHY API: the approval chains, their levels, and the chain a loan follows
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link useServerHierarchies} / {@link useServerLevels}: the chains and their levels (raw CRUD)
+ *   2. {@link createHierarchy}, {@link updateHierarchy}, {@link setDefaultHierarchy}, {@link deleteHierarchy}: change a chain
+ *   3. {@link createLevel}, {@link updateLevel}, {@link setLevelActive}, {@link swapLevels}, {@link deleteLevel}:
+ *      add, edit, skip, move and delete a level
+ *   4. {@link useApprovalChains}: the levels a loan goes through (its own chain, else the default)
+ *   5. {@link useRoleUsage}: which levels ask for each role, so roles in use are protected
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { api } from './client'
 import { queryClient } from './queryClient'
 
-// approval_hierarchy table, raw CRUD (the working path is spelled "approval-hierarchys")
+// #region Hierarchies
+
+/** One row of the approval_hierarchy table (raw CRUD; the working path is spelled "approval-hierarchys"). */
 export type ServerHierarchy = {
   id: number
   name: string
@@ -227,6 +248,15 @@ export async function swapLevels(hierarchyId: number, a: ServerLevel, b: ServerL
   }
 }
 
+/** PUT /api/approval-levels/{id}: a new name or approving role; the level keeps its number, state and history. */
+export async function updateLevel(hierarchyId: number, levelId: number, changes: { levelName: string; requiredRole: string }) {
+  try {
+    await putLevel(levelId, changes)
+  } finally {
+    await refreshLevels(hierarchyId)
+  }
+}
+
 // skip / include: PUT /api/approval-levels/{id} { isActive }. The level keeps its number and its history
 export async function setLevelActive(hierarchyId: number, levelId: number, isActive: boolean) {
   try {
@@ -265,3 +295,5 @@ export async function createLevel(
   // the default chain (Admin-only badge, application pages) may have changed too
   void queryClient.invalidateQueries({ queryKey: ['approval-levels'] })
 }
+
+// #endregion

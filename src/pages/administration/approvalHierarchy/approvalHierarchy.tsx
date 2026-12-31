@@ -5,7 +5,8 @@
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link ApprovalHierarchyPage}: loads the hierarchies and their levels, and lists them on the left
+ *   1. {@link ApprovalHierarchyPage}: loads the hierarchies and their levels ({@link PageState} while loading or
+ *      failed), and lists them on the left, with a search box once there are more than {@link SEARCH_FROM}
  *   2. {@link HierarchyBadges}: marks each one as System, default, active or not
  *   3. {@link UsedFor}: says the chain approves both the loan application and its disbursement
  *   4. {@link ApprovalHierarchyPage}: create, rename, make default, activate or delete a hierarchy, and add,
@@ -20,7 +21,8 @@ import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
 import { Fragment, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
-import { ActionIcon, Alert, Badge, Button, Menu, Skeleton, Text } from '@mantine/core'
+import { ActionIcon, Alert, Badge, Button, Menu, Skeleton, Text, TextInput } from '@mantine/core'
+import { PageState } from '../../../components/pageState'
 import { notifications } from '@mantine/notifications'
 import {
   createHierarchy as createServerHierarchy,
@@ -31,6 +33,7 @@ import {
   swapLevels,
   setDefaultHierarchy,
   updateHierarchy,
+  updateLevel,
   useServerHierarchies,
   useServerLevels,
 } from '../../../api/approvalHierarchy'
@@ -47,7 +50,10 @@ import { toUser, useApiRoles, useApiUsers } from '../../../api/users'
 // #region Constants and types
 
 /** The card style of the page. */
-const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
+const CARD = 'rounded-md bg-white shadow-[0_8px_24px_rgba(76,87,125,0.11)]'
+
+/** The search box shows once there are more hierarchies than this. */
+const SEARCH_FROM = 8
 
 /** The message shown at the top after an action. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
@@ -81,9 +87,18 @@ type DialogState =
 /** A small heading in a card. */
 function SectionTitle({ children }: { children: string }) {
   return (
-    <Text size="sm" fw={600} mb={4}>
+    <Text size="11px" fw={600} tt="uppercase" c="dimmed" className="tracking-[0.06em]">
       {children}
     </Text>
+  )
+}
+
+/** A small solid arrowhead in front of each hierarchy in the list. */
+function ArrowTip({ className = '' }: { className?: string }) {
+  return (
+    <svg width="8" height="7" viewBox="0 0 8 7" aria-hidden="true" className={`rotate-90 ${className}`}>
+      <path d="M4 0.5 L7.6 6.5 H0.4 Z" fill="currentColor" />
+    </svg>
   )
 }
 
@@ -170,6 +185,7 @@ export function ApprovalHierarchyPage() {
   // 0 = nothing picked yet, the default hierarchy is shown
   const [selectedId, setSelectedId] = useState<number>(0)
   const [dialog, setDialog] = useState<DialogState>(null)
+  const [search, setSearch] = useState('')
   const { canCreate, canEdit, canDelete } = usePageAccess('administration', 'approval-hierarchy')
   const locked = !canEdit
 
@@ -197,6 +213,9 @@ export function ApprovalHierarchyPage() {
   const approvers = new Set(defaultChain.flatMap((l) => activeUsersWithRole(l.requiredRole).map((u) => u.id))).size
 
   // the key figures beside the tabs (they replace the stat cards); counts the tabs already show are left out
+  // the list under the search box (the search shows from SEARCH_FROM hierarchies)
+  const shownHierarchies = hierarchies.filter((h) => h.name.toLowerCase().includes(search.trim().toLowerCase()))
+
   const totals: TableTotal[] = [
     { label: 'Levels without approver', value: uncovered.length, tone: 'bad' },
     { label: 'Approvers available', value: approvers, tone: 'good' },
@@ -219,15 +238,9 @@ export function ApprovalHierarchyPage() {
 
   const dialogLevel = dialog && 'id' in dialog ? levels.find((l) => l.id === dialog.id) : undefined
 
-  // editing, reordering and removing levels on a saved hierarchy are not connected yet; only adding a level is
-  // the new list is not used until editing levels is connected; the callers already build it
+  // only reached on the System Hierarchy, which is read-only (every level change on a saved one calls the server)
   const saveLevels: (next: ApprovalLevel[]) => boolean = () => {
-    notify({
-      color: 'blue',
-      text: isSystem(selected)
-        ? 'The System Hierarchy is read-only. Nothing was changed.'
-        : 'Only adding levels is connected for saved hierarchies so far. Nothing was changed.',
-    })
+    notify({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
     setDialog(null)
     return false
   }
@@ -357,10 +370,12 @@ export function ApprovalHierarchyPage() {
     setDialog(null)
   }
 
-  const editLevel = (input: LevelInput) => {
+  // saved hierarchy: PUT /api/approval-levels/{id} { levelName, requiredRole } (an error is shown in the dialog)
+  const editLevel = async (input: LevelInput) => {
     if (!dialogLevel) return
-    if (!saveLevels(current.map((l) => (l.id === dialogLevel.id ? { ...l, ...input } : l)))) return
-    notify({ color: 'green', text: `Level ${input.levelName} was updated.` })
+    if (isSystem(selected)) throw new Error('The System Hierarchy is read-only.')
+    await updateLevel(-selected.id, -dialogLevel.id, input)
+    notify({ color: 'green', text: `Level ${dialogLevel.levelNo} is now ${input.levelName}, approved by ${input.requiredRole}.` })
     setDialog(null)
   }
 
@@ -476,26 +491,16 @@ export function ApprovalHierarchyPage() {
         ) : undefined
       }
     >
-      <div className="space-y-4">
-
-        {/* row 2: nothing to list yet (loading, failed or empty) */}
+      <PageState
+        loading={serverHierarchiesQuery.isPending}
+        error={serverHierarchiesQuery.isError ? 'Could not load the hierarchies.' : null}
+        onRetry={() => void serverHierarchiesQuery.refetch()}
+      >
+        <div className="space-y-4">
+        {/* nothing to list yet */}
         {hierarchies.length === 0 && (
-          <div className={`${CARD} p-5`}>
-            {serverHierarchiesQuery.isPending ? (
-              <div className="space-y-2">
-                <Skeleton height={16} width="30%" />
-                <Skeleton height={48} />
-                <Skeleton height={48} />
-              </div>
-            ) : serverHierarchiesQuery.isError ? (
-              <Text size="sm" c="red">
-                Could not load the hierarchies. Refresh the page to try again.
-              </Text>
-            ) : (
-              <Text size="sm" c="dimmed">
-                No hierarchy yet. Create one with New hierarchy, then add its levels.
-              </Text>
-            )}
+          <div className={`${CARD} p-5 text-center text-sm text-gray-500`}>
+            No hierarchy yet. Create one with New hierarchy, then add its levels.
           </div>
         )}
 
@@ -505,33 +510,68 @@ export function ApprovalHierarchyPage() {
           <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
             {/* hierarchy list */}
             <div className={`${CARD} p-4`}>
-              <SectionTitle>Hierarchies</SectionTitle>
               <TableTotals items={totals} />
-              <ul className="mt-2 space-y-2">
-                {hierarchies.map((h) => {
-                  const active = levelsOf(h.id).filter((l) => l.isActive).length
-                  return (
-                    <li key={h.id}>
-                      <button
-                        type="button"
-                        aria-pressed={h.id === selected.id}
-                        onClick={() => setSelectedId(h.id)}
-                        className={`w-full rounded-md border bg-white px-3 py-2.5 text-left transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
-                          h.id === selected.id ? 'border-brand ring-2 ring-brand' : 'border-gray-200'
-                        }`}
-                      >
-                        <div className="truncate text-sm font-medium text-gray-800">{h.name}</div>
-                        <div className="mt-1 flex flex-wrap items-center gap-1.5">
-                          <HierarchyBadges h={h} />
-                        </div>
-                        <div className="mt-1.5 text-xs text-gray-500">
-                          {active} active {active === 1 ? 'level' : 'levels'}
-                        </div>
-                      </button>
-                    </li>
-                  )
-                })}
-              </ul>
+              {hierarchies.length > SEARCH_FROM && (
+                <TextInput
+                  size="xs"
+                  mt="sm"
+                  placeholder="Search"
+                  leftSection={<AppIcon name="search" size={14} />}
+                  value={search}
+                  onChange={(e) => setSearch(e.currentTarget.value)}
+                />
+              )}
+              <div className="mt-3 max-h-[65vh] overflow-y-auto pr-1">
+                <div className="overflow-hidden rounded-md border border-gray-200">
+                  {/* the group header, like a module in the template */}
+                  <div className="flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2.5">
+                    <AppIcon name="network" size={15} className="shrink-0 text-gray-600" />
+                    <span className="min-w-0 flex-1 truncate text-sm font-semibold text-gray-800">Hierarchies</span>
+                    <span className="shrink-0 text-[11px] text-gray-400">
+                      {shownHierarchies.length} of {hierarchies.length}
+                    </span>
+                  </div>
+                  {shownHierarchies.length === 0 ? (
+                    <Text size="sm" c="dimmed" ta="center" py="md">
+                      No hierarchy matches "{search}"
+                    </Text>
+                  ) : (
+                    <ul className="space-y-0.5 p-2">
+                      {shownHierarchies.map((h) => {
+                        const active = levelsOf(h.id).filter((l) => l.isActive).length
+                        const picked = h.id === selected.id
+                        return (
+                          <li key={h.id}>
+                            <button
+                              type="button"
+                              aria-pressed={picked}
+                              onClick={() => setSelectedId(h.id)}
+                              className={`w-full rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
+                                picked ? 'bg-gray-50 font-semibold text-brand' : 'text-gray-800'
+                              }`}
+                            >
+                              <div className="flex items-center gap-2">
+                                <ArrowTip className={`shrink-0 ${picked ? 'text-brand' : 'text-gray-500'}`} />
+                                <span className="min-w-0 flex-1 truncate">{h.name}</span>
+                                {active > 0 ? (
+                                  <Badge variant="light" color="brand" radius="sm" size="xs" tt="none" className="shrink-0">
+                                    {active} {active === 1 ? 'level' : 'levels'}
+                                  </Badge>
+                                ) : (
+                                  <span className="shrink-0 text-[11px] font-normal text-gray-400">No levels</span>
+                                )}
+                              </div>
+                              <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-4">
+                                <HierarchyBadges h={h} />
+                              </div>
+                            </button>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
+              </div>
               <p className="mt-3 text-xs text-gray-500">
                 A loan's disbursement follows the same hierarchy as its application: the one picked on the application,
                 else the default.
@@ -641,7 +681,7 @@ export function ApprovalHierarchyPage() {
                   </div>
                 ) : (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <Badge variant="light" color="gray" radius="sm" size="md" tt="none">
+                    <Badge variant="outline" color="gray" radius="sm" size="md" tt="none">
                       Submitted
                     </Badge>
                     {chain.map((l) => (
@@ -663,9 +703,10 @@ export function ApprovalHierarchyPage() {
               {/* the levels */}
               <div>
                 <SectionTitle>{`Levels (${current.length})`}</SectionTitle>
-                <p className="mb-3 text-xs text-gray-500">
+                <p className="mb-3 mt-1 text-xs text-gray-500">
                   Each level must approve in order. A rejection at any level stops the application. A skipped level is
-                  kept but not asked.
+                  kept but not asked. The approver's role must match the level's role exactly: roles are managed on the
+                  Roles page, and people are given a role on the Users page.
                 </p>
 
                 {moving ? (
@@ -694,13 +735,13 @@ export function ApprovalHierarchyPage() {
                       return (
                         <li
                           key={l.id}
-                          className={`flex items-start gap-3 rounded-md border px-3 py-3 ${
+                          className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2.5 ${
                             l.isActive ? 'border-gray-200' : 'border-dashed border-gray-200 bg-gray-50'
                           }`}
                         >
                           <div
-                            className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-medium ${
-                              l.isActive ? 'bg-brand-subtle text-brand-dark' : 'bg-gray-100 text-gray-400 opacity-60'
+                            className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+                              l.isActive ? 'bg-brand text-white' : 'bg-gray-100 text-gray-400 opacity-60'
                             }`}
                           >
                             {l.levelNo}
@@ -709,7 +750,7 @@ export function ApprovalHierarchyPage() {
                           {/* a skipped level stays in the list, greyed out, until it is restored */}
                           <div className={`min-w-0 flex-1 ${l.isActive ? '' : 'opacity-60'}`}>
                             <div className="flex flex-wrap items-center gap-2">
-                              <span className={`text-sm font-medium ${l.isActive ? 'text-gray-800' : 'text-gray-400'}`}>
+                              <span className={`truncate text-sm font-medium ${l.isActive ? 'text-gray-800' : 'text-gray-400'}`}>
                                 {l.levelName}
                               </span>
                               {!l.isActive && (
@@ -718,9 +759,11 @@ export function ApprovalHierarchyPage() {
                                 </Badge>
                               )}
                             </div>
-                            <div className="text-xs text-gray-500">Required role: {l.requiredRole}</div>
+                            <div className="text-xs text-gray-500">
+                              Approved by <span className="font-medium text-gray-700">{l.requiredRole}</span>
+                            </div>
                             <div
-                              className={`mt-1 text-xs ${
+                              className={`mt-0.5 text-xs ${
                                 users.length === 0 && l.isActive ? 'font-medium text-red-600' : 'text-gray-500'
                               }`}
                             >
@@ -792,17 +835,12 @@ export function ApprovalHierarchyPage() {
                 )}
               </div>
 
-              <Alert color="blue" variant="light" icon={<AppIcon name="info" />} mt="md">
-                <Text size="xs">
-                  The approver's role must match the level's required role exactly. Roles are managed on the Roles page,
-                  and people are given a role on the Users page.
-                </Text>
-              </Alert>
             </div>
           </div>
         </div>
         )}
       </div>
+      </PageState>
 
       <HierarchyDialog
         opened={dialog?.kind === 'hierarchy-create' || dialog?.kind === 'hierarchy-rename'}
