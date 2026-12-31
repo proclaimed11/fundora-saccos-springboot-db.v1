@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  ROLE DIALOG: create or edit a role, its name and the permission matrix
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link RoleDialog}: fills the form once each time it opens (Admin is shown all ticked and locked)
+ *   2. The matrix: one row per area (open it to choose pages one by one), one column per action ({@link Cell})
+ *   3. "All": the box at the start of a row ticks every action on that row; the "All areas" row at the top ticks
+ *      one action for every area ({@link combine} works out whether such a box is ticked, dashed or empty)
+ *   4. Save checks the name and that at least one permission is ticked, then hands the role back
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { useState } from 'react'
 import { ActionIcon, Alert, Badge, Button, Checkbox, Modal, Text, TextInput, Textarea } from '@mantine/core'
@@ -21,12 +39,16 @@ import {
 } from './rolesData'
 import { ADMIN_ROLE } from './rolesContext'
 
+// #region Types and pieces
+
+/** What the dialog hands back on save. */
 export type RoleInput = {
   name: string
   description: string
   permissions: Permissions
 }
 
+/** What the dialog needs. */
 type Props = {
   opened: boolean
   /** null means a new role is being created */
@@ -39,15 +61,17 @@ type Props = {
   onSubmit: (input: RoleInput) => void | Promise<void>
 }
 
+/** A message per field that is wrong. */
 type Errors = Partial<Record<'name' | 'description' | 'permissions', string>>
 
-// one column per action in ACTIONS (View, Create, Edit, Approve, Delete, Hierarchy)
-const GRID = 'grid grid-cols-[minmax(0,1fr)_repeat(6,64px)] items-center gap-2'
+/** The matrix columns: the name, "All", then one per action in ACTIONS (View, Create, Edit, Approve, Delete, Hierarchy). */
+const GRID = 'grid grid-cols-[minmax(0,1fr)_48px_repeat(6,64px)] items-center gap-2'
 
+/** A copy of the permissions, so editing never changes the saved role. */
 const copyOf = (p: Permissions): Permissions =>
   Object.fromEntries(Object.entries(p).map(([k, v]) => [k, [...v]]))
 
-// one box of the matrix: ticked, dashed (some pages have it), empty, or not available
+/** One box of the matrix: ticked, dashed (some pages have it), empty, or not available. */
 function Cell({
   state,
   label,
@@ -73,9 +97,23 @@ function Cell({
   )
 }
 
-// every permission there is: what the Admin role always has
+/** The state of an "All" box from the boxes it covers: ticked when all are, empty when none are, else a dash. */
+const combine = (states: Tri[]): Tri => {
+  const real = states.filter((x) => x !== 'na')
+  if (real.length === 0) return 'na'
+  if (real.every((x) => x === 'all')) return 'all'
+  if (real.every((x) => x === 'none')) return 'none'
+  return 'some'
+}
+
+/** Every permission there is: what the Admin role always has. */
 const everyPermission = (): Permissions => Object.fromEntries(MODULES.map((m) => [m.key, [...m.actions]]))
 
+// #endregion
+
+// #region Dialog
+
+/** The create / edit role dialog. */
 export function RoleDialog({ opened, role, existingNames, nameLockedReason, onClose, onSubmit }: Props) {
   const editing = role !== null
   const nameLocked = !!nameLockedReason
@@ -119,6 +157,27 @@ export function RoleDialog({ opened, role, existingNames, nameLockedReason, onCl
   const changePage = (m: Module, page: PageDef, action: string, on: boolean) => {
     if (isAdminRole) return
     setPerms((p) => togglePage(p, m, page.key, action, on))
+    clear('permissions')
+  }
+
+  // "All" on a row: every action of that area (View first, so unticking it clears the rest)
+  const changeAreaRow = (m: Module, on: boolean) => {
+    if (isAdminRole) return
+    setPerms((p) => ACTIONS.filter((a) => areaCell(p, m, a.key) !== 'na').reduce((acc, a) => toggleArea(acc, m, a.key, on), p))
+    clear('permissions')
+  }
+
+  // "All" on a page row: every action of that page
+  const changePageRow = (m: Module, page: PageDef, on: boolean) => {
+    if (isAdminRole) return
+    setPerms((p) => ACTIONS.filter((a) => page.actions.includes(a.key)).reduce((acc, a) => togglePage(acc, m, page.key, a.key, on), p))
+    clear('permissions')
+  }
+
+  // "All areas": one action for every area that has it
+  const changeColumn = (action: string, on: boolean) => {
+    if (isAdminRole) return
+    setPerms((p) => MODULES.filter((m) => areaCell(p, m, action) !== 'na').reduce((acc, m) => toggleArea(acc, m, action, on), p))
     clear('permissions')
   }
 
@@ -232,18 +291,43 @@ export function RoleDialog({ opened, role, existingNames, nameLockedReason, onCl
           )}
 
           <Text size="xs" c="dimmed" mb={8}>
-            Tick an area to give access to all its pages, or open it with the arrow to choose pages one by one. A dash
-            means only some pages have that permission. View is needed for anything else, so it is ticked for you.
+            Tick an area to give access to all its pages, or open it with the arrow to choose pages one by one. Use All to
+            tick a whole row, or the All areas row to tick one action everywhere. A dash means only some are ticked. View
+            is needed for anything else, so it is ticked for you.
           </Text>
 
           <div className="overflow-x-auto">
-            <div className="min-w-[650px] rounded-md border border-gray-200">
+            <div className="min-w-[710px] rounded-md border border-gray-200">
               <div className={`${GRID} border-b border-gray-100 bg-gray-50 px-3 py-2 text-[11px] font-medium uppercase tracking-wide text-gray-500`}>
                 <span>Area</span>
+                <span className="text-center">All</span>
                 {ACTIONS.map((a) => (
                   <span key={a.key} className="text-center" title={a.label}>
                     {'short' in a ? a.short : a.label}
                   </span>
+                ))}
+              </div>
+
+              {/* "All areas": the box under an action ticks it for every area; the first box ticks everything */}
+              <div className={`${GRID} border-b border-gray-200 bg-white px-3 py-2`}>
+                <span className="pl-[28px] text-sm font-semibold text-gray-800">All areas</span>
+                <div className="flex justify-center">
+                  <Cell
+                    state={combine(MODULES.flatMap((m) => ACTIONS.map((a) => areaCell(perms, m, a.key))))}
+                    label="Every permission"
+                    locked={isAdminRole}
+                    onChange={(on) => (on ? selectAll() : setPerms({}))}
+                  />
+                </div>
+                {ACTIONS.map((a) => (
+                  <div key={a.key} className="flex justify-center">
+                    <Cell
+                      state={combine(MODULES.map((m) => areaCell(perms, m, a.key)))}
+                      label={`${a.label} for every area`}
+                      locked={isAdminRole}
+                      onChange={(on) => changeColumn(a.key, on)}
+                    />
+                  </div>
                 ))}
               </div>
 
@@ -286,6 +370,14 @@ export function RoleDialog({ opened, role, existingNames, nameLockedReason, onCl
                             </Badge>
                           )}
                         </div>
+                        <div className="flex justify-center">
+                          <Cell
+                            state={combine(ACTIONS.map((a) => areaCell(perms, m, a.key)))}
+                            label={`Every permission for ${m.label}`}
+                            locked={isAdminRole}
+                            onChange={(on) => changeAreaRow(m, on)}
+                          />
+                        </div>
                         {ACTIONS.map((a) => (
                           <div key={a.key} className="flex justify-center">
                             <Cell
@@ -311,6 +403,14 @@ export function RoleDialog({ opened, role, existingNames, nameLockedReason, onCl
                                 </Badge>
                               )}
                             </span>
+                            <div className="flex justify-center">
+                              <Cell
+                                state={combine(ACTIONS.map((a) => pageCell(perms, m, page, a.key)))}
+                                label={`Every permission for ${page.label}`}
+                                locked={isAdminRole}
+                                onChange={(on) => changePageRow(m, page, on)}
+                              />
+                            </div>
                             {ACTIONS.map((a) => (
                               <div key={a.key} className="flex justify-center">
                                 <Cell
@@ -348,3 +448,5 @@ export function RoleDialog({ opened, role, existingNames, nameLockedReason, onCl
     </Modal>
   )
 }
+
+// #endregion
