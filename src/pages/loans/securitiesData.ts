@@ -1,32 +1,35 @@
-import {
-  LOANS,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  applications,
-  collateralsFor,
-  guarantorsFor,
-  viewOf,
-  type ApplicationStatus,
-  type LoanApplication,
-  type LoanState,
-} from './loanApplicationsData'
+/**
+ * ==========================================================================================
+ *  SECURITIES DATA: the shapes behind the Collateral & Guarantors page and its exposure rule
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link MAX_GUARANTOR_EXPOSURE}: the most a guarantor may stand behind
+ *   2. {@link AssetRow}: one collateral item (filled from the server by src/api/securities.ts)
+ *   3. {@link GuarantorRow} and {@link Guaranteed}: one person (grouped by ID number) and each loan they back
+ */
 
-// our own rule, the API sets no limit: a guarantor above this is flagged
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
+import type { ApplicationStatus, LoanState } from './loanApplicationsData'
+
+// #region Rules
+
+/** Our own rule, the API sets no limit: a guarantor above this is flagged. */
 export const MAX_GUARANTOR_EXPOSURE = 15000000
 
-// a stopped application no longer needs its security
-const stopped = (a: LoanApplication) => a.status === 'REJECTED' || a.status === 'CANCELLED'
+// #endregion
 
-// the loan created from an application, and what state it is in
-function linkOf(a: LoanApplication) {
-  const loan = LOANS.find((l) => l.applicationId === a.id)
-  return loan ? { loan, state: viewOf(loan, SAMPLE_PAYMENTS, SAMPLE_PENALTIES).state } : null
-}
+// #region Collateral (real, loaded by src/api/securities.ts)
 
-/* ---------- collateral ---------- */
-
+/** One collateral item as the Securities page lists it. */
 export type AssetRow = {
-  id: string // application id and asset id, so the table has a unique key
+  /** the collateral id as text, for the table key and the ?asset= address */
+  id: string
+  collateralId: number
   applicationId: number
   applicationNo: string
   applicantId: number
@@ -34,110 +37,67 @@ export type AssetRow = {
   type: string
   description: string
   value: number
+  /** the saved file name, or null when no document is on record */
   document: string | null
+  documentId: number | null
+  documentType: string
+  documentNumber: string
   verified: boolean
   loanAmount: number
   loanId: number | null
   loanNo: string
   loanState: LoanState | null
+  /** a written-off loan keeps its collateral, it is never handed back */
+  writtenOff: boolean
   /** the loan is repaid or the application was stopped, so the asset can go back to the borrower */
   releasable: boolean
   releaseReason: string
+  /** what is saved as the release reason: LOAN_REPAID or APPLICATION_STOPPED */
+  releaseCode: string
+  /** when, by whom and why it was released, if it was */
+  release: { date: string; by: string; remarks: string } | null
 }
 
-// SAMPLE ONLY: built from the sample applications, replaced by GET /api/collaterals later
-export const ASSET_ROWS: AssetRow[] = applications.flatMap((a) => {
-  const link = linkOf(a)
-  const closed = link?.state === 'CLOSED'
+// #endregion
 
-  return collateralsFor(a).map((c) => ({
-    id: `${a.id}-${c.id}`,
-    applicationId: a.id,
-    applicationNo: a.applicationNo,
-    applicantId: a.applicantId,
-    applicantName: a.applicantName,
-    type: c.type,
-    description: c.description,
-    value: c.value,
-    document: c.document,
-    verified: c.status === 'VERIFIED',
-    loanAmount: a.requestedAmount,
-    loanId: link?.loan.id ?? null,
-    loanNo: link?.loan.loanNo ?? '',
-    loanState: link?.state ?? null,
-    releasable: closed || stopped(a),
-    releaseReason: closed ? 'The loan is fully repaid' : stopped(a) ? 'The application was stopped' : '',
-  }))
-})
+// #region Guarantors (real, loaded by src/api/securities.ts)
 
-/* ---------- guarantors ---------- */
-
+/** One loan a guarantor backs (one guarantor record on one application). */
 export type Guaranteed = {
+  /** the guarantor record id as text, for keys and dialogs */
+  key: string
+  guarantorId: number
   applicationId: number
   applicationNo: string
   borrower: string
   borrowerId: number
+  /** the loan amount (or the requested amount before a loan exists) */
   amount: number
-  relationship: string
+  email: string
   status: ApplicationStatus
+  loanId: number | null
   loanNo: string
-  /** still counts toward the guarantor's exposure */
+  /** still counts toward the guarantor's exposure (written-off loans still count) */
   live: boolean
+  /** confirmed by the emailed code (status VERIFIED on the server) */
   verified: boolean
+  /** the loan is repaid or the application was stopped, and it is not released yet */
+  releasable: boolean
+  /** the guarantor-liability record, if one exists */
+  liabilityId: number | null
+  released: boolean
 }
 
+/** One person, every application they guarantee grouped by their ID number. */
 export type GuarantorRow = {
   id: string
   name: string
   phone: string
+  idNumber: string
   guaranteed: Guaranteed[]
   liveCount: number
   exposure: number
   overLimit: boolean
 }
 
-// SAMPLE ONLY: guarantors are matched by name here, replaced by GET /api/guarantor-liabilities later
-function buildGuarantorRows(): GuarantorRow[] {
-  const map = new Map<string, GuarantorRow>()
-
-  applications.forEach((a) => {
-    const link = linkOf(a)
-    const live = !stopped(a) && link?.state !== 'CLOSED'
-
-    guarantorsFor(a).forEach((g) => {
-      const row =
-        map.get(g.name) ??
-        ({
-          id: g.name.toLowerCase().replace(/\s+/g, '-'),
-          name: g.name,
-          phone: g.phone,
-          guaranteed: [],
-          liveCount: 0,
-          exposure: 0,
-          overLimit: false,
-        } as GuarantorRow)
-
-      row.guaranteed.push({
-        applicationId: a.id,
-        applicationNo: a.applicationNo,
-        borrower: a.applicantName,
-        borrowerId: a.applicantId,
-        amount: a.requestedAmount,
-        relationship: g.relationship,
-        status: a.status,
-        loanNo: link?.loan.loanNo ?? '',
-        live,
-        verified: g.status === 'VERIFIED',
-      })
-      map.set(g.name, row)
-    })
-  })
-
-  return [...map.values()].map((r) => {
-    const live = r.guaranteed.filter((x) => x.live)
-    const exposure = live.reduce((s, x) => s + x.amount, 0)
-    return { ...r, liveCount: live.length, exposure, overLimit: exposure > MAX_GUARANTOR_EXPOSURE }
-  })
-}
-
-export const GUARANTOR_ROWS: GuarantorRow[] = buildGuarantorRows()
+// #endregion

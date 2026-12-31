@@ -6,8 +6,12 @@
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
  *   1. {@link SecuritiesPage}: lists the collateral and the guarantors in two tabs
- *   2. {@link AssetDrawerBody}: one collateral item, its status and its release
- *   3. {@link GuarantorDrawerBody}: one guarantor and the loans they back
+ *   2. {@link useCollateralAssets}: the real collateral, with a skeleton while loading and a retry on error
+ *   3. {@link AssetDrawerBody}: one collateral item, its status and its release
+ *   4. {@link releaseCollateral}, {@link verifyAsset} and {@link saveAssetDocument}: release, verify and document an asset
+ *   5. {@link useGuarantorRows}: the real guarantors, one row per person (grouped by ID number)
+ *   6. {@link GuarantorDrawerBody}: one guarantor and the loans they back; Verify opens {@link GuarantorCodeDialog}
+ *      (email code), Release liability calls {@link releaseGuarantee}
  */
 
 // ==========================================================================================
@@ -16,7 +20,7 @@
 
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useMemo, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
@@ -26,15 +30,24 @@ import { CustomTable, type CustomTableColumn } from '../../components/customTabl
 import { CustomTabs } from '../../components/customTabs'
 import { DocumentViewer, type ViewableDocument } from '../../components/documentViewer'
 import { formatTzs } from '../../utils/format'
-import { CURRENT_USER } from './disbursementDialog'
 import { RemarksDialog } from '../collections/collectionDialogs'
 import { useRoles } from '../administration/roles/rolesContext'
 import { STATUS as APPLICATION_STATUS } from './loanApplicationsData'
 import { CollateralDocumentDialog } from './collateralDocumentDialog'
-import { COLLATERAL_CHECKS, GUARANTOR_CHECKS, VerifyDialog } from './verifyDialogs'
+import { COLLATERAL_CHECKS, VerifyDialog } from './verifyDialogs'
+import { useAuth } from '../../auth/authContext'
+import { PageState } from '../../components/pageState'
 import {
-  ASSET_ROWS,
-  GUARANTOR_ROWS,
+  releaseCollateral,
+  releaseGuarantee,
+  saveAssetDocument,
+  useCollateralAssets,
+  useGuarantorRows,
+  verifyAsset,
+} from '../../api/securities'
+import { GuarantorCodeDialog } from './guarantorCodeDialog'
+import { ContractConfirmDialog } from './contractDialogs'
+import {
   MAX_GUARANTOR_EXPOSURE,
   type AssetRow,
   type Guaranteed,
@@ -52,21 +65,18 @@ type TabKey = 'assets' | 'guarantors'
 type AssetStatus = 'PENDING' | 'HELD' | 'RELEASABLE' | 'RELEASED'
 /** Where a guarantor's liability stands. */
 type LiabilityStatus = 'ACTIVE' | 'RELEASABLE' | 'RELEASED'
-/** When and why a collateral item was released. */
-type Release = { date: string; by: string; remarks: string }
 
 /** One collateral item as the page shows it. */
 type AssetView = AssetRow & {
   status: AssetStatus
-  release: Release | null
-  /** the uploaded file name, from the sample data or from this session */
+  /** the saved file name, or the one picked in this session */
   documentName: string | null
   /** the real file, only for a document uploaded in this session */
   documentFile: File | null
 }
 
 /** One loan a guarantor backs. */
-type GuaranteeView = Guaranteed & { key: string; liability: LiabilityStatus; release: Release | null }
+type GuaranteeView = Guaranteed & { liability: LiabilityStatus }
 
 /** One guarantor as the page shows it. */
 type GuarantorView = Omit<GuarantorRow, 'guaranteed'> & {
@@ -219,6 +229,12 @@ function AssetDrawerBody({
         </Alert>
       )}
 
+      {r.writtenOff && r.status !== 'RELEASED' && (
+        <Alert color="gray" variant="light" icon={<AppIcon name="info" />}>
+          <Text size="sm">The loan was written off, so this asset stays held as security for recovery. It is not handed back.</Text>
+        </Alert>
+      )}
+
       {r.status === 'PENDING' && (
         <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>
           <div className="flex flex-wrap items-center justify-between gap-2">
@@ -321,7 +337,7 @@ function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenAppli
           {g.overLimit ? 'Over limit' : 'Within limit'}
         </Badge>
         <Text size="xs" c="dimmed">
-          {g.phone}
+          {[g.phone, g.idNumber && `ID ${g.idNumber}`].filter(Boolean).join(' · ') || 'No phone or ID number'}
         </Text>
       </div>
 
@@ -357,7 +373,7 @@ function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenAppli
                   <div className="text-sm font-medium text-gray-800">{x.borrower}</div>
                   <div className="truncate text-xs text-gray-500">
                     {x.applicationNo}
-                    {x.loanNo ? ` · ${x.loanNo}` : ''} · {x.relationship} · {formatTzs(x.amount)}
+                    {x.loanNo ? ` · ${x.loanNo}` : ''} · {formatTzs(x.amount)}
                   </div>
                 </div>
                 <Badge variant="light" color={APPLICATION_STATUS[x.status].color} radius="sm" size="sm">
@@ -391,9 +407,9 @@ function GuarantorDrawerBody({ row: g, canEdit, onVerify, onRelease, onOpenAppli
                 </div>
               </div>
 
-              {x.release && (
+              {x.released && (
                 <Text size="xs" c="dimmed" mt={6}>
-                  Released on {dayjs(x.release.date).format('MMM D, YYYY')} by {x.release.by}. "{x.release.remarks}"
+                  Released. The server does not record who released it or when yet.
                 </Text>
               )}
             </li>
@@ -416,47 +432,38 @@ export function SecuritiesPage() {
   // releasing, verifying and uploading all need the Edit permission on this page
   const canEdit = can('loans', 'edit', 'securities')
 
-  // UI only: changes made in this session, nothing is saved yet
-  const [releases, setReleases] = useState<Record<string, Release>>({})
-  const [verifiedAssets, setVerifiedAssets] = useState<string[]>([])
+  const { user: me } = useAuth()
+  // the real collateral (GET /api/collaterals and its checks, documents and releases)
+  const collateral = useCollateralAssets()
+  // files picked in this session: the server keeps only the name (BACKEND_ISSUES #3), so View works until a refresh
   const [documents, setDocuments] = useState<Record<string, { name: string; file: File }>>({})
-  const [verifiedGuarantees, setVerifiedGuarantees] = useState<string[]>([])
-  const [liabilityReleases, setLiabilityReleases] = useState<Record<string, Release>>({})
+  // the real guarantors (GET /api/guarantors and their liabilities), one row per person
+  const guarantorData = useGuarantorRows()
+  const [releasingBusy, setReleasingBusy] = useState(false)
   const [tab, setTab] = useState<TabKey>('assets')
   const [dialog, setDialog] = useState<DialogState>(null)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
 
-  const assets = useMemo<AssetView[]>(
-    () =>
-      ASSET_ROWS.map((r) => {
-        const release = releases[r.id] ?? null
-        const verified = r.verified || verifiedAssets.includes(r.id)
-        const status: AssetStatus = release ? 'RELEASED' : r.releasable ? 'RELEASABLE' : verified ? 'HELD' : 'PENDING'
-        const doc = documents[r.id]
-        return { ...r, verified, status, release, documentName: doc?.name ?? r.document, documentFile: doc?.file ?? null }
-      }),
-    [releases, verifiedAssets, documents],
-  )
+  const assets: AssetView[] = collateral.rows.map((r) => {
+    const status: AssetStatus = r.release ? 'RELEASED' : r.releasable ? 'RELEASABLE' : r.verified ? 'HELD' : 'PENDING'
+    const doc = documents[r.id]
+    // a picked file only counts while it is still the one on record
+    const file = doc && doc.name === r.document ? doc.file : null
+    return { ...r, status, documentName: r.document, documentFile: file }
+  })
 
-  const guarantors = useMemo<GuarantorView[]>(
-    () =>
-      GUARANTOR_ROWS.map((g) => {
-        const guaranteed: GuaranteeView[] = g.guaranteed.map((x) => {
-          // one liability record per guarantor and application
-          const key = `${g.id}|${x.applicationId}`
-          const release = liabilityReleases[key] ?? null
-          const liability: LiabilityStatus = release ? 'RELEASED' : x.live ? 'ACTIVE' : 'RELEASABLE'
-          return { ...x, key, verified: x.verified || verifiedGuarantees.includes(key), liability, release }
-        })
-        return {
-          ...g,
-          guaranteed,
-          unverified: guaranteed.filter((x) => x.live && !x.verified).length,
-          releasable: guaranteed.filter((x) => x.liability === 'RELEASABLE').length,
-        }
-      }),
-    [liabilityReleases, verifiedGuarantees],
-  )
+  const guarantors: GuarantorView[] = guarantorData.rows.map((g) => {
+    const guaranteed: GuaranteeView[] = g.guaranteed.map((x) => ({
+      ...x,
+      liability: x.released ? 'RELEASED' : x.releasable ? 'RELEASABLE' : 'ACTIVE',
+    }))
+    return {
+      ...g,
+      guaranteed,
+      unverified: guaranteed.filter((x) => x.live && !x.verified).length,
+      releasable: guaranteed.filter((x) => x.liability === 'RELEASABLE').length,
+    }
+  })
 
   const guarantees = guarantors.flatMap((g) => g.guaranteed.map((x) => ({ g, x })))
 
@@ -498,57 +505,78 @@ export function SecuritiesPage() {
   const verifyingGuarantee = forGuarantee('verify-guarantee')
   const releasingLiability = forGuarantee('release-liability')?.x.liability === 'RELEASABLE' ? forGuarantee('release-liability') : undefined
 
-  const today = () => dayjs().format('YYYY-MM-DD')
 
   /* ---------- actions ---------- */
 
-  const release = (remarks: string) => {
-    if (!releasing || !canEdit) return
-    // TODO: POST /api/collateral-releases (raw CRUD, there is no workflow endpoint yet)
-    //       { collateralId, releasedBy, remarks }
-    setReleases((all) => ({ ...all, [releasing.id]: { date: today(), by: CURRENT_USER, remarks } }))
-    notify({ color: 'green', text: `The ${releasing.type.toLowerCase()} of ${releasing.applicantName} was released.` })
-    setDialog(null)
+  /** Shows a red toast with the server's message. */
+  const failed = (title: string, err: unknown) =>
+    notifications.show({
+      color: 'red',
+      title,
+      message: err instanceof Error ? err.message : 'Please try again.',
+      icon: <AppIcon name="hand-coins" size={18} />,
+    })
+
+  const release = async (remarks: string): Promise<boolean> => {
+    if (!releasing || !canEdit || !me) return false
+    try {
+      await releaseCollateral(releasing, me.id, remarks)
+      notify({ color: 'green', text: `The ${releasing.type.toLowerCase()} of ${releasing.applicantName} was released.` })
+      setDialog(null)
+      return true
+    } catch (err) {
+      failed('Collateral not released', err)
+      return false
+    }
   }
 
-  const verifyAsset = () => {
-    if (!verifyingAsset || !canEdit) return
-    // TODO: POST /api/loan-origination/applications/{applicationId}/collaterals/{collateralId}/verify
-    //       { ownershipVerified, existingPledgeVerified, verifiedBy, remarks }
-    setVerifiedAssets((list) => [...list, verifyingAsset.id])
-    notify({ color: 'green', text: `The ${verifyingAsset.type.toLowerCase()} of ${verifyingAsset.applicantName} was verified.` })
+  const verifyCollateralItem = async (remarks: string) => {
+    if (!verifyingAsset || !canEdit || !me) return
+    const a = verifyingAsset
     setDialog(null)
+    try {
+      await verifyAsset(a, me.id, remarks)
+      notify({ color: 'green', text: `The ${a.type.toLowerCase()} of ${a.applicantName} was verified.` })
+    } catch (err) {
+      failed('Collateral not verified', err)
+    }
   }
 
-  const saveDocument = (file: File) => {
+  const saveDocument = async (file: File) => {
     if (!documentAsset || !canEdit) return
-    setDocuments((all) => ({ ...all, [documentAsset.id]: { name: file.name, file } }))
-    notify({
-      color: 'green',
-      text: `${documentAsset.documentName ? 'The document was replaced' : 'The document was uploaded'} for the ${documentAsset.type.toLowerCase()} of ${documentAsset.applicantName}.`,
-    })
+    const a = documentAsset
+    setDialog(null)
+    try {
+      await saveAssetDocument(a, file)
+      setDocuments((all) => ({ ...all, [a.id]: { name: file.name, file } }))
+      notify({
+        color: 'green',
+        text: `${a.documentName ? 'The document was replaced' : 'The document was saved'} for the ${a.type.toLowerCase()} of ${a.applicantName}.`,
+      })
+    } catch (err) {
+      failed('Document not saved', err)
+    }
+  }
+
+  const guaranteeVerified = (x: Guaranteed) => {
+    const who = guarantees.find((e) => e.x.key === x.key)?.g.name ?? 'The guarantor'
+    notify({ color: 'green', text: `${who} was verified for ${x.borrower}.` })
     setDialog(null)
   }
 
-  const verifyGuarantee = () => {
-    if (!verifyingGuarantee || !canEdit) return
-    // TODO: POST /api/loan-origination/applications/{applicationId}/guarantors/{guarantorId}/verify
-    //       { idVerified, exposureVerified, verifiedBy, remarks }
-    setVerifiedGuarantees((list) => [...list, verifyingGuarantee.x.key])
-    notify({ color: 'green', text: `${verifyingGuarantee.g.name} was verified for ${verifyingGuarantee.x.borrower}.` })
-    setDialog(null)
-  }
-
-  const releaseLiability = (remarks: string) => {
-    if (!releasingLiability || !canEdit) return
-    // TODO: POST /api/guarantor-liabilities (raw CRUD, no workflow endpoint yet)
-    //       { guarantorId, applicationId, releasedBy, remarks }
-    setLiabilityReleases((all) => ({ ...all, [releasingLiability.x.key]: { date: today(), by: CURRENT_USER, remarks } }))
-    notify({
-      color: 'green',
-      text: `${releasingLiability.g.name} is no longer liable for ${releasingLiability.x.borrower}'s loan.`,
-    })
-    setDialog(null)
+  const releaseLiability = async () => {
+    if (!releasingLiability || !canEdit || releasingBusy) return
+    const { g, x } = releasingLiability
+    setReleasingBusy(true)
+    try {
+      await releaseGuarantee(x)
+      notify({ color: 'green', text: `${g.name} is no longer liable for ${x.borrower}'s loan.` })
+      setDialog(null)
+    } catch (err) {
+      failed('Liability not released', err)
+    } finally {
+      setReleasingBusy(false)
+    }
   }
 
   const viewDocument = (r: AssetView) => {
@@ -586,7 +614,7 @@ export function SecuritiesPage() {
     {
       accessor: 'loanState',
       header: 'Loan status',
-      exportValue: (r) => (!r.loanNo ? '—' : r.loanState === 'CLOSED' ? 'Fully repaid' : 'Running'),
+      exportValue: (r) => (!r.loanNo ? '—' : r.writtenOff ? 'Written off' : r.loanState === 'CLOSED' ? 'Fully repaid' : 'Running'),
     },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
@@ -786,14 +814,19 @@ export function SecuritiesPage() {
               value={tab}
               onChange={(value) => setTab(value as TabKey)}
               tabs={[
-                { value: 'assets', label: `Collateral (${assets.length})` },
-                { value: 'guarantors', label: `Guarantors (${guarantors.length})` },
+                { value: 'assets', label: collateral.isLoading ? 'Collateral' : `Collateral (${assets.length})` },
+                { value: 'guarantors', label: guarantorData.isLoading ? 'Guarantors' : `Guarantors (${guarantors.length})` },
               ]}
             />
             <TableTotals items={totals} />
           </div>
 
           {tab === 'assets' ? (
+            <PageState
+              loading={collateral.isLoading}
+              error={collateral.error ? (collateral.error instanceof Error ? collateral.error.message : 'The collateral could not be loaded') : null}
+              onRetry={() => void collateral.refetch()}
+            >
             <CustomTable<AssetView>
               size="md"
               data={assets}
@@ -811,14 +844,20 @@ export function SecuritiesPage() {
               print
               printTitle="Collateral"
             />
+            </PageState>
           ) : (
+            <PageState
+              loading={guarantorData.isLoading}
+              error={guarantorData.error ? (guarantorData.error instanceof Error ? guarantorData.error.message : 'The guarantors could not be loaded') : null}
+              onRetry={() => void guarantorData.refetch()}
+            >
             <CustomTable<GuarantorView>
               size="md"
               data={guarantors}
               columns={guarantorColumns}
               searchInput
               searchPlaceholder="Search guarantor or borrower"
-              searchKeys={['name', 'phone']}
+              searchKeys={['name', 'phone', 'idNumber']}
               // the highest exposure first
               defaultSort={{ accessor: 'exposure', direction: 'desc' }}
               noRecordText={TAB_EMPTY.guarantors}
@@ -828,6 +867,7 @@ export function SecuritiesPage() {
               print
               printTitle="Guarantors"
             />
+            </PageState>
           )}
         </div>
       </div>
@@ -871,14 +911,14 @@ export function SecuritiesPage() {
         onSubmit={release}
       />
 
-      <RemarksDialog
+      <ContractConfirmDialog
         opened={!!releasingLiability}
         title="Release guarantor liability"
         message={`Release ${releasingLiability?.g.name ?? 'the guarantor'} from the loan of ${releasingLiability?.x.borrower ?? 'the borrower'}? They no longer stand behind it. This cannot be undone.`}
         confirmLabel="Release liability"
-        placeholder="Loan fully repaid, guarantor informed"
-        onClose={() => setDialog(null)}
-        onSubmit={releaseLiability}
+        loading={releasingBusy}
+        onClose={() => !releasingBusy && setDialog(null)}
+        onConfirm={() => void releaseLiability()}
       />
 
       <VerifyDialog
@@ -887,16 +927,16 @@ export function SecuritiesPage() {
         subject={verifyingAsset ? `${verifyingAsset.type}: ${verifyingAsset.description}` : ''}
         checks={COLLATERAL_CHECKS}
         onClose={() => setDialog(null)}
-        onVerified={verifyAsset}
+        onVerified={(remarks) => void verifyCollateralItem(remarks)}
       />
 
-      <VerifyDialog
-        opened={!!verifyingGuarantee}
-        title="Verify guarantor"
-        subject={verifyingGuarantee ? `${verifyingGuarantee.g.name} (${verifyingGuarantee.x.relationship}) for ${verifyingGuarantee.x.borrower}` : ''}
-        checks={GUARANTOR_CHECKS}
+      <GuarantorCodeDialog
+        key={verifyingGuarantee?.x.key ?? 'none'}
+        item={verifyingGuarantee?.x ?? null}
+        name={verifyingGuarantee?.g.name ?? ''}
+        userId={me?.id ?? null}
         onClose={() => setDialog(null)}
-        onVerified={verifyGuarantee}
+        onVerified={guaranteeVerified}
       />
 
       <CollateralDocumentDialog
@@ -904,7 +944,7 @@ export function SecuritiesPage() {
         subject={documentAsset ? `${documentAsset.type}: ${documentAsset.description}` : ''}
         current={documentAsset?.documentName ?? null}
         onClose={() => setDialog(null)}
-        onSubmit={saveDocument}
+        onSubmit={(file) => void saveDocument(file)}
       />
 
       <DocumentViewer document={viewing} onClose={() => setViewing(null)} />
