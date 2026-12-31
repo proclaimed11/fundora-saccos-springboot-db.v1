@@ -7,7 +7,7 @@
  * ------------------------------------------------------------------------
  *   1. {@link CollectionCasesPage}: loads the real cases, contact history, loans and users
  *   2. {@link CaseRow}: each case is joined to its loan (overdue days, past due, class) and its contacts
- *   3. {@link NeedRow}: overdue loans with no open case, listed under "Needs a case"
+ *   3. {@link NeedRow}: overdue loans with no open collection or recovery case, listed under "Needs a case"
  *   4. {@link OpenCaseDialog} / {@link LogActivityDialog} / {@link RemarksDialog}: the forms for each step;
  *      each step calls the server (src/api/collections.ts) and a toast says how it went
  *   5. {@link CaseDrawerBody}: the side panel with the next step, the contact history and the case details
@@ -37,6 +37,7 @@ import {
   openCollectionCase,
   useCollectionActivities,
   useCollectionCases,
+  useRecoveryCases,
 } from '../../api/collections'
 import { useLoanViews } from '../../api/loans'
 import { toUser, useApiUsers, useUserNames } from '../../api/users'
@@ -384,6 +385,8 @@ export function CollectionCasesPage() {
   const { user } = useAuth()
   const casesQuery = useCollectionCases()
   const activitiesQuery = useCollectionActivities()
+  // a loan already handed to recovery is followed up there, so it never needs a collection case
+  const recoveryQuery = useRecoveryCases()
   const loans = useLoanViews()
   const usersQuery = useApiUsers()
   const userNames = useUserNames()
@@ -391,9 +394,10 @@ export function CollectionCasesPage() {
   const [tab, setTab] = useState<TabKey>(() => (params.get('tab') === 'needs' ? 'needs' : 'open'))
   const [dialog, setDialog] = useState<DialogState>(null)
 
-  const loading = casesQuery.isLoading || activitiesQuery.isLoading || loans.isLoading
-  const loadError = casesQuery.error ?? activitiesQuery.error ?? loans.error
-  const retry = () => void Promise.all([casesQuery.refetch(), activitiesQuery.refetch(), loans.refetch()])
+  const loading = casesQuery.isLoading || activitiesQuery.isLoading || recoveryQuery.isLoading || loans.isLoading
+  const loadError = casesQuery.error ?? activitiesQuery.error ?? recoveryQuery.error ?? loans.error
+  const retry = () =>
+    void Promise.all([casesQuery.refetch(), activitiesQuery.refetch(), recoveryQuery.refetch(), loans.refetch()])
 
   // the server sends user ids; the page shows names
   const cases = useMemo<CollectionCase[]>(() => {
@@ -446,8 +450,14 @@ export function CollectionCasesPage() {
   const openRows = rows.filter((r) => r.status === 'OPEN')
   const closedRows = rows.filter((r) => r.status !== 'OPEN')
 
-  // overdue loans with no open case: the daily job normally catches these
-  const needs = loans.views.filter((l) => l.state === 'OVERDUE' && !cases.some((c) => c.loanId === l.id && c.status === 'OPEN'))
+  // overdue loans with no open collection case and no open recovery case (the same rule as the bell's alert)
+  const recovery = recoveryQuery.data ?? []
+  const needs = loans.views.filter(
+    (l) =>
+      l.state === 'OVERDUE' &&
+      !cases.some((c) => c.loanId === l.id && c.status === 'OPEN') &&
+      !recovery.some((r) => r.loanId === l.id && r.status === 'OPEN'),
+  )
   const needRows: NeedRow[] = needs.map((l) => ({
     id: l.id,
     loan: l,

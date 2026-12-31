@@ -8,7 +8,7 @@
  *   1. {@link Account} / {@link ACCOUNT_TYPE}: a ledger account and how each type looks
  *   2. {@link nextAccountNo} / {@link deleteBlockReason}: numbering new accounts and protecting system ones
  *   3. {@link GlTransaction} / {@link GL_TYPE}: a ledger transaction, its lines and how each type looks
- *   4. {@link trialBalanceFor}: debit and credit totals per account
+ *   4. {@link TrialBalanceRow}: one account's debit and credit totals (used by the statements in reportsData.ts)
  */
 
 // ==========================================================================================
@@ -108,34 +108,11 @@ export function deleteBlockReason(a: Account): string | null {
   return null
 }
 
-// SAMPLE ONLY: replaced by GET /api/chart-of-accounts later.
-// The cash and bank balances match the company accounts on the Disbursements page.
-/** Starting accounts, used for names until the real chart loads. */
-export const SAMPLE_ACCOUNTS: Account[] = [
-  { id: 1, accountNo: 1010, accountCode: 'CASH', accountName: 'Cash on hand', accountTypeName: 'ASSET', openingBalance: 5000000, currentBalance: 6000000, paymentMethod: 'CASH' },
-  { id: 2, accountNo: 1020, accountCode: 'BANK_CRDB', accountName: 'CRDB Bank · 0150 xxxx 4412', accountTypeName: 'ASSET', openingBalance: 45000000, currentBalance: 48000000, paymentMethod: 'BANK_TRANSFER' },
-  { id: 3, accountNo: 1030, accountCode: 'BANK_NMB', accountName: 'NMB Bank · 2041 xxxx 9087', accountTypeName: 'ASSET', openingBalance: 12500000, currentBalance: 12500000, paymentMethod: 'BANK_TRANSFER' },
-  { id: 4, accountNo: 1040, accountCode: 'MPESA', accountName: 'M-Pesa business · 0754 xxx 100', accountTypeName: 'ASSET', openingBalance: 8000000, currentBalance: 9000000, paymentMethod: 'MOBILE_MONEY' },
-  { id: 5, accountNo: 1200, accountCode: 'LOAN_RECEIVABLE', accountName: 'Loan Receivable', accountTypeName: 'ASSET', openingBalance: 20000000, currentBalance: 24300000 },
-  { id: 6, accountNo: 1900, accountCode: 'SUSPENSE', accountName: 'Suspense Account', accountTypeName: 'ASSET', openingBalance: 0, currentBalance: 0 },
-  { id: 7, accountNo: 2100, accountCode: 'BANK_LOAN_PAYABLE', accountName: 'Bank Loan Payable', accountTypeName: 'LIABILITY', openingBalance: 10000000, currentBalance: 10000000 },
-  { id: 8, accountNo: 3000, accountCode: 'OWNER_CAPITAL', accountName: 'Owner Capital', accountTypeName: 'EQUITY', openingBalance: 70000000, currentBalance: 70000000 },
-  { id: 9, accountNo: 4000, accountCode: 'INTEREST_INCOME', accountName: 'Interest Income', accountTypeName: 'INCOME', openingBalance: 0, currentBalance: 2150000 },
-  { id: 10, accountNo: 4100, accountCode: 'PENALTY_INCOME', accountName: 'Penalty Income', accountTypeName: 'INCOME', openingBalance: 0, currentBalance: 320000 },
-  { id: 11, accountNo: 5100, accountCode: 'WRITE_OFF_EXPENSE', accountName: 'Write-off Expense', accountTypeName: 'EXPENSE', openingBalance: 0, currentBalance: 2250000 },
-  { id: 12, accountNo: 6000, accountCode: 'SALARIES_EXPENSE', accountName: 'Salaries', accountTypeName: 'EXPENSE', openingBalance: 0, currentBalance: 3600000 },
-  { id: 13, accountNo: 6100, accountCode: 'RENT_EXPENSE', accountName: 'Office Rent', accountTypeName: 'EXPENSE', openingBalance: 0, currentBalance: 1200000 },
-  { id: 14, accountNo: 4200, accountCode: 'OTHER_INCOME', accountName: 'Other Income', accountTypeName: 'INCOME', openingBalance: 0, currentBalance: 80000 },
-  { id: 15, accountNo: 6900, accountCode: 'MISC_EXPENSE', accountName: 'Miscellaneous Expenses', accountTypeName: 'EXPENSE', openingBalance: 0, currentBalance: 45000 },
-]
-
-/* ---------- GL transactions ---------- */
-
-// DISBURSEMENT, REPAYMENT and WRITE_OFF are posted by /api/gl-workflow.
 // #endregion
 
 // #region Ledger transactions
 
+// DISBURSEMENT, REPAYMENT and WRITE_OFF are posted by /api/gl-workflow.
 // OTHER is for entries that are not about a loan (expenses, fines, reimbursements, other income).
 /** The kinds of ledger transaction. */
 export type GlTransactionType = 'DISBURSEMENT' | 'REPAYMENT' | 'WRITE_OFF' | 'OTHER'
@@ -193,32 +170,6 @@ export type TrialBalanceRow = {
   totalDebit: number
   totalCredit: number
   netBalance: number // debit minus credit, like the API
-}
-
-/** Debit and credit totals per account, only for accounts that have entries. */
-export function trialBalanceFor(list: GlTransaction[]): TrialBalanceRow[] {
-  const rows = new Map<string, TrialBalanceRow>()
-  list
-    .flatMap((t) => t.entries)
-    .forEach((e) => {
-      const account = SAMPLE_ACCOUNTS.find((a) => a.accountCode === e.accountCode)
-      const row =
-        rows.get(e.accountCode) ??
-        ({
-          id: account?.id ?? 0,
-          accountCode: e.accountCode,
-          accountName: e.accountName,
-          accountType: account?.accountTypeName ?? 'ASSET',
-          totalDebit: 0,
-          totalCredit: 0,
-          netBalance: 0,
-        } as TrialBalanceRow)
-      if (e.entryType === 'DEBIT') row.totalDebit += e.amount
-      else row.totalCredit += e.amount
-      row.netBalance = row.totalDebit - row.totalCredit
-      rows.set(e.accountCode, row)
-    })
-  return [...rows.values()]
 }
 
 // #endregion
