@@ -440,7 +440,8 @@ export function SecuritiesPage() {
   // the real guarantors (GET /api/guarantors and their liabilities), one row per person
   const guarantorData = useGuarantorRows()
   const [releasingBusy, setReleasingBusy] = useState(false)
-  const [tab, setTab] = useState<TabKey>('assets')
+  // /collateral-guarantors?tab=guarantors opens that tab (the bell's alert links here)
+  const [tab, setTab] = useState<TabKey>(() => (params.get('tab') === 'guarantors' ? 'guarantors' : 'assets'))
   const [dialog, setDialog] = useState<DialogState>(null)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
 

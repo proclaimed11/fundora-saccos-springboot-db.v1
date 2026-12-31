@@ -19,7 +19,7 @@
 
 import { useMemo, useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useNavigate } from 'react-router-dom'
+import { useNavigate, useSearchParams } from 'react-router-dom'
 import {
   ActionIcon,
   Alert,
@@ -267,7 +267,12 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
 export function PenaltiesPage() {
   const navigate = useNavigate()
   const { canCreate, canEdit } = usePageAccess('repayments', 'penalties')
-  const [tab, setTab] = useState<TabKey>('charged')
+  // /penalties?tab=due or ?tab=grace opens that tab (the bell's alerts link here)
+  const [params] = useSearchParams()
+  const [tab, setTab] = useState<TabKey>(() => {
+    const t = params.get('tab')
+    return t === 'due' || t === 'grace' ? t : 'charged'
+  })
   const [graceOpen, setGraceOpen] = useState(false)
   const [endId, setEndId] = useState<number | null>(null)
   const [ending, setEnding] = useState(false)

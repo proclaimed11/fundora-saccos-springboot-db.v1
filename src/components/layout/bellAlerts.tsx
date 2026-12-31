@@ -9,7 +9,8 @@
  *      only loads for them (and only while the bell is open)
  *   2. Each alert reads data the pages already use and shows itself only when something needs doing:
  *      {@link StaleRecoveryAlert}, {@link NeedsCaseAlert}, {@link NplNoCaseAlert}, {@link LateContractsAlert},
- *      {@link NoRoleUsersAlert}, {@link AdminsNo2faAlert}, {@link UnpostedDisbursementsAlert}, {@link UncoveredLevelAlert}
+ *      {@link NoRoleUsersAlert}, {@link AdminsNo2faAlert}, {@link UnpostedDisbursementsAlert}, {@link UncoveredLevelAlert},
+ *      {@link UnchargedPenaltiesAlert}, {@link ExpiredGraceAlert}, {@link SecurityToReleaseAlert}
  *   3. {@link AlertRow}: draws one alert (icon, title, count, message, ›); clicking it opens the page that fixes it
  *   4. {@link AlertTallyProvider} / {@link Tally}: each showing alert reports itself, so the bell's To do tab can count them
  */
@@ -29,6 +30,9 @@ import { toUser, useApiRoles, useApiUsers } from '../../api/users'
 import { useDisbursementData } from '../../api/disbursements'
 import { useApprovalChains } from '../../api/approvalHierarchy'
 import { RECOVERY_STALE_AFTER_DAYS } from '../../pages/collections/collectionsData'
+import { useGracePeriods } from '../../api/gracePeriods'
+import { useCollateralAssets, useGuarantorRows } from '../../api/securities'
+import { graceDaysFor, penaltiesToCharge } from '../../pages/loans/loanApplicationsData'
 
 // #region Settings
 
@@ -300,6 +304,72 @@ function UncoveredLevelAlert({ onOpen }: AlertProps) {
 
 // #endregion
 
+// #region Repayments and security alerts
+
+/** Open loans with a late installment past its grace period and no penalty yet (the same rule as Penalties & Grace). */
+function UnchargedPenaltiesAlert({ onOpen }: AlertProps) {
+  const loans = useLoanViews()
+  const grace = useGracePeriods()
+  if (loans.isLoading || !grace.data) return null
+  const due = loans.views.filter(
+    (v) => v.state !== 'CLOSED' && penaltiesToCharge(v, v.installments, v.penalties, graceDaysFor(v.id, grace.data)).length > 0,
+  )
+  if (!due.length) return null
+  return (
+    <AlertRow
+      icon="clock"
+      title="Penalties not charged"
+      count={due.length}
+      message={`${plural(due.length, 'loan has', 'loans have')} late installments past their grace period with no penalty yet. The daily run should charge them, so check it, or charge them now.`}
+      onOpen={() => onOpen('/penalties?tab=due')}
+    />
+  )
+}
+
+/** Grace periods still active after their end date, so they keep holding penalties back. */
+function ExpiredGraceAlert({ onOpen }: AlertProps) {
+  const grace = useGracePeriods()
+  if (!grace.data) return null
+  const today = dayjs().format('YYYY-MM-DD')
+  const expired = grace.data.filter((g) => g.active && g.endDate && g.endDate < today)
+  if (!expired.length) return null
+  return (
+    <AlertRow
+      icon="clock"
+      title="Grace periods past their end date"
+      count={expired.length}
+      message={`${plural(expired.length, 'grace period is', 'grace periods are')} still active after the end date, so penalties stay held back. End ${expired.length === 1 ? 'it' : 'them'} if the extra time is over.`}
+      onOpen={() => onOpen('/penalties?tab=grace')}
+    />
+  )
+}
+
+/** Collateral and guarantor liabilities whose loan is repaid or whose application was stopped, not released yet. */
+function SecurityToReleaseAlert({ onOpen }: AlertProps) {
+  const assets = useCollateralAssets()
+  const guarantors = useGuarantorRows()
+  if (assets.isLoading || guarantors.isLoading) return null
+  const assetCount = assets.rows.filter((r) => r.releasable && !r.release).length
+  const liabilityCount = guarantors.rows.reduce((t, g) => t + g.guaranteed.filter((x) => x.releasable).length, 0)
+  const count = assetCount + liabilityCount
+  if (!count) return null
+  const parts = [
+    assetCount ? plural(assetCount, 'collateral item', 'collateral items') : '',
+    liabilityCount ? plural(liabilityCount, 'guarantor liability', 'guarantor liabilities') : '',
+  ].filter(Boolean)
+  return (
+    <AlertRow
+      icon="undo-2"
+      title="Security ready to release"
+      count={count}
+      message={`${parts.join(' and ')} can be released: the loan is repaid or the application was stopped.`}
+      onOpen={() => onOpen(`/collateral-guarantors?tab=${assetCount ? 'assets' : 'guarantors'}`)}
+    />
+  )
+}
+
+// #endregion
+
 // #region All alerts
 
 /** What the alert list needs: the permission check and where to go. */
@@ -321,6 +391,9 @@ export function NeedsAttentionAlerts({ can, onOpen }: NeedsAttentionProps) {
       {canUsers && <NoRoleUsersAlert onOpen={onOpen} />}
       {canUsers && can('administration', 'view', 'security') && <AdminsNo2faAlert onOpen={onOpen} />}
       {canUsers && can('administration', 'view', 'approval-hierarchy') && <UncoveredLevelAlert onOpen={onOpen} />}
+      {can('repayments', 'view', 'penalties') && <UnchargedPenaltiesAlert onOpen={onOpen} />}
+      {can('repayments', 'view', 'penalties') && <ExpiredGraceAlert onOpen={onOpen} />}
+      {can('loans', 'view', 'securities') && <SecurityToReleaseAlert onOpen={onOpen} />}
     </>
   )
 }
