@@ -507,21 +507,21 @@ export function ApprovalHierarchyPage() {
         {/* row 2: the hierarchies and the chain of the selected one */}
         {hierarchies.length > 0 && (
         <div aria-disabled={locked} className={locked ? 'pointer-events-none select-none opacity-50' : ''}>
-          <div className="grid items-start gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
+          <div className="grid items-start gap-5 lg:grid-cols-[320px_minmax(0,1fr)]">
             {/* hierarchy list */}
-            <div className={`${CARD} p-4`}>
+            <div className={`${CARD} p-5`}>
               <TableTotals items={totals} />
               {hierarchies.length > SEARCH_FROM && (
                 <TextInput
                   size="xs"
-                  mt="sm"
+                  mt="md"
                   placeholder="Search"
                   leftSection={<AppIcon name="search" size={14} />}
                   value={search}
                   onChange={(e) => setSearch(e.currentTarget.value)}
                 />
               )}
-              <div className="mt-3 max-h-[65vh] overflow-y-auto pr-1">
+              <div className="mt-4 max-h-[65vh] overflow-y-auto pr-1">
                 <div className="overflow-hidden rounded-md border border-gray-200">
                   {/* the group header, like a module in the template */}
                   <div className="flex items-center gap-2 border-b border-gray-200 bg-gray-50 px-3 py-2.5">
@@ -536,7 +536,7 @@ export function ApprovalHierarchyPage() {
                       No hierarchy matches "{search}"
                     </Text>
                   ) : (
-                    <ul className="space-y-0.5 p-2">
+                    <ul className="space-y-1 p-2">
                       {shownHierarchies.map((h) => {
                         const active = levelsOf(h.id).filter((l) => l.isActive).length
                         const picked = h.id === selected.id
@@ -546,7 +546,7 @@ export function ApprovalHierarchyPage() {
                               type="button"
                               aria-pressed={picked}
                               onClick={() => setSelectedId(h.id)}
-                              className={`w-full rounded-md px-2.5 py-2 text-left text-sm transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
+                              className={`w-full rounded-md px-3 py-2.5 text-left text-sm transition-colors hover:bg-gray-50 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-gray-300 ${
                                 picked ? 'bg-gray-50 font-semibold text-brand' : 'text-gray-800'
                               }`}
                             >
@@ -561,7 +561,7 @@ export function ApprovalHierarchyPage() {
                                   <span className="shrink-0 text-[11px] font-normal text-gray-400">No levels</span>
                                 )}
                               </div>
-                              <div className="mt-1 flex flex-wrap items-center gap-1.5 pl-4">
+                              <div className="mt-1.5 flex flex-wrap items-center gap-1.5 pl-4">
                                 <HierarchyBadges h={h} />
                               </div>
                             </button>
@@ -572,15 +572,15 @@ export function ApprovalHierarchyPage() {
                   )}
                 </div>
               </div>
-              <p className="mt-3 text-xs text-gray-500">
+              <p className="mt-4 text-xs leading-relaxed text-gray-500">
                 A loan's disbursement follows the same hierarchy as its application: the one picked on the application,
                 else the default.
               </p>
             </div>
 
             {/* selected hierarchy */}
-            <div className={`${CARD} p-5`}>
-              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div className={`${CARD} p-5 sm:p-6`}>
+              <div className="mb-6 flex flex-wrap items-start justify-between gap-3">
                 <div className="min-w-0">
                   <div className="truncate text-base font-semibold text-gray-800">{selected.name}</div>
                   <div className="mt-1.5 flex flex-wrap items-center gap-2">
@@ -591,7 +591,7 @@ export function ApprovalHierarchyPage() {
                       </Text>
                     )}
                   </div>
-                  <div className="mt-2">
+                  <div className="mt-3">
                     <UsedFor />
                   </div>
                 </div>
@@ -667,20 +667,20 @@ export function ApprovalHierarchyPage() {
               )}
 
               {/* the chain, as an application sees it */}
-              <div className="mb-5">
+              <div className="mb-6 border-b border-gray-100 pb-6">
                 <SectionTitle>The path of an application</SectionTitle>
                 {moving ? (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     {[80, ...chain.map(() => 140), 80].map((w, k) => (
                       <Skeleton key={k} height={24} width={w} radius="sm" />
                     ))}
                   </div>
                 ) : chain.length === 0 ? (
-                  <div className="mt-2 rounded-md border border-dashed border-gray-200 px-4 py-5 text-center text-xs text-gray-500">
+                  <div className="mt-3 rounded-md border border-dashed border-gray-200 px-4 py-6 text-center text-xs text-gray-500">
                     No active level yet, so there is no chain. Add a level to start.
                   </div>
                 ) : (
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
                     <Badge variant="outline" color="gray" radius="sm" size="md" tt="none">
                       Submitted
                     </Badge>
@@ -703,7 +703,7 @@ export function ApprovalHierarchyPage() {
               {/* the levels */}
               <div>
                 <SectionTitle>{`Levels (${current.length})`}</SectionTitle>
-                <p className="mb-3 mt-1 text-xs text-gray-500">
+                <p className="mb-4 mt-1.5 text-xs leading-relaxed text-gray-500">
                   Each level must approve in order. A rejection at any level stops the application. A skipped level is
                   kept but not asked. The approver's role must match the level's role exactly: roles are managed on the
                   Roles page, and people are given a role on the Users page.
@@ -711,9 +711,9 @@ export function ApprovalHierarchyPage() {
 
                 {moving ? (
                   // the new order is being saved and read back
-                  <ul className="space-y-2" aria-busy="true" aria-label="Saving the new level order">
+                  <ul className="space-y-3" aria-busy="true" aria-label="Saving the new level order">
                     {current.map((l) => (
-                      <li key={l.id} className="flex items-start gap-3 rounded-md border border-gray-200 px-3 py-3">
+                      <li key={l.id} className="flex items-start gap-4 rounded-md border border-gray-200 px-4 py-3.5">
                         <Skeleton height={32} width={32} circle />
                         <div className="flex-1 space-y-2 pt-1">
                           <Skeleton height={12} width="40%" />
@@ -728,14 +728,14 @@ export function ApprovalHierarchyPage() {
                     This hierarchy has no levels yet.
                   </div>
                 ) : (
-                  <ul className="space-y-2">
+                  <ul className="space-y-3">
                     {current.map((l, i) => {
                       const users = activeUsersWithRole(l.requiredRole)
                       const blocked = levelBlock(l)
                       return (
                         <li
                           key={l.id}
-                          className={`flex flex-wrap items-center gap-3 rounded-md border px-3 py-2.5 ${
+                          className={`flex flex-wrap items-center gap-4 rounded-md border px-4 py-3.5 ${
                             l.isActive ? 'border-gray-200' : 'border-dashed border-gray-200 bg-gray-50'
                           }`}
                         >
@@ -759,11 +759,11 @@ export function ApprovalHierarchyPage() {
                                 </Badge>
                               )}
                             </div>
-                            <div className="text-xs text-gray-500">
+                            <div className="mt-0.5 text-xs text-gray-500">
                               Approved by <span className="font-medium text-gray-700">{l.requiredRole}</span>
                             </div>
                             <div
-                              className={`mt-0.5 text-xs ${
+                              className={`mt-1 text-xs ${
                                 users.length === 0 && l.isActive ? 'font-medium text-red-600' : 'text-gray-500'
                               }`}
                             >
@@ -776,7 +776,7 @@ export function ApprovalHierarchyPage() {
                           </div>
 
                           {!isSystem(selected) && (
-                          <div className="flex shrink-0 items-center gap-1">
+                          <div className="flex shrink-0 items-center gap-1.5">
                             <ActionIcon
                               variant="subtle"
                               color="gray"
