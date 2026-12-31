@@ -1,3 +1,20 @@
+/**
+ * ==========================================================================================
+ *  APP THEME PROVIDER: the app's colours, fonts, button shapes and sidebar look, saved in the browser
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link getInitialPaletteId} / {@link getInitialOverrides}: read the saved theme choices from the browser
+ *   2. {@link createCustomBrandShades}: build the 10 shades of the brand colour
+ *   3. {@link AppThemeProvider}: sets up Mantine (colours, fonts, buttons capped at a small corner radius) and the CSS colour variables
+ *   4. Pages read and change the choices through the theme context
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import {
   useLayoutEffect,
   useMemo,
@@ -5,7 +22,7 @@ import {
   type CSSProperties,
   type ReactNode,
 } from 'react'
-import { createTheme, MantineProvider, type MantineColorsTuple } from '@mantine/core'
+import { ActionIcon, Button, CloseButton, createTheme, MantineProvider, type MantineColorsTuple } from '@mantine/core'
 import { Notifications } from '@mantine/notifications'
 import { ThemeContext } from './themeContext'
 import { themeSurfaces } from './themeContext'
@@ -22,14 +39,22 @@ import type {
   HeaderStyle,
 } from './themeContext'
 
+// #region Saved settings
+
+/** Where the chosen palette is saved. */
 const PALETTE_STORAGE_KEY = 'project-tracker-theme'
+/** Where custom colours are saved. */
 const COLORS_STORAGE_KEY = 'project-tracker-theme-colors'
+/** Where the light/dark sidebar choice is saved. */
 const SIDEBAR_APPEARANCE_STORAGE_KEY = 'project-tracker-sidebar-appearance'
-// the app font: Inter, for text, tables and headings (main.tsx loads it; was Source Sans 3)
-const BODY_FONT = "'Inter Variable', sans-serif"
-const HEADING_FONT = "'Inter Variable', sans-serif"
+/** The app font: Source Sans 3, for text, tables and headings (the sidebar keeps Inter, see index.css). */
+const BODY_FONT = "'Source Sans 3 Variable', sans-serif"
+/** The font for headings. */
+const HEADING_FONT = "'Source Sans 3 Variable', sans-serif"
+/** Where the header pattern choice is saved. */
 const HEADER_STYLE_STORAGE_KEY = 'project-tracker-header-style'
 
+/** The CSS colour variables the app sets on the page. */
 type ThemeVariables = CSSProperties & {
   '--app-brand': string
   '--app-brand-deep': string
@@ -50,28 +75,34 @@ type ThemeVariables = CSSProperties & {
   '--app-sidebar-avatar-text': string
 }
 
+/** The saved palette, or the default. */
 function getInitialPaletteId(): PaletteId {
   const storedPaletteId = window.localStorage.getItem(PALETTE_STORAGE_KEY)
   return isPaletteId(storedPaletteId) ? storedPaletteId : 'green'
 }
 
+/** The saved sidebar look, or light. */
 function getInitialSidebarAppearance(): SidebarAppearance {
   return window.localStorage.getItem(SIDEBAR_APPEARANCE_STORAGE_KEY) === 'light' ? 'light' : 'dark'
 }
 
+/** The saved header pattern, or the default. */
 function getInitialHeaderStyle(): HeaderStyle {
   const saved = window.localStorage.getItem(HEADER_STYLE_STORAGE_KEY)
   return saved === 'texture' || saved === 'dots' ? saved : 'botanical'
 }
 
+/** Whether a value is a #rrggbb colour. */
 function isHexColor(value: unknown): value is string {
   return typeof value === 'string' && /^#[\da-f]{6}$/i.test(value)
 }
 
+/** Whether a value is a plain object. */
 function isRecord(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === 'object' && !Array.isArray(value)
 }
 
+/** The saved custom colours, keeping only valid ones. */
 function getInitialOverrides(): ThemeSurfaceOverrides {
   const stored = window.localStorage.getItem(COLORS_STORAGE_KEY)
   if (!stored) return {}
@@ -90,6 +121,7 @@ function getInitialOverrides(): ThemeSurfaceOverrides {
   }
 }
 
+/** Mixes two colours by an amount. */
 function mixHex(first: string, second: string, amount: number) {
   const firstChannels = first.match(/[\da-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16)) ?? []
   const secondChannels = second.match(/[\da-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16)) ?? []
@@ -102,6 +134,7 @@ function mixHex(first: string, second: string, amount: number) {
     .join('')}`
 }
 
+/** Black or white text, whichever reads better on a colour. */
 function getContrastingTextColor(hex: string) {
   const channels = hex.match(/[\da-f]{2}/gi)?.map((channel) => Number.parseInt(channel, 16) / 255) ?? []
   const luminance = channels
@@ -110,6 +143,7 @@ function getContrastingTextColor(hex: string) {
   return luminance > 0.45 ? '#263238' : '#ffffff'
 }
 
+/** The 10 shades Mantine needs, from one brand colour. */
 function createCustomBrandShades(primary: string): MantineColorsTuple {
   const lighterMixes = [0.94, 0.86, 0.72, 0.54, 0.34, 0.16]
   const darkerMixes = [0.14, 0.3, 0.48]
@@ -127,6 +161,7 @@ function createCustomBrandShades(primary: string): MantineColorsTuple {
   ]
 }
 
+/** Gives the whole app its theme. */
 export function AppThemeProvider({ children }: { children: ReactNode }) {
   const [paletteId, setPaletteIdState] = useState<PaletteId>(getInitialPaletteId)
   const [sidebarAppearance, setSidebarAppearanceState] =
@@ -216,6 +251,12 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
         headings: { fontFamily: HEADING_FONT },
         // a hand pointer on switches, checkboxes and radios too (as in the financeERP app)
         cursorType: 'pointer',
+        // every button's corners are at most "sm" (about 4px); a page may still choose smaller (xs or 0)
+        components: {
+          Button: Button.extend({ defaultProps: { radius: 'sm' } }),
+          ActionIcon: ActionIcon.extend({ defaultProps: { radius: 'sm' } }),
+          CloseButton: CloseButton.extend({ defaultProps: { radius: 'sm' } }),
+        },
       }),
     [brandShades],
   )
@@ -279,3 +320,5 @@ export function AppThemeProvider({ children }: { children: ReactNode }) {
     </ThemeContext.Provider>
   )
 }
+
+// #endregion

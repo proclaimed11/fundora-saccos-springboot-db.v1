@@ -1,3 +1,19 @@
+/**
+ * ==========================================================================================
+ *  APP ICON: every icon the app may use, by name, from the Lucide icon set
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link icons}: the list of allowed icon names and their Lucide drawings
+ *   2. {@link AppIcon}: draws an icon by name (an unknown name is an error, so typos show up at once)
+ *   3. {@link stepIcon} / {@link THEMED_STEPPER_STYLES}: the icon and colours used inside stepper steps
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import {
   ArrowLeft,
   ArrowLeftRight,
@@ -48,6 +64,7 @@ import {
   ListOrdered,
   LockKeyhole,
   Mail,
+  MailCheck,
   MapPin,
   Maximize,
   Menu,
@@ -91,6 +108,9 @@ import {
   SaveCheck
 } from 'lucide-react'
 
+// #region Icons
+
+/** Every icon name the app may use, and its drawing. */
 const icons = {
   'arrow-down': ArrowDown,
   'arrow-left': ArrowLeft,
@@ -141,6 +161,7 @@ const icons = {
   'list-ordered': ListOrdered,
   'lock-keyhole': LockKeyhole,
   mail: Mail,
+  'mail-check': MailCheck,
   'map-pin': MapPin,
   maximize: Maximize,
   menu: Menu,
@@ -183,12 +204,15 @@ const icons = {
  'save-check': SaveCheck
 } satisfies Record<string, LucideIcon>
 
+/** One allowed icon name. */
 type AppIconName = keyof typeof icons
 
+/** Whether a name is in the list. */
 function isAppIconName(name: string): name is AppIconName {
   return Object.prototype.hasOwnProperty.call(icons, name)
 }
 
+/** What an icon needs. */
 type AppIconProps = {
   name: string
   className?: string
@@ -196,6 +220,7 @@ type AppIconProps = {
   strokeWidth?: number
 }
 
+/** Draws one icon by name. */
 export function AppIcon({ name, className, size = 16, strokeWidth = 2 }: AppIconProps) {
   if (!isAppIconName(name)) {
     throw new Error(`Unknown app icon: ${name}`)
@@ -205,14 +230,16 @@ export function AppIcon({ name, className, size = 16, strokeWidth = 2 }: AppIcon
   return <Icon aria-hidden="true" className={className} size={size} strokeWidth={strokeWidth} />
 }
 
+/** The icon size inside a stepper step. */
 export const STEPPER_ICON_SIZE = 28
 
-// the icon inside a stepper node; the same icon is shown once the step is done
+/** the icon inside a stepper node; the same icon is shown once the step is done */
 export const stepIcon = (name: string) => ({
   icon: <AppIcon name={name} size={14} strokeWidth={1.75} />,
   completedIcon: <AppIcon name={name} size={14} strokeWidth={1.75} />,
 })
 
+/** The stepper colours, taken from the theme. */
 export const THEMED_STEPPER_STYLES = {
   // the line sits at the middle of the icon, not the middle of icon + label
   steps: { alignItems: 'flex-start' },
@@ -234,3 +261,5 @@ export const THEMED_STEPPER_STYLES = {
   stepCompletedIcon: { color: 'var(--app-brand)' },
   stepIconContent: { color: 'var(--app-brand)' },
 }
+
+// #endregion

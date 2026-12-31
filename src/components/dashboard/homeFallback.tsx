@@ -1,18 +1,38 @@
+/**
+ * ==========================================================================================
+ *  HOME FALLBACK: the home screen for a role with no dashboard widgets (its pages, and a Notifications button)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link HomeFallback}: works out the sidebar pages this role can open ({@link HIDDEN} ones left out)
+ *   2. With no pages at all it says the role has no access yet, with a sign-out button
+ *   3. Otherwise it lists the pages by section ({@link SECTION_ICON}) and a Notifications button with the
+ *      real unread count (GET /api/notifications/my)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useNavigate } from 'react-router-dom'
 import { Badge, Button, Text } from '@mantine/core'
 import { AppIcon } from '../appIcon'
 import { visibleSections } from '../layout/navItems'
 import { useRoles } from '../../pages/administration/roles/rolesContext'
 import { useAuth } from '../../auth/authContext'
-import { SAMPLE_NOTIFICATIONS } from '../../pages/administration/notifications/notificationsData'
+import { useMyNotifications } from '../../api/notifications'
 import { initials } from '../../pages/applicants/applicantsData'
 
+// #region Constants
+
+/** The white card look. */
 const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
-// Dashboard is where the user already is, and Notifications is shown on its own button
+/** Pages not listed: Dashboard is where the user already is, and Notifications has its own button. */
 const HIDDEN = ['dashboard', 'notifications']
 
-// an icon for each sidebar section
+/** An icon for each sidebar section. */
 const SECTION_ICON: Record<string, string> = {
   Applicants: 'users',
   Loans: 'hand-coins',
@@ -23,7 +43,11 @@ const SECTION_ICON: Record<string, string> = {
   Administration: 'settings',
 }
 
-// shown when a role has no dashboard widgets
+// #endregion
+
+// #region Home fallback
+
+/** Shown when a role has no dashboard widgets. */
 export function HomeFallback() {
   const navigate = useNavigate()
   const { can, currentRole } = useRoles()
@@ -34,8 +58,9 @@ export function HomeFallback() {
     .map((s) => ({ ...s, items: s.items.filter((i) => !HIDDEN.includes(i.key)) }))
     .filter((s) => s.items.length > 0)
 
-  // SAMPLE ONLY: the same sample notifications as the Notifications page
-  const unread = SAMPLE_NOTIFICATIONS.filter((n) => n.status === 'SENT').length
+  // the signed-in user's unread count, the same one the bell shows
+  const my = useMyNotifications()
+  const unread = my.data?.unread ?? 0
 
   /* ---------- no pages at all, or no role ---------- */
 
@@ -165,3 +190,5 @@ export function HomeFallback() {
     </div>
   )
 }
+
+// #endregion

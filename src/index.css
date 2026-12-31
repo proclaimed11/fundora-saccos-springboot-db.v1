@@ -46,8 +46,16 @@ h6 {
 }
 
 @theme {
-  --font-sans: 'Inter Variable', sans-serif;
-  --font-heading: 'Inter Variable', sans-serif;
+  --font-sans: 'Source Sans 3 Variable', sans-serif;
+  --font-heading: 'Source Sans 3 Variable', sans-serif;
+}
+
+/* the sidebar (and its pop-out menus on the collapsed rail) keeps Inter; the rest of the app uses Source Sans 3 */
+.app-sidebar-font,
+.rail-menu {
+  --mantine-font-family: 'Inter Variable', sans-serif;
+  --mantine-font-family-headings: 'Inter Variable', sans-serif;
+  font-family: 'Inter Variable', sans-serif;
 }
 
 @theme inline {
@@ -824,6 +832,21 @@ h6 {
   /* the pinned Actions cell is drawn on its own layer: give it the same white so the raised row looks whole */
   .custom-table tbody tr:hover td {
     background-color: #fff;
+  }
+}
+
+/* ---------- list rows that lift on hover like the table rows above (the notification bell's items and alerts) ---------- */
+.lift-row {
+  position: relative;
+  transition:
+    transform 150ms ease,
+    box-shadow 150ms ease;
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .lift-row:hover {
+    z-index: 2;
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(76, 87, 125, 0.14);
   }
 }
 

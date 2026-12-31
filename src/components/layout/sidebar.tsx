@@ -1,6 +1,6 @@
 /**
  * ==========================================================================================
- *  SIDEBAR: the left menu, grouped into sections, with the current page highlighted and red counts for waiting work
+ *  SIDEBAR: the left menu, grouped into sections, with the current page highlighted
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
@@ -8,8 +8,7 @@
  *   1. {@link Sidebar}: shows the sections the signed-in role may see, under their group labels
  *   2. {@link Sidebar}: a section with many links folds; the one holding the current page opens, and its header
  *      and links share one highlighted block (both rows use the same margins, so its edges line up)
- *   3. {@link CountPill} / {@link SectionDot}: red counts for KYC and approvals waiting on you
- *   4. {@link RailSection}: on the collapsed icon rail, each section's links open in a small menu beside its icon
+ *   3. {@link RailSection}: on the collapsed icon rail, each section's links open in a small menu beside its icon
  */
 
 // ==========================================================================================
@@ -21,76 +20,8 @@ import { Menu, ScrollArea, Text, UnstyledButton } from '@mantine/core'
 import { useState } from 'react'
 import { visibleSections, type NavSection } from './navItems'
 import { useRoles } from '../../pages/administration/roles/rolesContext'
-import { useApplicants } from '../../api/applicants'
-import { useAwaitingApprovals } from '../../api/loanApplications'
-import { useAuth } from '../../auth/authContext'
-
-// #region Waiting counts
-
-/** The number of applicants waiting for a KYC decision. */
-// the number of applicants waiting for a KYC decision, from GET /api/applicants (shared with the pages' cache)
-function useKycPendingCount() {
-  const { data = [] } = useApplicants()
-  return data.filter((a) => a.status === 'PENDING_KYC').length
-}
-
-// the applications waiting at a level that the signed-in user's role decides ("Needs my decision" on the Approvals page)
-/** The applications waiting on the signed-in user's role. */
-function useMyApprovalsCount() {
-  const { user } = useAuth()
-  const { rows } = useAwaitingApprovals()
-  const role = user?.role?.trim()
-  return role ? rows.filter((r) => r.requiredRole.trim() === role).length : 0
-}
-
-// Each count is its own component so its requests only run for roles that can see that link
-/** The KYC count pill. */
-function KycPendingCount({ collapsed, open }: { collapsed: boolean; open: boolean }) {
-  return <CountPill count={useKycPendingCount()} what="waiting for KYC review" collapsed={collapsed} open={open} />
-}
-
-/** The approvals count pill. */
-function ApprovalsMineCount({ collapsed, open }: { collapsed: boolean; open: boolean }) {
-  return <CountPill count={useMyApprovalsCount()} what="waiting for your approval" collapsed={collapsed} open={open} />
-}
-
-// a red dot on a closed section's header while one of its links has something waiting
-/** A red dot while KYC has items waiting. */
-function KycDot() {
-  return useKycPendingCount() > 0 ? <SectionDot /> : null
-}
-/** A red dot while approvals have items waiting. */
-function ApprovalsDot() {
-  return useMyApprovalsCount() > 0 ? <SectionDot /> : null
-}
-/** The red dot itself. */
-function SectionDot() {
-  return <span aria-label="Has items waiting" className="h-2 w-2 shrink-0 rounded-full bg-red-500" />
-}
-
-// #endregion
 
 // #region Icon rail: one icon per main nav, its sub navs in a menu beside it
-
-// the red count shown next to a link inside the rail menu
-/** The KYC count inside the rail menu. */
-function KycMenuCount() {
-  const n = useKycPendingCount()
-  return n > 0 ? <MenuCount n={n} /> : null
-}
-/** The approvals count inside the rail menu. */
-function ApprovalsMenuCount() {
-  const n = useMyApprovalsCount()
-  return n > 0 ? <MenuCount n={n} /> : null
-}
-/** A red count in the rail menu. */
-function MenuCount({ n }: { n: number }) {
-  return (
-    <span className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-red-500 px-1 text-[10px] font-semibold leading-none text-white">
-      {n > 99 ? '99+' : n}
-    </span>
-  )
-}
 
 /** One section on the icon rail, with its links in a menu. */
 function RailSection({
@@ -137,13 +68,6 @@ function RailSection({
               strokeWidth={1.25}
               className={`w-4 ${here ? 'text-white' : 'text-sidebar-text'}`}
             />
-            {/* a red dot while a link inside has items waiting */}
-            {(keys.includes('kyc-review') || keys.includes('approvals')) && (
-              <span className="absolute -right-1 -top-1">
-                {keys.includes('kyc-review') && <KycDot />}
-                {keys.includes('approvals') && <ApprovalsDot />}
-              </span>
-            )}
           </span>
         </UnstyledButton>
       </Menu.Target>
@@ -158,9 +82,6 @@ function RailSection({
               aria-current={isActive ? 'page' : undefined}
               leftSection={
                 <span className={`rail-menu__dot block rounded-full ${isActive ? 'rail-menu__dot--active' : ''}`} />
-              }
-              rightSection={
-                item.key === 'kyc-review' ? <KycMenuCount /> : item.key === 'approvals' ? <ApprovalsMenuCount /> : null
               }
               className={isActive ? 'rail-menu__item--active' : ''}
             >
@@ -181,36 +102,6 @@ function RailSection({
 const FOLD_FROM_ITEMS = 9
 /** The section a link belongs to. */
 const sectionOf = (sections: NavSection[], key: string) => sections.find((s) => s.items.some((i) => i.key === key))
-
-// the red count pill at the end of a menu row (a dot on the icon when the sidebar is collapsed)
-/** The red count pill at the end of a menu row. */
-function CountPill({ count, what, collapsed, open }: { count: number; what: string; collapsed: boolean; open: boolean }) {
-  if (count === 0) return null
-
-  const label = count > 99 ? '99+' : String(count)
-  return (
-    <>
-      {/* full sidebar: a pill at the end of the row */}
-      <span
-        aria-label={`${count} ${what}`}
-        className={`ml-auto inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-semibold leading-none text-white ${
-          collapsed ? 'lg:hidden' : ''
-        } ${!open ? 'max-lg:hidden' : ''}`}
-      >
-        {label}
-      </span>
-      {/* icon-only rail: a small dot on the icon instead */}
-      {(collapsed || !open) && (
-        <span
-          aria-hidden="true"
-          className={`absolute left-1/2 top-1.5 ml-1.5 h-2 w-2 rounded-full bg-red-500 ring-2 ring-sidebar-background ${
-            collapsed ? 'hidden lg:block' : 'hidden max-lg:block'
-          }`}
-        />
-      )}
-    </>
-  )
-}
 
 // #endregion
 
@@ -273,7 +164,7 @@ export function Sidebar({
 
       {/* Keep an icon rail visible on mobile; open it as a drawer on demand. */}
       <aside
-        className={`${
+        className={`app-sidebar-font ${
           open
             ? 'fixed bottom-0 left-0 top-12 z-40 w-[14.25rem]'
             : 'relative z-20 h-full w-14'
@@ -363,8 +254,6 @@ export function Sidebar({
                     >
                       {section.label}
                     </Text>
-                    {!isOpen && keys.includes('kyc-review') && <KycDot />}
-                    {!isOpen && keys.includes('approvals') && <ApprovalsDot />}
                     {/* + to open, − when open (a half turn as it swaps) */}
                     <AppIcon
                       name={isOpen ? 'minus' : 'plus'}
@@ -476,8 +365,6 @@ export function Sidebar({
                       >
                         {item.label}
                       </Text>
-                      {item.key === 'kyc-review' && <KycPendingCount collapsed={collapsed} open={open} />}
-                      {item.key === 'approvals' && <ApprovalsMineCount collapsed={collapsed} open={open} />}
                     </UnstyledButton>
                   )
                 })}

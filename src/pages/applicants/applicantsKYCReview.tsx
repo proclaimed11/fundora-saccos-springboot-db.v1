@@ -173,7 +173,6 @@ export function KycReview() {
               variant="subtle"
               color="brand"
               size="xl"
-              radius="md"
               aria-label={`Review KYC for ${a.name}`}
               onClick={(e) => {
                 e.stopPropagation()

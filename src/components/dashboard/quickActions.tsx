@@ -8,7 +8,7 @@
  *   1. {@link ACTIONS}: one list of every shortcut, each with the permission it needs
  *   2. {@link readPins} / {@link readFolded}: what this user pinned and whether the card was folded, from this browser
  *   3. {@link QuickActions}: keeps only the actions this role may do and shows up to {@link MAX_PINNED} pinned tiles
- *   4. {@link Tile}: one tile (faint border) that lifts with a soft shadow on hover; {@link countFor} adds a red count
+ *   4. {@link Tile}: one tile (faint border) that lifts with a soft shadow on hover
  *   5. "More actions" lists everything (search, ★ to pin); "Customize" reorders or removes the pins ({@link savePins})
  */
 
@@ -22,8 +22,6 @@ import { ActionIcon, Button, Modal, Text, TextInput, Tooltip } from '@mantine/co
 import { AppIcon } from '../appIcon'
 import { useRoles } from '../../pages/administration/roles/rolesContext'
 import { useAuth } from '../../auth/authContext'
-import { useApplicants } from '../../api/applicants'
-import { useAwaitingApprovals } from '../../api/loanApplications'
 
 // #region Actions and colours
 
@@ -57,7 +55,7 @@ const ACTIONS: Action[] = [
   // Create
   { key: 'new-applicant', group: 'Create', color: 'navy', label: 'New applicant', hint: 'Register a new member', icon: 'user-round-plus', to: '/applicants/new', area: 'applicants', action: 'create', page: 'applicants', pinByDefault: true },
   { key: 'new-loan', group: 'Create', color: 'teal', label: 'New loan', hint: 'Start a loan application for an applicant', icon: 'file-text', to: '/loan-applications/new', area: 'loans', action: 'create', page: 'applications', pinByDefault: true },
-  // To do (KYC and Approvals show a red count when something is waiting)
+  // To do
   { key: 'kyc', group: 'To do', color: 'green', label: 'Review KYC', hint: 'Applicants waiting for a decision', icon: 'contact-round', to: '/kyc-review', area: 'applicants', action: 'view', page: 'kyc-review', pinByDefault: true },
   { key: 'approvals', group: 'To do', color: 'berry', label: 'Approvals', hint: 'Loans waiting at your level', icon: 'square-check', to: '/loan-approvals', area: 'loans', action: 'view', page: 'approvals', pinByDefault: true },
   { key: 'contracts', group: 'To do', color: 'purple', label: 'Contracts', hint: 'Generate, send and sign loan contracts', icon: 'pen-line', to: '/loan-contracts', area: 'loans', action: 'view', page: 'contracts' },
@@ -153,37 +151,6 @@ function savePins(key: string, pins: string[] | null) {
 
 // #endregion
 
-// #region Red counts (each its own component, so its request only runs when shown)
-
-/** Applicants waiting for KYC. */
-function KycCount() {
-  const { data = [] } = useApplicants()
-  return <Count n={data.filter((a) => a.status === 'PENDING_KYC').length} />
-}
-
-/** Loans waiting for this user's approval. */
-function ApprovalsCount() {
-  const { user } = useAuth()
-  const { rows } = useAwaitingApprovals()
-  const role = user?.role?.trim()
-  return <Count n={role ? rows.filter((r) => r.requiredRole.trim() === role).length : 0} />
-}
-
-/** The red number badge in a tile's corner. */
-function Count({ n }: { n: number }) {
-  if (n === 0) return null
-  return (
-    <span className="inline-flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-red-500 px-1.5 text-[10px] font-semibold leading-none text-white">
-      {n > 99 ? '99+' : n}
-    </span>
-  )
-}
-
-/** The count for an action, if it has one. */
-const countFor = (key: string) => (key === 'kyc' ? <KycCount /> : key === 'approvals' ? <ApprovalsCount /> : null)
-
-// #endregion
-
 // #region Tiles
 
 /** The rounded-square icon in the action's own colour, lifting slightly when its tile is hovered. */
@@ -206,13 +173,12 @@ function IconSquare({ icon, color }: { icon: string; color: SwatchName }) {
 const TILE =
   'group flex min-w-0 items-center gap-2 rounded-md border border-slate-100/70 bg-white px-2.5 py-1.5 no-underline transition-[transform,box-shadow,border-color,background-color] duration-150 motion-safe:hover:-translate-y-0.5 hover:shadow-[0_6px_16px_rgba(15,23,42,0.09)] hover:border-[color-mix(in_srgb,var(--app-brand)_35%,#e5e7eb)] hover:bg-[color-mix(in_srgb,var(--app-brand)_4%,white)] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-brand'
 
-/** One pinned tile: icon, name and count. */
+/** One pinned tile: icon and name. */
 function Tile({ a }: { a: Action }) {
   return (
     <Link to={a.to} title={a.hint} className={`${TILE} min-w-[9.5rem] flex-1`}>
       <IconSquare icon={a.icon} color={a.color} />
       <span className="min-w-0 flex-1 truncate text-[12.5px] font-medium text-slate-800 group-hover:text-brand">{a.label}</span>
-      {countFor(a.key)}
     </Link>
   )
 }
@@ -372,7 +338,6 @@ export function QuickActions() {
                             <span className="min-w-0 flex-1 truncate text-[13px] text-slate-700 group-hover:text-brand">
                               {a.label}
                             </span>
-                            {countFor(a.key)}
                           </Link>
                           <Tooltip
                             label={isPinned ? 'Unpin from the row' : full ? `Only ${MAX_PINNED} can be pinned` : 'Pin to the row'}

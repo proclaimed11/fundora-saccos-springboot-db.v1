@@ -287,7 +287,8 @@ function buildViews(
     const overdueDays = Math.max(0, ...unpaid.map((s) => s.daysOverdue))
     const totalRepayable = sumOf(installments, (s) => s.principalDue + s.interestDue + s.penaltyDue)
     const paid = sumOf(installments, (s) => s.paid)
-    const closed = str(l.status).toUpperCase() === 'CLOSED' || outstanding <= 0
+    // a written-off loan is finished too, even though the server leaves its installments showing money owed
+    const closed = ['CLOSED', 'WRITTEN_OFF'].includes(str(l.status).toUpperCase()) || outstanding <= 0
 
     return [
       {

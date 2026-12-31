@@ -1,7 +1,23 @@
+/**
+ * ==========================================================================================
+ *  MAIN: the app's starting point; loads the fonts and styles, then draws the app on the page
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. The font files load: Source Sans 3 (the whole app) and Inter (the sidebar only)
+ *   2. The app's own styles, then the Mantine and table styles, load in order
+ *   3. {@link App}: drawn into the page's root element
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-// the app font: Inter, clear figures for tables (as in the financeERP app). Source Sans 3 and Geist are still installed
-// to switch back: '@fontsource-variable/source-sans-3/index.css', '@fontsource-variable/geist/index.css'
+// fonts: Source Sans 3 for the whole app, Inter for the sidebar only (Geist is still installed, unused)
+import '@fontsource-variable/source-sans-3/index.css'
 import '@fontsource-variable/inter/index.css'
 import './index.css'
 import '@mantine/core/styles.layer.css'

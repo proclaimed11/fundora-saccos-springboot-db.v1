@@ -387,7 +387,8 @@ export function CollectionCasesPage() {
   const loans = useLoanViews()
   const usersQuery = useApiUsers()
   const userNames = useUserNames()
-  const [tab, setTab] = useState<TabKey>('open')
+  // /collection-cases?tab=needs opens on the "Needs a case" tab (the bell's alert links here)
+  const [tab, setTab] = useState<TabKey>(() => (params.get('tab') === 'needs' ? 'needs' : 'open'))
   const [dialog, setDialog] = useState<DialogState>(null)
 
   const loading = casesQuery.isLoading || activitiesQuery.isLoading || loans.isLoading
