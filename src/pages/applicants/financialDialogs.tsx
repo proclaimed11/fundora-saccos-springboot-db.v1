@@ -1,11 +1,29 @@
+/**
+ * ==========================================================================================
+ *  FINANCIAL DIALOGS: an applicant's income and expenses, and their existing debts
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link FinancialProfileDialog}: monthly income and expenses; the page saves them (POST or PUT /api/financial-profiles)
+ *   2. {@link DebtDialog}: one existing debt; the page saves it (POST or PUT /api/existing-debts)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, NumberInput, SimpleGrid, Text, TextInput } from '@mantine/core'
 import { formatTzs } from '../../utils/format'
 import { type ExistingDebt, type FinancialProfile } from './applicantsData'
 
+// #region Financial dialogs
+
 /* ---------- financial profile ---------- */
 
+/** What the page passes to the profile dialog. */
 type ProfileProps = {
   opened: boolean
   /** null means there is no profile yet */
@@ -14,6 +32,7 @@ type ProfileProps = {
   onSubmit: (input: FinancialProfile) => void
 }
 
+/** One message per profile field that failed. */
 type ProfileErrors = Partial<Record<'income' | 'expenses', string>>
 
 // Employment type, employer and dependants inputs were removed: the financial_profile table has no columns for them.
@@ -39,7 +58,7 @@ export function FinancialProfileDialog({ opened, profile, onClose, onSubmit }: P
     setErrors(found)
     if (Object.keys(found).length > 0 || income === '' || expenses === '') return
 
-    // TODO: POST /api/financial-profiles, or PUT /api/financial-profiles/{id} when editing (applicantId + fields from the model)
+    // the page saves it: POST /api/financial-profiles, or PUT /api/financial-profiles/{id} when editing
     onSubmit({
       // no inputs any more: keep whatever an older profile already had, so editing doesn't wipe it
       employmentType: profile?.employmentType ?? '',
@@ -117,8 +136,10 @@ export function FinancialProfileDialog({ opened, profile, onClose, onSubmit }: P
 
 /* ---------- existing debt ---------- */
 
+/** What the debt dialog hands back. */
 export type DebtInput = Omit<ExistingDebt, 'id'>
 
+/** What the page passes to the debt dialog. */
 type DebtProps = {
   opened: boolean
   /** null means a new debt is being added */
@@ -127,8 +148,10 @@ type DebtProps = {
   onSubmit: (input: DebtInput) => void
 }
 
+/** One message per debt field that failed. */
 type DebtErrors = Partial<Record<'lender' | 'balance' | 'monthly', string>>
 
+/** One existing debt. */
 export function DebtDialog({ opened, debt, onClose, onSubmit }: DebtProps) {
   const [lender, setLender] = useState('')
   const [balance, setBalance] = useState<number | ''>('')
@@ -155,7 +178,7 @@ export function DebtDialog({ opened, debt, onClose, onSubmit }: DebtProps) {
     setErrors(found)
     if (Object.keys(found).length > 0 || balance === '' || monthly === '') return
 
-    // TODO: POST /api/existing-debts, or PUT /api/existing-debts/{id} when editing (applicantId + fields from the model)
+    // the page saves it: POST /api/existing-debts, or PUT /api/existing-debts/{id} when editing
     onSubmit({ lender: lender.trim(), balance, monthly })
   }
 
@@ -224,3 +247,5 @@ export function DebtDialog({ opened, debt, onClose, onSubmit }: DebtProps) {
     </Modal>
   )
 }
+
+// #endregion

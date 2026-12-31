@@ -1,9 +1,26 @@
+/**
+ * ==========================================================================================
+ *  AUDIT LOG API: reads who did what and when (the log is written by the server, never by us)
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link getAuditLogs}: GET /api/audit-logs, every row, for the Audit page
+ *   2. {@link getUserAuditLogs}: GET /api/audit-logs?userId=, one user's rows, for the Users drawer
+ *   3. {@link getAuditSummary}: GET /api/audit-logs/summary, the key numbers
+ *   4. {@link useAuditLogs}, {@link useUserAuditLogs}, {@link useAuditSummary}: the hooks the pages use
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { z } from 'zod'
 import { useQuery } from '@tanstack/react-query'
 import { api } from './client'
 import type { AuditLog } from '../pages/administration/audit/auditData'
 
-/* ---------- GET /api/audit-logs ---------- */
+// #region GET /api/audit-logs
 
 // old and new values are JSON text in the API document, an object is accepted too
 const jsonText = z.union([z.string(), z.record(z.string(), z.unknown()), z.array(z.unknown())]).nullish()
@@ -46,7 +63,17 @@ export async function getAuditLogs(): Promise<AuditLog[]> {
   return (Array.isArray(res) ? res : res.data).map(toAuditLog)
 }
 
-/* ---------- GET /api/audit-logs/summary ---------- */
+/** One user's rows, newest first (the server already sends them in that order). */
+export async function getUserAuditLogs(userId: number): Promise<AuditLog[]> {
+  const res = await api(`/api/audit-logs?userId=${userId}`, { schema: auditListSchema })
+  return (Array.isArray(res) ? res : res.data)
+    .map(toAuditLog)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+}
+
+// #endregion
+
+// #region GET /api/audit-logs/summary
 
 const summarySchema = z.object({
   data: z.object({
@@ -56,13 +83,17 @@ const summarySchema = z.object({
   }),
 })
 
+/** The total and the counts by action and by record type. */
 export const getAuditSummary = async () => (await api('/api/audit-logs/summary', { schema: summarySchema })).data
 
-/* ---------- hooks ---------- */
+// #endregion
+
+// #region Hooks
 
 export const auditKeys = {
   list: ['audit-logs'] as const,
   summary: ['audit-logs', 'summary'] as const,
+  user: (userId: number) => ['audit-logs', 'user', userId] as const,
 }
 
 // an audit trail must never be stale, so it is read again every time the page opens
@@ -70,3 +101,9 @@ export const useAuditLogs = () => useQuery({ queryKey: auditKeys.list, queryFn: 
 
 // only feeds the key numbers, the page falls back to counting the rows if this fails
 export const useAuditSummary = () => useQuery({ queryKey: auditKeys.summary, queryFn: getAuditSummary, staleTime: 0 })
+
+/** One user's activity, read again each time their drawer opens. */
+export const useUserAuditLogs = (userId: number) =>
+  useQuery({ queryKey: auditKeys.user(userId), queryFn: () => getUserAuditLogs(userId), staleTime: 0, enabled: userId > 0 })
+
+// #endregion

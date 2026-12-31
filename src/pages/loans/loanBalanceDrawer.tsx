@@ -46,7 +46,7 @@ function Field({ label, value, strong = false }: { label: string; value: string;
 export function LoanBalanceDrawer({ loan: l, writtenOff, canPay, onClose, onPay, onOpenLoan }: Props) {
   if (!l) return <Drawer opened={false} onClose={onClose} />
 
-  // TODO: GET /api/payments-workflow/loans/{loanId}/balance { loan, installments, totalOutstanding, nextDueInstallment }
+  // built from the loan the list already loaded (its installments), so no extra call is needed
   const paidCount = l.installments.filter((s) => s.status === 'PAID').length
   const remaining = l.installments.length - paidCount
   const open = l.state !== 'CLOSED' && !writtenOff

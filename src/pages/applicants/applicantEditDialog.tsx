@@ -1,3 +1,18 @@
+/**
+ * ==========================================================================================
+ *  APPLICANT EDIT DIALOG: change an applicant's personal and contact details
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ApplicantEditDialog}: opens with the applicant's current details ({@link fromApplicant})
+ *   2. {@link ApplicantEditInput}: checks the fields and hands the changes to the page, which saves them with PUT /api/applicants/{id}
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Badge, Button, Modal, Select, SimpleGrid, Text, TextInput } from '@mantine/core'
@@ -5,10 +20,15 @@ import { DateInput } from '@mantine/dates'
 import { STATUS, fullName, type Applicant } from './applicantsData'
 import { AFRICAN_NATIONALITIES } from './africanCountries'
 
+// #region Edit dialog
 
+
+/** A simple email check. */
 const EMAIL = /^\S+@\S+\.\S+$/
+/** A 10-digit phone number. */
 const PHONE = /^\d{10}$/
 
+/** The fields the dialog hands back to the page. */
 export type ApplicantEditInput = Pick<
   Applicant,
   | 'name'
@@ -27,6 +47,7 @@ export type ApplicantEditInput = Pick<
   | 'isReturning'
 >
 
+/** What the page passes in. */
 type Props = {
   opened: boolean
   applicant: Applicant
@@ -37,6 +58,7 @@ type Props = {
   onSubmit: (input: ApplicantEditInput) => void
 }
 
+/** The form fields. */
 type Values = {
   firstName: string
   middleName: string
@@ -53,8 +75,10 @@ type Values = {
   isReturning: boolean
 }
 
+/** One message per field that failed. */
 type Errors = Partial<Record<Exclude<keyof Values, 'middleName' | 'isReturning'>, string>>
 
+/** The form filled from the applicant. */
 const fromApplicant = (a: Applicant): Values => ({
   firstName: a.firstName,
   middleName: a.middleName,
@@ -71,6 +95,7 @@ const fromApplicant = (a: Applicant): Values => ({
   isReturning: a.isReturning,
 })
 
+/** The dialog itself. */
 export function ApplicantEditDialog({ opened, applicant, saving = false, serverError, onClose, onSubmit }: Props) {
   const [values, setValues] = useState<Values>(() => fromApplicant(applicant))
   const [errors, setErrors] = useState<Errors>({})
@@ -124,7 +149,7 @@ export function ApplicantEditDialog({ opened, applicant, saving = false, serverE
       lastName: values.lastName.trim(),
     }
 
-    // TODO: PUT /api/applicants/{id} { ...changed fields }
+    // the page saves it with PUT /api/applicants/{id}
     onSubmit({
       ...clean,
       name: fullName(clean),
@@ -250,3 +275,5 @@ export function ApplicantEditDialog({ opened, applicant, saving = false, serverE
     </Modal>
   )
 }
+
+// #endregion

@@ -8,7 +8,8 @@
  *   1. {@link UsersPage}: loads the users from the server and splits them into tabs (all, active, inactive)
  *   2. Each row shows the {@link RoleBadge} and {@link StatusBadge}; clicking it opens {@link UserDrawerBody}
  *   3. {@link SignatureSection}: the user's signature for receipts and contracts; only its owner can change it
- *   4. Add, edit, activate or deactivate a user; a toast ({@link notify}) says how it went
+ *   4. {@link UserActivity}: the user's real actions from the audit log, the latest few first, "Show all" for the rest
+ *   5. Add, edit, activate or deactivate a user; a toast ({@link notify}) says how it went
  */
 
 // ==========================================================================================
@@ -32,7 +33,9 @@ import { useAuth } from '../../../auth/authContext'
 import { removeSignature, useApiRoles, useApiUsers, useUserMutations, toUser, userBody } from '../../../api/users'
 import { uploadStoredFile, useStoredFile } from '../../../api/files'
 import { ResetPasswordDialog, UserDialog, type UserInput } from './userDialogs'
-import { ROLE_STYLE, activityFor, roleStyle, type User } from './usersData'
+import { ROLE_STYLE, roleStyle, type User } from './usersData'
+import { useUserAuditLogs } from '../../../api/audit'
+import { actionInfo, entityLabel } from '../audit/auditData'
 import { usePageAccess } from '../../auth/usePageAccess'
 import { Can } from '../../auth/requirePermission'
 
@@ -275,6 +278,90 @@ type DrawerProps = {
 }
 
 /** The details of one user. */
+/** How many activity rows show before "Show all". */
+const ACTIVITY_PREVIEW = 5
+
+/** The icon of one audit row: sign-in and sign-out get their own, everything else a clock. */
+const activityIcon = (action: string) =>
+  action.includes('LOGOUT') ? 'log-out' : action.includes('LOGIN') ? 'circle-user-round' : 'history'
+
+/** The user's real actions, from GET /api/audit-logs?userId= (Admin only on the server). */
+function UserActivity({ userId }: { userId: number }) {
+  const logs = useUserAuditLogs(userId)
+  const [all, setAll] = useState(false)
+  const rows = logs.data ?? []
+  const shown = all ? rows : rows.slice(0, ACTIVITY_PREVIEW)
+
+  return (
+    <div>
+      <div className="flex items-center justify-between gap-3">
+        <SectionTitle>Recent activity</SectionTitle>
+        {rows.length > 0 && (
+          <Text size="xs" c="dimmed">
+            {rows.length} {rows.length === 1 ? 'entry' : 'entries'}
+          </Text>
+        )}
+      </div>
+      {logs.isPending ? (
+        <ul className="mt-3 space-y-4" aria-busy="true">
+          {[0, 1, 2].map((k) => (
+            <li key={k} className="flex gap-3">
+              <Skeleton height={32} width={32} circle />
+              <div className="flex-1 space-y-2 pt-1">
+                <Skeleton height={12} width="45%" />
+                <Skeleton height={10} width="30%" />
+              </div>
+            </li>
+          ))}
+        </ul>
+      ) : logs.isError ? (
+        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-md border border-gray-200 px-3 py-2.5">
+          <Text size="xs" c="red">
+            Could not load this user's activity.
+          </Text>
+          <Button size="xs" variant="default" onClick={() => void logs.refetch()}>
+            Retry
+          </Button>
+        </div>
+      ) : rows.length === 0 ? (
+        <div className="mt-3 rounded-md border border-dashed border-gray-200 px-4 py-5 text-center text-xs text-gray-500">
+          No activity recorded for this user yet.
+        </div>
+      ) : (
+        <>
+          <ul className={`mt-3 space-y-4 ${all ? 'max-h-[50vh] overflow-y-auto pr-1' : ''}`}>
+            {shown.map((e) => (
+              <li key={e.id} className="flex gap-3">
+                <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
+                  <AppIcon name={activityIcon(e.action)} />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <div className="flex justify-between gap-3">
+                    <span className="truncate text-sm font-medium text-gray-800">{actionInfo(e.action).label}</span>
+                    <span className="shrink-0 text-xs text-gray-400">
+                      {e.createdAt ? dayjs(e.createdAt).format('MMM D, YYYY · HH:mm') : '—'}
+                    </span>
+                  </div>
+                  <div className="text-xs text-gray-500">
+                    {entityLabel(e.entityType)}
+                    {e.entityId !== null ? ` #${e.entityId}` : ''}
+                  </div>
+                </div>
+              </li>
+            ))}
+          </ul>
+          {rows.length > ACTIVITY_PREVIEW && (
+            <Button size="xs" variant="subtle" mt="sm" onClick={() => setAll((v) => !v)}>
+              {all ? 'Show fewer' : `Show all ${rows.length}`}
+            </Button>
+          )}
+        </>
+      )}
+    </div>
+  )
+}
+
+/** The drawer of one user: key facts, details, signature and activity. */
 function UserDrawerBody({ user: u, blocked, onEdit, onReset, onStatus }: DrawerProps) {
   const tiles = [
     { label: 'Role', value: u.role ?? 'Not assigned' },
@@ -322,25 +409,7 @@ function UserDrawerBody({ user: u, blocked, onEdit, onReset, onStatus }: DrawerP
 
       <SignatureSection key={u.id} user={u} />
 
-      <div>
-        <SectionTitle>Recent activity</SectionTitle>
-        <ul className="mt-3 space-y-4">
-          {activityFor(u).map((e, i) => (
-            <li key={`${e.title}-${i}`} className="flex gap-3">
-              <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-gray-500">
-                <AppIcon name={e.icon} />
-              </div>
-              <div className="min-w-0 flex-1">
-                <div className="flex justify-between gap-3">
-                  <span className="text-sm font-medium text-gray-800">{e.title}</span>
-                  <span className="shrink-0 text-xs text-gray-400">{dayjs(e.date).format('MMM D, YYYY')}</span>
-                </div>
-                <div className="text-xs text-gray-500">{e.detail}</div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      </div>
+      <UserActivity key={u.id} userId={u.id} />
 
       {blocked && (
         <Alert color="gray" variant="light" icon={<AppIcon name="lock-keyhole" />}>

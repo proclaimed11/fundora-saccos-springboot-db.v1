@@ -1,13 +1,12 @@
 /**
  * ==========================================================================================
- *  USERS DATA: the user shape, the role styles and a user's short timeline
+ *  USERS DATA: the user shape and the role styles
  * ==========================================================================================
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
  *   1. {@link ROLES} and {@link roleStyle}: the system roles and how each one shows
  *   2. {@link User}: one user, as src/api/users.ts reads it from GET /api/users
- *   3. {@link activityFor}: the few events the user's drawer lists
  */
 
 // ==========================================================================================
@@ -56,20 +55,6 @@ export type User = {
   twoFactor: boolean
   lastLogin: string | null // ISO date
   created: string // ISO date
-}
-
-/** One line of a user's timeline. */
-export type UserEvent = { title: string; detail: string; date: string; icon: string }
-
-/** A short timeline built from the user's own fields (there is no per-user audit log to read yet). */
-export function activityFor(u: User): UserEvent[] {
-  const events: UserEvent[] = [
-    { title: 'Account created', detail: `Username ${u.username}`, date: u.created, icon: 'user-round-plus' },
-  ]
-  if (u.twoFactor) events.push({ title: 'Two-factor enabled', detail: 'Sign-in needs an emailed code', date: u.created, icon: 'shield' })
-  if (u.lastLogin) events.push({ title: 'Signed in', detail: 'Last successful sign-in', date: u.lastLogin, icon: 'circle-check' })
-  if (!u.active) events.push({ title: 'Account deactivated', detail: 'Can no longer sign in', date: u.lastLogin ?? u.created, icon: 'circle-x' })
-  return events.reverse()
 }
 
 // #endregion

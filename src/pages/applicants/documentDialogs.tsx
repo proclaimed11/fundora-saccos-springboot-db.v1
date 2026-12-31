@@ -1,16 +1,38 @@
+/**
+ * ==========================================================================================
+ *  DOCUMENT DIALOGS: add or replace an applicant's document, and preview one
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link DocumentDialog}: pick the type and the file; the page saves the record, then uploads the file
+ *   2. {@link DocumentPreview}: shows an image or a file name for a saved document
+ *   3. {@link sizeText}: helpers for the file size and whether it is an image ({@link isImage})
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import dayjs from 'dayjs'
 import { Alert, Button, FileInput, Modal, Select, Text, Textarea } from '@mantine/core'
 import { DOCUMENT_TYPES, type ApplicantDocument } from './applicantsData'
 
+// #region Document dialogs
+
+/** A file size as KB or MB. */
 export const sizeText = (kb: number) => (kb >= 1024 ? `${(kb / 1024).toFixed(1)} MB` : `${Math.round(kb)} KB`)
+/** True when the file name is an image. */
 export const isImage = (name: string) => /\.(jpe?g|png|gif|webp)$/i.test(name)
 
 /* ---------- upload / replace ---------- */
 
+/** What the dialog hands back to the page. */
 export type DocumentInput = { type: string; fileName: string; sizeKb: number; notes: string; file: File | null }
 
+/** What the page passes in. */
 type Props = {
   opened: boolean
   /** null means a new document is being uploaded, otherwise its file is being replaced */
@@ -21,8 +43,10 @@ type Props = {
   onSubmit: (input: DocumentInput) => void
 }
 
+/** One message per field that failed. */
 type Errors = Partial<Record<'type' | 'file', string>>
 
+/** Add or replace a document. */
 export function DocumentDialog({ opened, document, existingTypes, onClose, onSubmit }: Props) {
   const replacing = document !== null
   const [type, setType] = useState<string | null>(null)
@@ -49,8 +73,7 @@ export function DocumentDialog({ opened, document, existingTypes, onClose, onSub
     setErrors(found)
     if (Object.keys(found).length > 0 || !type || !file) return
 
-    // TODO: POST /api/applicant-documents, or PUT /api/applicant-documents/{id} when replacing.
-    //       The file upload is not in the API yet, only a file path is saved.
+    // the page saves the record, then sends the file to POST /api/applicant-documents/{id}/file
         onSubmit({ type, fileName: file.name, sizeKb: file.size / 1024, notes: notes.trim(), file })
   }
 
@@ -112,6 +135,7 @@ export function DocumentDialog({ opened, document, existingTypes, onClose, onSub
 
 /* ---------- view ---------- */
 
+/** Look at a saved document. */
 export function DocumentPreview({ document, onClose }: { document: ApplicantDocument | null; onClose: () => void }) {
   return (
     <Modal opened={!!document} onClose={onClose} title={document?.type ?? ''} size="lg" centered>
@@ -141,3 +165,5 @@ export function DocumentPreview({ document, onClose }: { document: ApplicantDocu
     </Modal>
   )
 }
+
+// #endregion

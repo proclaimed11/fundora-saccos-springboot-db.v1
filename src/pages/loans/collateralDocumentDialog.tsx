@@ -1,7 +1,24 @@
+/**
+ * ==========================================================================================
+ *  COLLATERAL DOCUMENT DIALOG: pick the document of a collateral asset
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link CollateralDocumentDialog}: pick the file; the page saves its record with POST /api/collateral-documents (name only, the file itself is not stored yet)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Button, FileInput, Modal, Text } from '@mantine/core'
 
+// #region Document dialog
+
+/** What the page passes in. */
 type Props = {
   opened: boolean
   /** what the document belongs to, for example "Land: Plot 214" */
@@ -12,6 +29,7 @@ type Props = {
   onSubmit: (file: File) => void
 }
 
+/** The dialog itself. */
 export function CollateralDocumentDialog({ opened, subject, current, onClose, onSubmit }: Props) {
   const [file, setFile] = useState<File | null>(null)
   const [error, setError] = useState<string>()
@@ -27,8 +45,7 @@ export function CollateralDocumentDialog({ opened, subject, current, onClose, on
       setError('Choose the file to upload')
       return
     }
-    // TODO: POST /api/collateral-documents (raw CRUD) { collateralId, ... }
-    //       The file upload is not in the API yet, only a file path is saved.
+    // the page saves the record with POST /api/collateral-documents; the file itself is not stored yet
     onSubmit(file)
   }
 
@@ -71,3 +88,5 @@ export function CollateralDocumentDialog({ opened, subject, current, onClose, on
     </Modal>
   )
 }
+
+// #endregion

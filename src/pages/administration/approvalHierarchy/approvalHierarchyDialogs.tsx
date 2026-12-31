@@ -1,11 +1,30 @@
+/**
+ * ==========================================================================================
+ *  APPROVAL HIERARCHY DIALOGS: name a hierarchy, and add or edit one of its levels
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link HierarchyDialog}: create or rename a hierarchy; the page saves it (POST or PUT /api/approval-hierarchys)
+ *   2. {@link LevelDialog}: a level's name and approving role; the page saves it (POST or PUT /api/approval-levels)
+ *   3. {@link LevelInput}: what the level dialog hands back
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Modal, Select, Text, TextInput } from '@mantine/core'
 import { type ApprovalHierarchy, type ApprovalLevel } from './approvalHierarchyData'
 import { toUser, useApiRoles, useApiUsers } from '../../../api/users'
 
+// #region Dialogs
+
 /* ---------- new / rename hierarchy ---------- */
 
+/** What the page passes to the hierarchy dialog. */
 type HierarchyDialogProps = {
   opened: boolean
   /** null means a new hierarchy is being created */
@@ -16,6 +35,7 @@ type HierarchyDialogProps = {
   onSubmit: (name: string) => void | Promise<void>
 }
 
+/** Create or rename a hierarchy. */
 export function HierarchyDialog({ opened, hierarchy, existingNames, onClose, onSubmit }: HierarchyDialogProps) {
   const editing = hierarchy !== null
   const [name, setName] = useState('')
@@ -35,7 +55,7 @@ export function HierarchyDialog({ opened, hierarchy, existingNames, onClose, onS
     if (existingNames.some((x) => x.toLowerCase() === n.toLowerCase() && x !== hierarchy?.name)) {
       return setError('This name is already used')
     }
-    // creating: POST /api/approval-hierarchys (in the page). TODO: PUT /api/approval-hierarchys/{id} when renaming
+    // the page saves it: POST /api/approval-hierarchys, or PUT /api/approval-hierarchys/{id} when renaming
     setSaving(true)
     try {
       await onSubmit(n)
@@ -85,8 +105,10 @@ export function HierarchyDialog({ opened, hierarchy, existingNames, onClose, onS
 
 /* ---------- new / edit level ---------- */
 
+/** What the level dialog hands back. */
 export type LevelInput = { levelName: string; requiredRole: string }
 
+/** What the page passes to the level dialog. */
 type LevelDialogProps = {
   opened: boolean
   /** null means a new level is being added */
@@ -99,8 +121,10 @@ type LevelDialogProps = {
   onSubmit: (input: LevelInput) => void | Promise<void>
 }
 
+/** One message per field that failed. */
 type Errors = Partial<Record<'name' | 'role' | 'save', string>>
 
+/** Add or edit a level. */
 export function LevelDialog({ opened, level, hierarchyName, existingNames, onClose, onSubmit }: LevelDialogProps) {
   const editing = level !== null
   const [name, setName] = useState('')
@@ -142,7 +166,7 @@ export function LevelDialog({ opened, level, hierarchyName, existingNames, onClo
     if (Object.keys(found).length > 0 || !role) return
 
     // adding to a saved hierarchy: POST /api/approval-levels (in the page)
-    // TODO: PUT /api/approval-levels/{id} when editing (raw CRUD, there is no workflow endpoint for levels)
+    // the page saves it: POST /api/approval-levels, or PUT /api/approval-levels/{id} when editing
     setSaving(true)
     try {
       await onSubmit({ levelName: n, requiredRole: role })
@@ -223,3 +247,5 @@ export function LevelDialog({ opened, level, hierarchyName, existingNames, onClo
     </Modal>
   )
 }
+
+// #endregion

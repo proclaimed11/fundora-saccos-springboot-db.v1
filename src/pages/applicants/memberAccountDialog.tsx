@@ -1,10 +1,29 @@
+/**
+ * ==========================================================================================
+ *  MEMBER ACCOUNT DIALOG: add or edit an applicant's mobile money or bank account
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link MemberAccountDialog}: pick the type, provider and number, checked by {@link MOBILE} / {@link BANK}
+ *   2. {@link AccountInput}: hands the account to the page, which saves it (POST or PUT /api/member-accounts)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { Alert, Button, Checkbox, Modal, Select, Text, TextInput } from '@mantine/core'
 import { BANK_PROVIDERS, MOBILE_PROVIDERS, type ApplicantAccount } from './applicantsData'
 
+// #region Account dialog
+
+/** What the dialog hands back to the page. */
 export type AccountInput = Omit<ApplicantAccount, 'id'>
 
+/** What the page passes in. */
 type Props = {
   opened: boolean
   /** null means a new account is being added */
@@ -15,16 +34,21 @@ type Props = {
   onSubmit: (input: AccountInput) => void
 }
 
+/** One message per field that failed. */
 type Errors = Partial<Record<'provider' | 'number', string>>
 
+/** The account types to pick from. */
 const TYPE_OPTIONS = [
   { value: 'MOBILE_MONEY', label: 'Mobile money' },
   { value: 'BANK_TRANSFER', label: 'Bank account' },
 ]
 
+/** A mobile number: 0 and 9 digits. */
 const MOBILE = /^0\d{9}$/
+/** A bank account: 8 to 16 digits. */
 const BANK = /^\d{8,16}$/
 
+/** The dialog itself. */
 export function MemberAccountDialog({ opened, account, existingNumbers, onClose, onSubmit }: Props) {
   const editing = account !== null
   const [method, setMethod] = useState<AccountInput['method']>('MOBILE_MONEY')
@@ -58,7 +82,7 @@ export function MemberAccountDialog({ opened, account, existingNumbers, onClose,
     setErrors(found)
     if (Object.keys(found).length > 0 || !provider) return
 
-    // TODO: POST /api/member-accounts, or PUT /api/member-accounts/{id} when editing (applicantId + fields from the model)
+    // the page saves it: POST /api/member-accounts, or PUT /api/member-accounts/{id} when editing
     onSubmit({ method, provider, number: n, primary })
   }
 
@@ -134,3 +158,5 @@ export function MemberAccountDialog({ opened, account, existingNumbers, onClose,
     </Modal>
   )
 }
+
+// #endregion
