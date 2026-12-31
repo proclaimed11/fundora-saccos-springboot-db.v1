@@ -18,10 +18,11 @@
 
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../../components/customTable/customTable'
 import { ContractConfirmDialog } from '../../loans/contractDialogs'
@@ -41,6 +42,15 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 /** The message shown at the top after an action. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="building-2" size={18} /> })
+}
+
+// #endregion
+
 /** Which dialog is open. */
 type DialogState = { kind: 'create' } | { kind: 'edit' | 'delete'; id: number } | null
 
@@ -271,15 +281,7 @@ export function RolesPage() {
   // which approval levels ask for each role (GET /api/approval-hierarchys + /api/approval-levels)
   const { usage } = useRoleUsage()
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
   const { canCreate, canEdit, canDelete } = usePageAccess('administration', 'roles')
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const rows: Row[] = roles.map((r) => ({
     ...r,
@@ -310,7 +312,7 @@ export function RolesPage() {
     try {
       if (dialog?.kind === 'create') {
         await create.mutateAsync({ name: input.name, description: input.description, permissions: input.permissions })
-        setNotice({ color: 'green', text: `Role ${input.name} was created.` })
+        notify({ color: 'green', text: `Role ${input.name} was created.` })
       } else if (dialogRow) {
         await update.mutateAsync({
           id: dialogRow.id,
@@ -319,11 +321,11 @@ export function RolesPage() {
           description: input.description,
           permissions: input.permissions,
         })
-        setNotice({ color: 'green', text: `Role ${dialogRow.name} was updated. People with this role see the change after they refresh.` })
+        notify({ color: 'green', text: `Role ${dialogRow.name} was updated. People with this role see the change after they refresh.` })
       }
       setDialog(null)
     } catch (err) {
-      setNotice({ color: 'red', text: err instanceof Error ? err.message : 'Could not save the role.' })
+      notify({ color: 'red', text: err instanceof Error ? err.message : 'Could not save the role.' })
     }
   }
 
@@ -331,10 +333,10 @@ export function RolesPage() {
     if (!dialogRow || deleteBlockReason(dialogRow)) return
     try {
       await removeRole.mutateAsync(dialogRow.id)
-      setNotice({ color: 'blue', text: `Role ${dialogRow.name} was deleted.` })
+      notify({ color: 'blue', text: `Role ${dialogRow.name} was deleted.` })
       if (selected?.id === dialogRow.id) closeView()
     } catch (err) {
-      setNotice({ color: 'red', text: err instanceof Error ? err.message : 'Could not delete the role.' })
+      notify({ color: 'red', text: err instanceof Error ? err.message : 'Could not delete the role.' })
     }
     setDialog(null)
   }
@@ -460,21 +462,6 @@ export function RolesPage() {
     >
       <PageState loading={loading} error={error} onRetry={refetch}>
         <div className="space-y-4">
-          {notice && (
-            <Alert
-              color={notice.color}
-              variant="light"
-              withCloseButton
-              onClose={() => setNotice(null)}
-              icon={
-                <AppIcon
-                  name={notice.color === 'green' ? 'circle-check' : notice.color === 'red' ? 'circle-x' : 'info'}
-                />
-              }
-            >
-              <Text size="sm">{notice.text}</Text>
-            </Alert>
-          )}
 
 
           {/* the table in a plain card; the key figures sit beside the tabs */}

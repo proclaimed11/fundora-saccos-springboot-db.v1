@@ -16,10 +16,11 @@
 
 import { AppIcon } from '../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Drawer, Menu, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
 import { CustomTabs } from '../../components/customTabs'
@@ -82,6 +83,15 @@ type DialogKind = 'release' | 'verify' | 'document' | 'verify-guarantee' | 'rele
 type DialogState = { kind: DialogKind; id: string } | null
 /** The note shown after an action. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="hand-coins" size={18} /> })
+}
+
+// #endregion
 
 /** Label and colour for each collateral status. */
 const ASSET_STATUS: Record<AssetStatus, { label: string; color: string }> = {
@@ -415,14 +425,6 @@ export function SecuritiesPage() {
   const [tab, setTab] = useState<TabKey>('assets')
   const [dialog, setDialog] = useState<DialogState>(null)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
-  const [notice, setNotice] = useState<Notice>(null)
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const assets = useMemo<AssetView[]>(
     () =>
@@ -505,7 +507,7 @@ export function SecuritiesPage() {
     // TODO: POST /api/collateral-releases (raw CRUD, there is no workflow endpoint yet)
     //       { collateralId, releasedBy, remarks }
     setReleases((all) => ({ ...all, [releasing.id]: { date: today(), by: CURRENT_USER, remarks } }))
-    setNotice({ color: 'green', text: `The ${releasing.type.toLowerCase()} of ${releasing.applicantName} was released.` })
+    notify({ color: 'green', text: `The ${releasing.type.toLowerCase()} of ${releasing.applicantName} was released.` })
     setDialog(null)
   }
 
@@ -514,14 +516,14 @@ export function SecuritiesPage() {
     // TODO: POST /api/loan-origination/applications/{applicationId}/collaterals/{collateralId}/verify
     //       { ownershipVerified, existingPledgeVerified, verifiedBy, remarks }
     setVerifiedAssets((list) => [...list, verifyingAsset.id])
-    setNotice({ color: 'green', text: `The ${verifyingAsset.type.toLowerCase()} of ${verifyingAsset.applicantName} was verified.` })
+    notify({ color: 'green', text: `The ${verifyingAsset.type.toLowerCase()} of ${verifyingAsset.applicantName} was verified.` })
     setDialog(null)
   }
 
   const saveDocument = (file: File) => {
     if (!documentAsset || !canEdit) return
     setDocuments((all) => ({ ...all, [documentAsset.id]: { name: file.name, file } }))
-    setNotice({
+    notify({
       color: 'green',
       text: `${documentAsset.documentName ? 'The document was replaced' : 'The document was uploaded'} for the ${documentAsset.type.toLowerCase()} of ${documentAsset.applicantName}.`,
     })
@@ -533,7 +535,7 @@ export function SecuritiesPage() {
     // TODO: POST /api/loan-origination/applications/{applicationId}/guarantors/{guarantorId}/verify
     //       { idVerified, exposureVerified, verifiedBy, remarks }
     setVerifiedGuarantees((list) => [...list, verifyingGuarantee.x.key])
-    setNotice({ color: 'green', text: `${verifyingGuarantee.g.name} was verified for ${verifyingGuarantee.x.borrower}.` })
+    notify({ color: 'green', text: `${verifyingGuarantee.g.name} was verified for ${verifyingGuarantee.x.borrower}.` })
     setDialog(null)
   }
 
@@ -542,7 +544,7 @@ export function SecuritiesPage() {
     // TODO: POST /api/guarantor-liabilities (raw CRUD, no workflow endpoint yet)
     //       { guarantorId, applicationId, releasedBy, remarks }
     setLiabilityReleases((all) => ({ ...all, [releasingLiability.x.key]: { date: today(), by: CURRENT_USER, remarks } }))
-    setNotice({
+    notify({
       color: 'green',
       text: `${releasingLiability.g.name} is no longer liable for ${releasingLiability.x.borrower}'s loan.`,
     })
@@ -745,17 +747,6 @@ export function SecuritiesPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Loans' }, { label: 'Collateral & Guarantors' }]}
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         {releasable.length > 0 && (
           <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>

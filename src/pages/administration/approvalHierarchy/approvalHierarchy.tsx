@@ -18,9 +18,10 @@
 
 import { AppIcon } from '../../../components/appIcon'
 import { TableTotals, type TableTotal } from '../../../components/tableTotals'
-import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Fragment, useMemo, useState } from 'react'
 import dayjs from 'dayjs'
 import { ActionIcon, Alert, Badge, Button, Menu, Skeleton, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import {
   createHierarchy as createServerHierarchy,
   createLevel as createServerLevel,
@@ -39,11 +40,11 @@ import { HierarchyDialog, LevelDialog, type LevelInput } from './approvalHierarc
 import {
   SAMPLE_HIERARCHIES,
   SAMPLE_LEVELS,
-  activeUsersWithRole,
   type ApprovalHierarchy,
   type ApprovalLevel,
 } from './approvalHierarchyData'
 import { usePageAccess } from '../../auth/usePageAccess'
+import { toUser, useApiRoles, useApiUsers } from '../../../api/users'
 
 // #region Constants and types
 
@@ -52,6 +53,15 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 /** The message shown at the top after an action. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="building-2" size={18} /> })
+}
+
+// #endregion
 
 /** Which dialog is open. */
 type DialogState =
@@ -173,16 +183,16 @@ export function ApprovalHierarchyPage() {
   // 0 = nothing picked yet, the default hierarchy is shown
   const [selectedId, setSelectedId] = useState<number>(0)
   const [dialog, setDialog] = useState<DialogState>(null)
-  const [notice, setNotice] = useState<Notice>(null)
   const { canCreate, canEdit, canDelete } = usePageAccess('administration', 'approval-hierarchy')
   const locked = !canEdit
 
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
+  // GET /api/users and /api/roles: who is active in each role (for the approver counts and the uncovered warning)
+  const apiUsers = useApiUsers()
+  const apiRoles = useApiRoles()
+  const activeUsersWithRole = (role: string) =>
+    (apiUsers.data ?? [])
+      .map((u) => toUser(u, apiRoles.data ?? []))
+      .filter((u) => u.active && (u.role ?? '').trim().toLowerCase() === role.trim().toLowerCase())
 
   const levelsOf = (id: number) => levels.filter((l) => l.hierarchyId === id).sort((a, b) => a.levelNo - b.levelNo)
 
@@ -225,12 +235,12 @@ export function ApprovalHierarchyPage() {
   // on-screen changes are for the sample hierarchies only; on a saved one, only adding a level is connected so far
   const saveLevels = (next: ApprovalLevel[]) => {
     if (isSystem(selected)) {
-      setNotice({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
+      notify({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
       setDialog(null)
       return false
     }
     if (selected.id < 0) {
-      setNotice({ color: 'blue', text: 'Only adding levels is connected for saved hierarchies so far.' })
+      notify({ color: 'blue', text: 'Only adding levels is connected for saved hierarchies so far.' })
       setDialog(null)
       return false
     }
@@ -247,14 +257,14 @@ export function ApprovalHierarchyPage() {
     const created = await createServerHierarchy(name)
     await serverHierarchiesQuery.refetch()
     if (created.id > 0) setSelectedId(-created.id)
-    setNotice({ color: 'green', text: `Hierarchy ${name} was saved. Add its levels next.` })
+    notify({ color: 'green', text: `Hierarchy ${name} was saved. Add its levels next.` })
     setDialog(null)
   }
 
   // the System Hierarchy cannot be renamed, deactivated or deleted
   const readOnly = () => {
     if (!isSystem(selected)) return false
-    setNotice({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
+    notify({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
     setDialog(null)
     return true
   }
@@ -271,7 +281,7 @@ export function ApprovalHierarchyPage() {
     } else {
       await updateHierarchy(-selected.id, { name })
     }
-    setNotice({ color: 'green', text: `The hierarchy was renamed to ${name}.` })
+    notify({ color: 'green', text: `The hierarchy was renamed to ${name}.` })
     setDialog(null)
   }
 
@@ -290,7 +300,7 @@ export function ApprovalHierarchyPage() {
     setSwitching(true)
     try {
       await setDefaultHierarchy(-target.id, serverHierarchies ?? [])
-      setNotice({
+      notify({
         color: 'green',
         text: isSystem(target)
           ? `Back to the system default. New approvals follow ${target.name} (one Admin decision).`
@@ -299,7 +309,7 @@ export function ApprovalHierarchyPage() {
             }.`,
       })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not change the default: ${err instanceof Error ? err.message : 'please try again'}. Check which hierarchy is marked default before retrying.`,
       })
@@ -322,14 +332,14 @@ export function ApprovalHierarchyPage() {
     try {
       if (deactivating && inUse) await fallBackToSystem()
       await updateHierarchy(-target.id, { isActive: !deactivating })
-      setNotice({
+      notify({
         color: 'blue',
         text: deactivating
           ? `${target.name} was deactivated.${inUse ? ' New approvals now follow the System Hierarchy.' : ''}`
           : `${target.name} was activated. Make it the default to use it for new approvals.`,
       })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not ${deactivating ? 'deactivate' : 'activate'} ${target.name}: ${
           err instanceof Error ? err.message : 'please try again'
@@ -356,12 +366,12 @@ export function ApprovalHierarchyPage() {
       if (target.isDefault) await fallBackToSystem()
       await deleteHierarchy(-target.id)
       setSelectedId(0)
-      setNotice({
+      notify({
         color: 'blue',
         text: `Hierarchy ${target.name} was deleted.${target.isDefault ? ' New approvals now follow the System Hierarchy.' : ''}`,
       })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not delete ${target.name}: ${err instanceof Error ? err.message : 'please try again'}`,
       })
@@ -382,14 +392,14 @@ export function ApprovalHierarchyPage() {
       const id = Math.max(0, ...levels.map((l) => l.id)) + 1
       saveLevels([...current, { id, hierarchyId: selected.id, levelNo, isActive: true, ...input }])
     }
-    setNotice({ color: 'green', text: `Level ${input.levelName} was added to ${selected.name} as level ${levelNo}.` })
+    notify({ color: 'green', text: `Level ${input.levelName} was added to ${selected.name} as level ${levelNo}.` })
     setDialog(null)
   }
 
   const editLevel = (input: LevelInput) => {
     if (!dialogLevel) return
     if (!saveLevels(current.map((l) => (l.id === dialogLevel.id ? { ...l, ...input } : l)))) return
-    setNotice({ color: 'green', text: `Level ${input.levelName} was updated.` })
+    notify({ color: 'green', text: `Level ${input.levelName} was updated.` })
     setDialog(null)
   }
 
@@ -404,16 +414,16 @@ export function ApprovalHierarchyPage() {
       : `${l.levelName} was restored and is back in the chain.`
     if (isSystem(selected) || selected.id >= 0) {
       if (saveLevels(current.map((x) => (x.id === l.id ? { ...x, isActive: !x.isActive } : x)))) {
-        setNotice({ color: 'blue', text: done })
+        notify({ color: 'blue', text: done })
       }
       return
     }
     setMoving(true)
     try {
       await setLevelActive(-selected.id, -l.id, !l.isActive)
-      setNotice({ color: 'blue', text: done })
+      notify({ color: 'blue', text: done })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not ${l.isActive ? 'skip' : 'include'} ${l.levelName}: ${
           err instanceof Error ? err.message : 'please try again'
@@ -431,7 +441,7 @@ export function ApprovalHierarchyPage() {
     if (!target || levelBlock(target) || moving) return
     if (isSystem(selected) || selected.id >= 0) {
       if (saveLevels(renumber(current.filter((l) => l.id !== target.id)))) {
-        setNotice({ color: 'blue', text: `Level ${target.levelName} was removed and the rest renumbered.` })
+        notify({ color: 'blue', text: `Level ${target.levelName} was removed and the rest renumbered.` })
       }
       return
     }
@@ -439,9 +449,9 @@ export function ApprovalHierarchyPage() {
     setMoving(true)
     try {
       await deleteLevel(-selected.id, toServer(target), current.map(toServer))
-      setNotice({ color: 'blue', text: `Level ${target.levelName} was deleted and the levels after it moved up.` })
+      notify({ color: 'blue', text: `Level ${target.levelName} was deleted and the levels after it moved up.` })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not delete ${target.levelName}: ${err instanceof Error ? err.message : 'please try again'}`,
       })
@@ -474,12 +484,12 @@ export function ApprovalHierarchyPage() {
     setMoving(true)
     try {
       await swapLevels(-selected.id, toServer(l), toServer(other))
-      setNotice({
+      notify({
         color: 'green',
         text: `${l.levelName} is now level ${other.levelNo} and ${other.levelName} is level ${l.levelNo}.`,
       })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: `Could not move ${l.levelName}: ${err instanceof Error ? err.message : 'please try again'}. Check the level order below before retrying.`,
       })
@@ -506,17 +516,6 @@ export function ApprovalHierarchyPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         {/* row 2: nothing to list yet (loading, failed or empty) */}
         {hierarchies.length === 0 && (

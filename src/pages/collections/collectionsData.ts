@@ -11,8 +11,6 @@
  *   3. {@link STALE_AFTER_DAYS}: when an open case counts as "no contact for too long"
  *   4. {@link RECOVERY_STATUS} / {@link recoveryActionLabel} / {@link recoveryActionIcon}: the same for recovery cases
  *   5. {@link WriteOffEntry}: one written-off loan in the write-off history (from GET /api/write-offs)
- *   6. {@link SAMPLE_WRITE_OFFS}: sample write-offs still read by the Reports and Accounting pages until they move to
- *      the real API (Collection Cases, Recovery Cases and NPL read the real API)
  */
 
 // ==========================================================================================
@@ -204,19 +202,5 @@ export type WriteOffEntry = {
   /** ISO date */
   date: string
 }
-
-/** A sample write-off, with the split the Reports and Accounting samples still read. */
-export type SampleWriteOff = Omit<WriteOffEntry, 'loanId'> & {
-  loanId: number | null
-  principal: number
-  interest: number
-  penalty: number
-}
-
-/** SAMPLE ONLY: still read by the Reports and Accounting pages; remove when they move to the real API. */
-export const SAMPLE_WRITE_OFFS: SampleWriteOff[] = [
-  { id: 1, loanId: null, applicantId: 4, loanNo: 'LN-0002', borrower: 'Grace Mushi', principal: 620000, interest: 180000, penalty: 50000, amount: 850000, overdueDays: 214, classification: 'LOSS', reason: 'Borrower untraceable after 200 days overdue', approvedBy: 'Admin User', date: '2026-08-20' },
-  { id: 2, loanId: null, applicantId: 3, loanNo: 'LN-0004', borrower: 'Peter Mwakyusa', principal: 1000000, interest: 330000, penalty: 70000, amount: 1400000, overdueDays: 150, classification: 'DOUBTFUL', reason: 'Business closed and there are no assets to recover', approvedBy: 'Juma Bakari', date: '2026-09-12' },
-]
 
 // #endregion

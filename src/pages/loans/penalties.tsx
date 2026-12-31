@@ -14,7 +14,7 @@
 //  CODE STARTS HERE
 // ==========================================================================================
 
-import { useEffect, useMemo, useState } from 'react'
+import { useMemo, useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useNavigate } from 'react-router-dom'
 import dayjs from 'dayjs'
@@ -30,6 +30,7 @@ import {
   Text,
   Textarea,
 } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { AppIcon } from '../../components/appIcon'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTable, type CustomTableColumn } from '../../components/customTable/customTable'
@@ -63,6 +64,15 @@ const MAX_GRACE_DAYS = 60
 type TabKey = 'charged' | 'due' | 'grace'
 /** A short message shown after an action. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="hand-coins" size={18} /> })
+}
+
+// #endregion
 
 /** A charged penalty joined with its loan. */
 type ChargedRow = PenaltyRecord & {
@@ -285,17 +295,9 @@ export function PenaltiesPage() {
   const [graceList, setGraceList] = useState<GracePeriod[]>(SAMPLE_GRACE_PERIODS)
   const [graceOpen, setGraceOpen] = useState(false)
   const [endId, setEndId] = useState<number | null>(null)
-  const [notice, setNotice] = useState<Notice>(null)
 
   const penalties = useMemo(() => [...SAMPLE_PENALTIES, ...addedPenalties], [addedPenalties])
   const views = useMemo(() => LOANS.map((l) => viewOf(l, SAMPLE_PAYMENTS, penalties)), [penalties])
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   /* ---------- the three lists ---------- */
 
@@ -370,7 +372,7 @@ export function PenaltiesPage() {
       })),
     )
     setAddedPenalties((l) => [...l, ...made])
-    setNotice({
+    notify({
       color: 'green',
       text: `${made.length} ${made.length === 1 ? 'penalty' : 'penalties'} charged on ${list.length} ${
         list.length === 1 ? 'loan' : 'loans'
@@ -385,7 +387,7 @@ export function PenaltiesPage() {
       { id: Date.now(), ...input, grantedBy: CURRENT_USER, date: dayjs().format('YYYY-MM-DD'), active: true },
       ...l,
     ])
-    setNotice({
+    notify({
       color: 'green',
       text: `${input.graceDays} days of grace granted on ${v.loanNo}. Its late installments are not charged until they are more than ${input.graceDays} days late.`,
     })
@@ -399,7 +401,7 @@ export function PenaltiesPage() {
     // TODO: PUT /api/grace-periods/{id} to switch it off (the field name comes from the GracePeriod model)
     const v = views.find((x) => x.id === g.loanId)!
     setGraceList((l) => l.map((x) => (x.id === g.id ? { ...x, active: false } : x)))
-    setNotice({
+    notify({
       color: 'blue',
       text: `The grace period on ${v.loanNo} has ended. Any late installment can now be charged on the next run.`,
     })
@@ -580,17 +582,6 @@ export function PenaltiesPage() {
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         {/* the table in a plain card; the key figures sit beside the tabs */}
         <div className={`${CARD} p-4`}>

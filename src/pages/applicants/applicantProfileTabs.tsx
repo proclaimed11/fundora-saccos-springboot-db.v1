@@ -17,7 +17,7 @@
 // ==========================================================================================
 
 import { AppIcon, stepIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { notifications } from '@mantine/notifications'
 import { ActionIcon, Alert, Badge, Button, Stepper, Text } from '@mantine/core'
 import dayjs from 'dayjs'
@@ -60,6 +60,15 @@ import {
 } from '../../api/applicantRecords'
 import { useUserNames } from '../../api/users'
 import { useAuth } from '../../auth/authContext'
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner. */
+function notify(text: string | null) {
+  if (text) notifications.show({ color: 'green', message: text, icon: <AppIcon name="contact-round" size={18} /> })
+}
+
+// #endregion
 
 // #region Shared pieces
 
@@ -250,16 +259,9 @@ export function KycTab({
 
   const [dialog, setDialog] = useState<DocDialog>(null)
   const [viewing, setViewing] = useState<ViewableDocument | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
   // the file picked in this session, the API stores only the record so it cannot send it back
   const [files, setFiles] = useState<Record<string, File>>({})
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const target = dialog && typeof dialog === 'object' ? docs.find((d) => d.id === dialog.id) : undefined
   const hasNida = ids.some((i) => i.type === 'NIDA')
@@ -308,7 +310,7 @@ export function KycTab({
         file: input.file ?? null,
       })
       if (input.file) setFiles((f) => ({ ...f, [input.fileName]: input.file as File }))
-      setNotice(dialog === 'add' ? `${input.type} was uploaded.` : `${target?.type ?? input.type} was replaced.`)
+      notify(dialog === 'add' ? `${input.type} was uploaded.` : `${target?.type ?? input.type} was replaced.`)
     } catch (err) {
       setFailure(failText(err))
     }
@@ -321,7 +323,7 @@ export function KycTab({
     try {
       // DELETE /api/applicant-documents/{id}
       await deleteDoc.mutateAsync(target.id)
-      setNotice(`${target.type} was removed.`)
+      notify(`${target.type} was removed.`)
     } catch (err) {
       setFailure(failText(err))
     }
@@ -330,11 +332,6 @@ export function KycTab({
 
   return (
     <div className="space-y-6">
-      {notice && (
-        <Alert color="green" variant="light" withCloseButton onClose={() => setNotice(null)} icon={<AppIcon name="circle-check" />}>
-          <Text size="sm">{notice}</Text>
-        </Alert>
-      )}
       <FailAlert text={failure} onClose={() => setFailure(null)} />
 
       <div className="grid gap-6 lg:grid-cols-2">
@@ -564,14 +561,7 @@ export function FinancialTab({ applicant }: { applicant: Applicant }) {
   const deleteDebtMutation = useDeleteDebt()
 
   const [dialog, setDialog] = useState<FinancialDialog>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const debtDialog = dialog && typeof dialog === 'object' ? debts.find((d) => d.id === dialog.id) : undefined
 
@@ -585,7 +575,7 @@ export function FinancialTab({ applicant }: { applicant: Applicant }) {
     setFailure(null)
     try {
       await work()
-      setNotice(done)
+      notify(done)
     } catch (err) {
       setFailure(failText(err))
     }
@@ -639,11 +629,6 @@ export function FinancialTab({ applicant }: { applicant: Applicant }) {
 
   return (
     <div className="space-y-6">
-      {notice && (
-        <Alert color="green" variant="light" withCloseButton onClose={() => setNotice(null)} icon={<AppIcon name="circle-check" />}>
-          <Text size="sm">{notice}</Text>
-        </Alert>
-      )}
       <FailAlert text={failure} onClose={() => setFailure(null)} />
 
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

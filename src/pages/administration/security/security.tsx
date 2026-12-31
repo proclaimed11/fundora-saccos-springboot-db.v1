@@ -17,9 +17,10 @@
 import { AppIcon } from '../../../components/appIcon'
 import { useEffect, useState } from 'react'
 import { useNavigate } from 'react-router-dom'
-import { Alert, Badge, Button, NumberInput, SimpleGrid, Text } from '@mantine/core'
+import { Alert, Badge, Button, NumberInput, SimpleGrid, Skeleton, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
-import { SAMPLE_USERS } from '../users/usersData'
+import { toUser, useApiRoles, useApiUsers } from '../../../api/users'
 import { LIMITS, SAMPLE_SETTINGS, type SecuritySettings } from './securityData'
 import { usePageAccess } from '../../auth/usePageAccess'
 import { useSecuritySettings } from '../../../api/security'
@@ -35,6 +36,15 @@ type Values = { [K in keyof SecuritySettings]: number | '' }
 type Errors = Partial<Record<keyof SecuritySettings, string>>
 /** A short message shown after saving. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="building-2" size={18} /> })
+}
+
+// #endregion
 
 /** A small heading inside a card. */
 function SectionTitle({ children }: { children: string }) {
@@ -57,14 +67,6 @@ export function SecurityPage() {
   const [saved, setSaved] = useState<SecuritySettings>(SAMPLE_SETTINGS)
   const [values, setValues] = useState<Values>({ ...SAMPLE_SETTINGS })
   const [errors, setErrors] = useState<Errors>({})
-  const [notice, setNotice] = useState<Notice>(null)
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
-
   const dirty = JSON.stringify(values) !== JSON.stringify(saved)
 
   const { data: serverSettings } = useSecuritySettings()
@@ -77,8 +79,10 @@ export function SecurityPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [serverSettings])
 
-  // SAMPLE ONLY: the same sample users as the Users page
-  const activeUsers = SAMPLE_USERS.filter((u) => u.active)
+  // GET /api/users and /api/roles: the active users and whether each has two-factor on
+  const apiUsers = useApiUsers()
+  const apiRoles = useApiRoles()
+  const activeUsers = (apiUsers.data ?? []).map((u) => toUser(u, apiRoles.data ?? [])).filter((u) => u.active)
 
   const num = (key: keyof SecuritySettings, suffix: string) => ({
     size: 'sm' as const,
@@ -125,7 +129,7 @@ export function SecurityPage() {
     const next = values as SecuritySettings
     setSaved(next)
     setValues({ ...next })
-    setNotice({ color: 'green', text: 'The security settings were saved. They apply to new sign-ins and new passwords.' })
+    notify({ color: 'green', text: 'The security settings were saved. They apply to new sign-ins and new passwords.' })
   }
 
   const idle = values.idleTimeoutMinutes === '' ? '…' : values.idleTimeoutMinutes
@@ -140,17 +144,6 @@ export function SecurityPage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Administration' }, { label: 'Security Settings' }]}
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="circle-check" />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* the form */}
@@ -252,7 +245,19 @@ export function SecurityPage() {
               <p className="mb-2 text-xs text-gray-500">
                 Two-factor is switched on per user. Turn it on or off from the Users page.
               </p>
-              <ul className="space-y-2">
+              {apiUsers.isLoading ? (
+                <div className="space-y-2" aria-label="Loading users">
+                  {[0, 1, 2].map((i) => (
+                    <Skeleton key={i} height={46} radius="md" />
+                  ))}
+                </div>
+              ) : apiUsers.error ? (
+                <p className="text-xs text-red-600">The users could not be loaded.</p>
+              ) : activeUsers.length === 0 ? (
+                <p className="text-xs text-gray-500">No active users.</p>
+              ) : (
+                // a long list scrolls inside the card
+                <ul className="max-h-80 space-y-2 overflow-y-auto pr-1">
                 {activeUsers.map((u) => (
                   <li key={u.id} className="flex items-center gap-3 rounded-md border border-gray-200 px-3 py-2">
                     <div className="min-w-0 flex-1">
@@ -265,6 +270,7 @@ export function SecurityPage() {
                   </li>
                 ))}
               </ul>
+              )}
             </div>
           </div>
         </div>

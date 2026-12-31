@@ -22,6 +22,7 @@
     "dayjs": "^1.11.23",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.6",
+    "exceljs": "^4.4.0",
     "jspdf": "^4.2.1",
     "lucide-react": "^1.60.0",
     "mantine-datatable": "^9.4.0",

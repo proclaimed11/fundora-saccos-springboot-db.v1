@@ -10,6 +10,7 @@
  *   3. {@link AgingView}: overdue loans grouped by how late they are
  *   4. {@link EfficiencyView}: how much of what was due was collected
  *   5. {@link TrialView}: the GL trial balance
+ *   6. {@link IncomeView} / {@link BalanceView}: the income statement and balance sheet, built from the trial balance
  */
 
 // ==========================================================================================
@@ -27,7 +28,10 @@ import { NPL_STYLE } from '../loans/loanApplicationsData'
 import { ACCOUNT_TYPE, type TrialBalanceRow } from '../accounting/accountingData'
 import type {
   AgingReport,
+  BalanceSheet,
   EfficiencyReport,
+  IncomeStatement,
+  StatementLine,
   NplReport,
   PortfolioSummary,
   TrialBalanceReport,
@@ -94,27 +98,17 @@ const AGING_HEX = ['#fab005', '#fd7e14', '#fa5252', '#343a40']
 // #region 1. portfolio summary
 
 /** Report 1: portfolio summary. */
-export function PortfolioView({ data: p, go }: { data: PortfolioSummary } & Go) {
-  const a = p.activity
+export function PortfolioView({ data: p, efficiency, go }: { data: PortfolioSummary; efficiency?: number } & Go) {
 
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-3">
         <Tile label="Total loans" value={p.totalLoans} hint={`${p.activeLoanCount} active · ${p.closedLoanCount} closed · ${p.writtenOffLoanCount} written off`} />
-        <Tile label="Principal disbursed" value={formatTzs(p.totalPrincipalDisbursed)} hint="All loans up to the end date" />
+        <Tile label="Principal disbursed" value={formatTzs(p.totalPrincipalDisbursed)} hint="All loans so far" />
         <Tile label="Total outstanding" value={formatTzs(p.totalOutstanding)} hint="Active loans only" />
         <Tile label="NPL ratio" value={pct(p.nplRatioPercent)} hint={`${p.nplLoanCount} NPL ${p.nplLoanCount === 1 ? 'loan' : 'loans'} · ${formatTzs(p.nplOutstandingAmount)}`} />
         <Tile label="Portfolio at risk" value={pct(p.portfolioAtRiskRatioPercent)} hint={`${formatTzs(p.portfolioAtRiskAmount)} on overdue loans`} />
         <Tile label="Total written off" value={formatTzs(p.totalWrittenOffAmount)} />
-      </div>
-
-      <div>
-        <SectionTitle>Activity in the period</SectionTitle>
-        <div className="mt-2 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Tile label="Disbursed" value={formatTzs(a.disbursedAmount)} hint={`${a.disbursedCount} ${a.disbursedCount === 1 ? 'loan' : 'loans'}`} />
-          <Tile label="Collected" value={formatTzs(a.collectedAmount)} hint={`${a.collectedCount} ${a.collectedCount === 1 ? 'payment' : 'payments'}`} />
-          <Tile label="Written off" value={formatTzs(a.writtenOffAmount)} hint={`${a.writtenOffCount} ${a.writtenOffCount === 1 ? 'loan' : 'loans'}`} />
-        </div>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-2">
@@ -122,7 +116,7 @@ export function PortfolioView({ data: p, go }: { data: PortfolioSummary } & Go) 
         <PortfolioHealth
           nplRatio={p.nplRatioPercent}
           parRatio={p.portfolioAtRiskRatioPercent}
-          efficiency={p.efficiencyPercent}
+          efficiency={efficiency ?? 0}
           writtenOff={p.totalWrittenOffAmount}
         />
       </div>
@@ -331,7 +325,7 @@ export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go)
   const nothingDue = r.dueInstallments === 0
 
   const reading = nothingDue
-    ? 'No installment fell due in this period, so there is nothing to measure. Try a longer period.'
+    ? 'No installment has fallen due yet, so there is nothing to measure.'
     : r.efficiencyPercent >= 90
       ? 'Collections are on track. Nearly everything that fell due has been paid.'
       : r.efficiencyPercent >= 70
@@ -341,7 +335,7 @@ export function EfficiencyView({ data: r, go }: { data: EfficiencyReport } & Go)
   return (
     <div className="space-y-6">
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4">
-        <Tile label="Expected in period" value={formatTzs(r.totalExpected)} hint="Installments that fell due" />
+        <Tile label="Expected so far" value={formatTzs(r.totalExpected)} hint="Installments that have fallen due" />
         <Tile label="Collected" value={formatTzs(r.totalCollected)} />
         <Tile label="Not yet collected" value={formatTzs(shortfall)} />
         <Tile label="Efficiency" value={nothingDue ? '—' : pct(r.efficiencyPercent)} />
@@ -462,6 +456,115 @@ export function TrialView({ data: r, go }: { data: TrialBalanceReport } & Go) {
         print
         printTitle="GL Trial Balance"
       />
+    </div>
+  )
+}
+
+// #endregion
+
+// #region Financial statements
+
+/** One section of a statement: its account lines (each opens that account's entries) and a total line. */
+function StatementSection({
+  title,
+  lines,
+  totalLabel,
+  total,
+  empty,
+  go,
+}: {
+  title: string
+  lines: StatementLine[]
+  totalLabel: string
+  total: number
+  empty: string
+} & Go) {
+  return (
+    <div>
+      <SectionTitle>{title}</SectionTitle>
+      {lines.length === 0 ? (
+        <div className="border-b border-gray-100 py-2.5 text-xs text-gray-400">{empty}</div>
+      ) : (
+        lines.map((l) => (
+          <button
+            key={l.accountCode}
+            type="button"
+            onClick={() => go(`/gl-transactions?account=${l.accountCode}`)}
+            title="Open this account's entries"
+            className="flex w-full justify-between gap-4 border-b border-gray-100 py-2.5 text-left text-sm hover:bg-gray-50"
+          >
+            <span className="min-w-0 text-gray-600">
+              {l.accountName} <span className="text-xs text-gray-400">· {l.accountCode}</span>
+            </span>
+            <span className="whitespace-nowrap font-medium text-gray-800">{formatTzs(l.amount)}</span>
+          </button>
+        ))
+      )}
+      <Field label={totalLabel} value={formatTzs(total)} strong />
+    </div>
+  )
+}
+
+/** Report 6: income statement (profit and loss). */
+export function IncomeView({ data: r, go }: { data: IncomeStatement } & Go) {
+  const loss = r.netProfit < 0
+  const margin = r.totalIncome > 0 ? pct((r.netProfit / r.totalIncome) * 100) : '—'
+  return (
+    <div className="space-y-6">
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+        <Tile label="Total income" value={formatTzs(r.totalIncome)} hint="Interest, penalties and other income" />
+        <Tile label="Total expenses" value={formatTzs(r.totalExpenses)} hint="Write-offs and other expenses" />
+        <Tile label={loss ? 'Net loss' : 'Net profit'} value={formatTzs(r.netProfit)} hint={`Margin ${margin}`} />
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <StatementSection title="Income" lines={r.income} totalLabel="Total income" total={r.totalIncome} empty="No income posted yet" go={go} />
+        <StatementSection title="Expenses" lines={r.expenses} totalLabel="Total expenses" total={r.totalExpenses} empty="No expenses posted yet" go={go} />
+      </div>
+      <div className={`flex items-center justify-between rounded-md px-4 py-3 ${loss ? 'bg-red-50' : 'bg-green-50'}`}>
+        <span className="text-sm font-medium text-gray-700">{loss ? 'Net loss' : 'Net profit'}</span>
+        <span className={`text-base font-semibold ${loss ? 'text-red-700' : 'text-green-700'}`}>{formatTzs(r.netProfit)}</span>
+      </div>
+      <p className="text-[11px] text-gray-400">
+        Built from the posted ledger entries (the trial balance). Entries waiting to be posted are not included.
+      </p>
+    </div>
+  )
+}
+
+/** Report 7: balance sheet. */
+export function BalanceView({ data: r, go }: { data: BalanceSheet } & Go) {
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center gap-3 rounded-md bg-gray-50 px-4 py-3">
+        <Badge variant="light" color={r.balanced ? 'green' : 'red'} radius="sm" size="sm">
+          {r.balanced ? 'Balanced' : 'Not balanced'}
+        </Badge>
+        <span className="text-sm text-gray-700">
+          Assets <span className="font-medium">{formatTzs(r.totalAssets)}</span>
+        </span>
+        <span className="text-sm text-gray-700">
+          Liabilities and equity <span className="font-medium">{formatTzs(r.totalLiabilitiesAndEquity)}</span>
+        </span>
+      </div>
+      <div className="grid gap-6 lg:grid-cols-2">
+        <StatementSection title="Assets" lines={r.assets} totalLabel="Total assets" total={r.totalAssets} empty="No assets posted yet" go={go} />
+        <div className="space-y-6">
+          <StatementSection title="Liabilities" lines={r.liabilities} totalLabel="Total liabilities" total={r.totalLiabilities} empty="No liabilities posted yet" go={go} />
+          <div>
+            <StatementSection title="Equity" lines={r.equity} totalLabel="Total equity" total={r.totalEquity} empty="No equity posted yet" go={go} />
+            {Math.abs(r.openingEquity) >= 0.005 && (
+              <Field label="Opening balance equity (other side of the opening balances)" value={formatTzs(r.openingEquity)} />
+            )}
+            <Field label="Profit to date (from the income statement)" value={formatTzs(r.currentProfit)} />
+            <Field label="Total liabilities and equity" value={formatTzs(r.totalLiabilitiesAndEquity)} strong />
+          </div>
+        </div>
+      </div>
+      <p className="text-[11px] text-gray-400">
+        Built from the posted ledger entries plus each account&apos;s opening balance (the money it held before the
+        system started), matched by an opening balance equity line. Profit to date sits under equity until the books
+        are closed.
+      </p>
     </div>
   )
 }

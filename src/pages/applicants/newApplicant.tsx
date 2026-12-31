@@ -1,3 +1,22 @@
+/**
+ * ==========================================================================================
+ *  NEW APPLICANT PAGE: registers a borrower in four steps, then sends them a code to confirm their contact
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link NewApplicantPage}: opens a blank form, or continues an unfinished one (?applicantId=…)
+ *   2. {@link validate}: checks each step's fields before it is sent
+ *   3. {@link personalBody} / {@link addressBody} / {@link identificationBody}: what each step sends to the server;
+ *      {@link uploadIdentityFiles} then sends the picked ID files
+ *   4. {@link RegistrationSummary}: shows what has been entered and saved so far
+ *   5. The last step sends a one-time code; once verified the applicant waits for KYC review ({@link notify} shows toasts)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { useEffect, useState, type ChangeEvent, type FormEvent } from 'react'
 import dayjs from 'dayjs'
@@ -39,15 +58,27 @@ import { queryClient } from '../../api/queryClient'
 import { AFRICAN_NATIONALITIES } from './africanCountries'
 import { notifications } from '@mantine/notifications'
 
-// the nationality the Identity verification step starts with
-const DEFAULT_NATIONALITY = 'Tanzanian'
-
 // NIDA formatting (YYYYMMDD-XXXXX-XXXXX-XX) is shared with the guarantor form
 import { NIDA_DIGITS, formatNida } from '../../utils/format'
 import { STATUS, registrationStepsDone, type Applicant, type ApplicantStatus } from './applicantsData'
 import { KycDecisionDialog } from './applicantKYCDecisionDialog'
 import { usePageAccess } from '../auth/usePageAccess'
 
+// #region Toasts
+
+/** Shows a short message as a toast in the corner. */
+function notify(text: string | null) {
+  if (text) notifications.show({ color: 'brand', message: text, icon: <AppIcon name="contact-round" size={18} /> })
+}
+
+// #endregion
+
+// #region Form values and checks
+
+/** The nationality the Identity verification step starts with. */
+const DEFAULT_NATIONALITY = 'Tanzanian'
+
+/** Every field of the four registration steps. */
 type FormValues = {
   firstName: string
   middleName: string
@@ -68,12 +99,15 @@ type FormValues = {
   idScan: File | null
 }
 
+/** The form fields that hold text. */
 type StringKey = {
   [K in keyof FormValues]: FormValues[K] extends string ? K : never
 }[keyof FormValues]
 
+/** A message per field that failed its check. */
 type Errors = Partial<Record<keyof FormValues, string>>
 
+/** A blank form. */
 const emptyValues: FormValues = {
   firstName: '',
   middleName: '',
@@ -95,6 +129,7 @@ const emptyValues: FormValues = {
   idScan: null,
 }
 
+/** The four steps of the registration wizard. */
 const STEPS = [
   { label: 'Personal Details', icon: 'user-round' },
   { label: 'Address Details', icon: 'map-pin' },
@@ -109,10 +144,14 @@ const STEP_KEYS: Record<number, (keyof FormValues)[]> = {
   2: ['nationality', 'occupation', 'nidaNumber', 'tinNumber'],
 }
 
+/** A simple email shape check. */
 const EMAIL = /^\S+@\S+\.\S+$/
+/** A 10-digit phone number. */
 const PHONE = /^\d{10}$/
+/** Digits only. */
 const DIGITS = /^\d+$/
 
+/** The server's message, or a fallback. */
 const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? err.message : fallback)
 
 // the server's answer when the ID step is sent again for an applicant who is already past it, e.g.
@@ -120,11 +159,14 @@ const messageOf = (err: unknown, fallback: string) => (err instanceof Error ? er
 const identityAlreadySaved = (err: unknown) =>
   /current status (IDENTITY_VERIFICATION|OTP_VERIFIED|KYC_APPROVED)/i.test(messageOf(err, ''))
 
+/** Only the given fields of the form. */
 const pick = (from: FormValues, keys: (keyof FormValues)[]): Partial<FormValues> =>
   Object.fromEntries(keys.map((k) => [k, from[k]]))
 
+/** Applicants must be at least this old. */
 const MIN_APPLICANT_AGE = 18
 
+/** Checks one step's fields and returns a message per problem. */
 function validate(step: number, v: FormValues): Errors {
   const e: Errors = {}
   const need = (key: StringKey, message: string) => {
@@ -169,6 +211,11 @@ function validate(step: number, v: FormValues): Errors {
 
 /* ---------- request bodies ---------- */
 
+// #endregion
+
+// #region Request bodies
+
+/** What the personal details step sends. */
 const personalBody = (v: FormValues) => ({
   firstName: v.firstName.trim(),
   middleName: v.middleName.trim(),
@@ -181,6 +228,7 @@ const personalBody = (v: FormValues) => ({
   isReturning: v.isReturning,
 })
 
+/** What the address step sends. */
 const addressBody = (applicantId: number, v: FormValues) => ({
   applicantId,
   address: v.address.trim(),
@@ -191,6 +239,7 @@ const addressBody = (applicantId: number, v: FormValues) => ({
 // The identification step creates a NIDA row (applicant_identification) and an ID scan row (applicant_document);
 // the picked files are then sent to those rows so the server keeps the real files, not just their names.
 // The newest row of each kind for this applicant is the one this step just wrote.
+/** Sends the picked ID files to the rows the identification step just created. */
 async function uploadIdentityFiles(applicantId: number, v: FormValues) {
   const [ids, docs] = await Promise.all([getIdentifications(), getDocuments()])
   const newest = <T extends { id: number }>(rows: T[]) => rows.reduce<T | null>((a, b) => (!a || b.id > a.id ? b : a), null)
@@ -205,6 +254,7 @@ async function uploadIdentityFiles(applicantId: number, v: FormValues) {
   void queryClient.invalidateQueries({ queryKey: documentsKey })
 }
 
+/** What the identification step sends. */
 const identificationBody = (applicantId: number, v: FormValues) => ({
   applicantId,
   nationality: v.nationality.trim(),
@@ -257,6 +307,11 @@ const fromApplicant = (a: Applicant): FormValues => ({
 
 /* ---------- the tracker: what has been filled and saved so far ---------- */
 
+// #endregion
+
+// #region Registration summary
+
+/** What the registration summary needs. */
 type SummaryProps = {
   values: FormValues
   savedSteps: number
@@ -272,8 +327,10 @@ type SummaryProps = {
   onEdit: (step: number) => void
 }
 
+/** Whether a summary section is saved, changed, sent or empty. */
 type SectionState = 'saved' | 'unsaved' | 'sent' | 'empty'
 
+/** The badge for each section state. */
 const STATE_BADGE: Record<SectionState, { label: string; color: string }> = {
   saved: { label: 'Saved', color: 'green' },
   unsaved: { label: 'Not saved yet', color: 'yellow' },
@@ -281,6 +338,7 @@ const STATE_BADGE: Record<SectionState, { label: string; color: string }> = {
   empty: { label: 'Not started', color: 'gray' },
 }
 
+/** The side summary of what has been entered and saved so far. */
 function RegistrationSummary({
   values: v,
   savedSteps,
@@ -441,6 +499,11 @@ function RegistrationSummary({
   )
 }
 
+// #endregion
+
+// #region Page
+
+/** The New Applicant page: the four-step registration wizard. */
 export function NewApplicantPage() {
   const navigate = useNavigate()
   const [params] = useSearchParams()
@@ -459,7 +522,6 @@ export function NewApplicantPage() {
   const [saved, setSaved] = useState<FormValues>(emptyValues)
   const [errors, setErrors] = useState<Errors>({})
   const [formError, setFormError] = useState<string | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [hydrated, setHydrated] = useState(false)
 
   const [applicantId, setApplicantId] = useState<number | null>(null)
@@ -504,7 +566,7 @@ export function NewApplicantPage() {
     setSavedSteps(done)
     setActive(Math.min(done, 3))
     setDestination(a.email)
-    setNotice(`Continuing ${a.name}'s registration. The steps you already saved are kept.`)
+    notify(`Continuing ${a.name}'s registration. The steps you already saved are kept.`)
     setHydrated(true)
   }, [existing.data, hydrated, navigate])
 
@@ -689,7 +751,6 @@ export function NewApplicantPage() {
     setSaved(emptyValues)
     setErrors({})
     setFormError(null)
-    setNotice(null)
     setApplicantId(null)
     setApplicantNo('')
     setStatus('PERSONAL_DETAILS')
@@ -802,18 +863,6 @@ export function NewApplicantPage() {
           ))}
         </Stepper>
 
-        {notice && !verified && (
-          <Alert
-            color="blue"
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="info" />}
-            mb="md"
-          >
-            <Text size="sm">{notice}</Text>
-          </Alert>
-        )}
 
         <form onSubmit={handleSubmit} noValidate>
           {/* ---------- step 1: personal ---------- */}
@@ -1142,3 +1191,5 @@ export function NewApplicantPage() {
     </DashboardLayout>
   )
 }
+
+// #endregion

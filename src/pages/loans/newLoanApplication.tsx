@@ -89,6 +89,15 @@ import {
 import { useQuery } from '@tanstack/react-query'
 import { AppIcon, stepIcon } from '../../components/appIcon'
 import { notifications } from '@mantine/notifications'
+// #region Toasts
+
+/** Shows a short message as a toast in the corner. */
+function notify(text: string | null) {
+  if (text) notifications.show({ color: 'brand', message: text, icon: <AppIcon name="hand-coins" size={18} /> })
+}
+
+// #endregion
+
 // #region Types
 
 /** each guarantor and asset has its own id so the forms keep their state when one is removed */
@@ -1399,7 +1408,6 @@ export function NewLoanApplicationPage() {
   const [active, setActive] = useState(0)
   // true once a saved draft has been loaded or declined, so it is not offered again
   const [resumed, setResumed] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
   // the draft on the server: created by /start on the Applicant step, updated by /progress on each step
   const [draftId, setDraftId] = useState<number | null>(null)
   // one flag for every server call, so a button cannot be pressed twice
@@ -1543,7 +1551,7 @@ export function NewLoanApplicationPage() {
     setApplicationNo(d.applicationNo)
     setActive(stepForStage(d.currentStage, stepsFor(restored)))
     setResumed(true)
-    setNotice(
+    notify(
       `Resumed draft ${d.applicationNo || `#${d.id}`}${d.updatedAt ? `, last saved ${dayjs(d.updatedAt).format('MMM D, YYYY h:mm A')}` : ''}.`,
     )
   }
@@ -1563,7 +1571,7 @@ export function NewLoanApplicationPage() {
     setSaveError(null)
     try {
       await deleteLoanApplication(offered.id)
-      setNotice(`Draft ${offered.applicationNo || `#${offered.id}`} was discarded.`)
+      notify(`Draft ${offered.applicationNo || `#${offered.id}`} was discarded.`)
     } catch (err) {
       setSaveError(err instanceof Error ? err.message : 'Could not discard the draft. Please try again.')
     } finally {
@@ -1783,7 +1791,7 @@ export function NewLoanApplicationPage() {
       )
       // PUT /progress, so the application on the server no longer asks for this step
       if (draftId !== null) await saveLoanProgress(draftId, withHierarchy(progressBody(updated, 'details')))
-      setNotice(kind === 'guarantor' ? 'The guarantors were removed.' : 'The collateral was removed.')
+      notify(kind === 'guarantor' ? 'The guarantors were removed.' : 'The collateral was removed.')
     })
   }
   const dropCount =
@@ -1963,7 +1971,7 @@ export function NewLoanApplicationPage() {
           ? await syncCollaterals(applicationId)
           : []
     if (warnings.length > 0) {
-      setNotice(`Saved, but the verification could not be recorded. ${warnings.join(' · ')}`)
+      notify(`Saved, but the verification could not be recorded. ${warnings.join(' · ')}`)
     }
   }
 
@@ -2153,7 +2161,6 @@ export function NewLoanApplicationPage() {
     setCreditOutcome(null)
     setActive(0)
     setResumed(false)
-    setNotice(null)
     setDraftId(null)
     setSaveError(null)
     setRemovedGuarantorIds([])
@@ -2245,18 +2252,6 @@ export function NewLoanApplicationPage() {
           ))}
         </Stepper>
 
-        {notice && !submitted && (
-          <Alert
-            color="blue"
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="info" />}
-            mb="md"
-          >
-            <Text size="sm">{notice}</Text>
-          </Alert>
-        )}
 
         <form onSubmit={handleSubmit} noValidate>
           {/* ---------- step: applicant ---------- */}

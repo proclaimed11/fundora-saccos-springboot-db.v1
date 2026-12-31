@@ -15,7 +15,7 @@
 // ==========================================================================================
 
 import { AppIcon } from '../../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Alert, Button, FileButton, Select, SimpleGrid, Skeleton, Text, TextInput, Textarea } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../../components/layout/dashboardLayout'
@@ -36,6 +36,15 @@ type Values = Omit<CompanyProfile, 'id'>
 type Errors = Partial<Record<keyof Values, string>>
 /** The note shown after saving. */
 type Notice = { text: string; color: 'green' | 'blue' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="building-2" size={18} /> })
+}
+
+// #endregion
 
 /** The profile without its id, as form values. */
 const toValues = (p: CompanyProfile): Values => {
@@ -193,15 +202,7 @@ export function CompanyProfilePage() {
   const [saved, setSaved] = useState<CompanyProfile>(SAMPLE_PROFILE)
   const [values, setValues] = useState<Values>(toValues(SAMPLE_PROFILE))
   const [errors, setErrors] = useState<Errors>({})
-  const [notice, setNotice] = useState<Notice>(null)
   const { canEdit } = usePageAccess('administration', 'company-profile') // 'security' in security.tsx
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const dirty = JSON.stringify(values) !== JSON.stringify(toValues(saved))
 
@@ -252,7 +253,7 @@ export function CompanyProfilePage() {
     }
     setSaved(next)
     setValues(toValues(next))
-    setNotice({ color: 'green', text: 'The company profile was saved. New contracts and notices use these details.' })
+    notify({ color: 'green', text: 'The company profile was saved. New contracts and notices use these details.' })
   }
 
   // the preview follows what is typed, with a fallback while a field is empty
@@ -268,17 +269,6 @@ export function CompanyProfilePage() {
       breadcrumbs={[{ label: 'Home', to: '/' }, { label: 'Administration' }, { label: 'Company Profile' }]}
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name="circle-check" />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,1fr)_360px]">
           {/* the form */}

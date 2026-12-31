@@ -1,10 +1,28 @@
-// field names follow the API: GET /api/chart-of-accounts
-import { LOANS, SAMPLE_DISBURSEMENTS, SAMPLE_PAYMENTS } from '../loans/loanApplicationsData'
-import type { PaymentMethod } from '../loans/loanApplicationsData'
-import { SAMPLE_WRITE_OFFS } from '../collections/collectionsData'
+/**
+ * ==========================================================================================
+ *  ACCOUNTING DATA: the shapes, labels and rules shared by the chart of accounts, GL transactions and reports
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link Account} / {@link ACCOUNT_TYPE}: a ledger account and how each type looks
+ *   2. {@link nextAccountNo} / {@link deleteBlockReason}: numbering new accounts and protecting system ones
+ *   3. {@link GlTransaction} / {@link GL_TYPE}: a ledger transaction, its lines and how each type looks
+ *   4. {@link trialBalanceFor}: debit and credit totals per account
+ */
 
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
+import type { PaymentMethod } from '../loans/loanApplicationsData'
+
+// #region Chart of accounts
+
+/** The five kinds of ledger account. */
 export type AccountType = 'ASSET' | 'LIABILITY' | 'EQUITY' | 'INCOME' | 'EXPENSE'
 
+/** One chart-of-accounts row (field names follow GET /api/chart-of-accounts). */
 export type Account = {
   id: number
   accountNo: number // not in the API yet, see the account number ranges below
@@ -16,6 +34,7 @@ export type Account = {
   paymentMethod?: PaymentMethod
 }
 
+/** Label and colour for each account type. */
 export const ACCOUNT_TYPE: Record<
   AccountType,
   { label: string; color: string; hex: string; normal: 'Debit' | 'Credit'; hint: string }
@@ -27,9 +46,11 @@ export const ACCOUNT_TYPE: Record<
   EXPENSE: { label: 'Expense', color: 'red', hex: '#fa5252', normal: 'Debit', hint: 'Money spent or lost, such as salaries and write-offs' },
 }
 
+/** Every account type, in order. */
 export const ACCOUNT_TYPES = Object.keys(ACCOUNT_TYPE) as AccountType[]
 
 // the usual numbering scheme: each type owns a block of numbers
+/** The block of account numbers each type owns. */
 export const ACCOUNT_RANGE: Record<AccountType, { from: number; to: number }> = {
   ASSET: { from: 1000, to: 1999 },
   LIABILITY: { from: 2000, to: 2999 },
@@ -38,9 +59,11 @@ export const ACCOUNT_RANGE: Record<AccountType, { from: number; to: number }> = 
   EXPENSE: { from: 5000, to: 9999 },
 }
 
+/** The number block of a type, e.g. "1000–1999". */
 export const rangeLabel = (t: AccountType) => `${ACCOUNT_RANGE[t].from}–${ACCOUNT_RANGE[t].to}`
 
 // the next free number in the block, leaving gaps of 10 so accounts can be added in between later
+/** The next free account number in a type's block. */
 export function nextAccountNo(type: AccountType, used: number[]): number | null {
   const { from, to } = ACCOUNT_RANGE[type]
   const highest = Math.max(from - 10, ...used.filter((n) => n >= from && n <= to))
@@ -50,6 +73,7 @@ export function nextAccountNo(type: AccountType, used: number[]): number | null 
 }
 
 // the GL posting workflows need these to exist, the API seeds them on startup if they are missing
+/** Accounts the posting workflows need; they cannot be deleted. */
 export const SYSTEM_ACCOUNT_CODES = [
   'LOAN_RECEIVABLE',
   'CASH',
@@ -59,6 +83,7 @@ export const SYSTEM_ACCOUNT_CODES = [
 ]
 
 // what posts to each system account (from /api/gl-workflow)
+/** What posts to each system account. */
 export const SYSTEM_USAGE: Record<string, string[]> = {
   LOAN_RECEIVABLE: [
     'Debit when a loan is disbursed',
@@ -71,10 +96,12 @@ export const SYSTEM_USAGE: Record<string, string[]> = {
   WRITE_OFF_EXPENSE: ['Debit when a bad loan is written off'],
 }
 
+/** Whether an account is one of the system accounts. */
 export const isSystemAccount = (a: Account) => SYSTEM_ACCOUNT_CODES.includes(a.accountCode)
 
 // our own rule, the API does not say when an account can be deleted:
 // system accounts and accounts that hold a balance are kept
+/** Why an account cannot be deleted, or null when it can. */
 export function deleteBlockReason(a: Account): string | null {
   if (isSystemAccount(a)) return 'This account is needed for automatic GL posting.'
   if (a.openingBalance !== 0 || a.currentBalance !== 0) return 'An account that holds a balance cannot be deleted.'
@@ -83,6 +110,7 @@ export function deleteBlockReason(a: Account): string | null {
 
 // SAMPLE ONLY: replaced by GET /api/chart-of-accounts later.
 // The cash and bank balances match the company accounts on the Disbursements page.
+/** Starting accounts, used for names until the real chart loads. */
 export const SAMPLE_ACCOUNTS: Account[] = [
   { id: 1, accountNo: 1010, accountCode: 'CASH', accountName: 'Cash on hand', accountTypeName: 'ASSET', openingBalance: 5000000, currentBalance: 6000000, paymentMethod: 'CASH' },
   { id: 2, accountNo: 1020, accountCode: 'BANK_CRDB', accountName: 'CRDB Bank · 0150 xxxx 4412', accountTypeName: 'ASSET', openingBalance: 45000000, currentBalance: 48000000, paymentMethod: 'BANK_TRANSFER' },
@@ -104,9 +132,15 @@ export const SAMPLE_ACCOUNTS: Account[] = [
 /* ---------- GL transactions ---------- */
 
 // DISBURSEMENT, REPAYMENT and WRITE_OFF are posted by /api/gl-workflow.
+// #endregion
+
+// #region Ledger transactions
+
 // OTHER is for entries that are not about a loan (expenses, fines, reimbursements, other income).
+/** The kinds of ledger transaction. */
 export type GlTransactionType = 'DISBURSEMENT' | 'REPAYMENT' | 'WRITE_OFF' | 'OTHER'
 
+/** Label, colour and icon for each transaction type. */
 export const GL_TYPE: Record<GlTransactionType, { label: string; color: string; hex: string; icon: string }> = {
   DISBURSEMENT: { label: 'Disbursement', color: 'blue', hex: '#228be6', icon: 'banknote' },
   REPAYMENT: { label: 'Repayment', color: 'green', hex: '#40c057', icon: 'credit-card' },
@@ -114,8 +148,10 @@ export const GL_TYPE: Record<GlTransactionType, { label: string; color: string; 
   OTHER: { label: 'Other', color: 'grape', hex: '#be4bdb', icon: 'file-text' },
 }
 
+/** Every transaction type, in order. */
 export const GL_TYPES = Object.keys(GL_TYPE) as GlTransactionType[]
 
+/** One debit or credit line of a transaction. */
 export type GlEntry = {
   id: number
   glTransactionId: number
@@ -126,6 +162,7 @@ export type GlEntry = {
   description: string
 }
 
+/** One ledger transaction and its lines. */
 export type GlTransaction = {
   id: number
   transactionNo: string // like GLT-00001
@@ -143,144 +180,11 @@ export type GlTransaction = {
   entries: GlEntry[]
 }
 
-const accountNameFor = (code: string) => SAMPLE_ACCOUNTS.find((a) => a.accountCode === code)?.accountName ?? code
+// #endregion
 
-type Line = { entryType: 'DEBIT' | 'CREDIT'; accountCode: string; amount: number; description: string }
-type Draft = Omit<GlTransaction, 'id' | 'transactionNo' | 'entries'> & { lines: Line[] }
+// #region Trial balance
 
-// SAMPLE ONLY: built from the sample loans, payments and write-offs so the ledger always matches the other pages.
-// The postings follow /api/gl-workflow:
-//   disbursement: Debit LOAN_RECEIVABLE, Credit CASH
-//   repayment:    Debit CASH, Credit LOAN_RECEIVABLE (principal), INTEREST_INCOME, PENALTY_INCOME (only if not zero)
-//   write-off:    Debit WRITE_OFF_EXPENSE, Credit LOAN_RECEIVABLE
-function buildGlTransactions(): GlTransaction[] {
-  const drafts: Draft[] = []
-
-  // disbursements, except the one still waiting to be posted
-  LOANS.forEach((l) => {
-    const record = l.applicationId !== null ? SAMPLE_DISBURSEMENTS[l.applicationId] : undefined
-    if (record && record.glStatus === 'PENDING') return
-    drafts.push({
-      transactionType: 'DISBURSEMENT',
-      loanId: l.id,
-      loanNo: l.loanNo,
-      borrower: l.applicantName,
-      paymentId: null,
-      totalAmount: l.principal,
-      status: 'POSTED',
-      date: l.disbursed,
-      postedBy: 'System',
-      description: '',
-      lines: [
-        { entryType: 'DEBIT', accountCode: 'LOAN_RECEIVABLE', amount: l.principal, description: 'Loan disbursed' },
-        { entryType: 'CREDIT', accountCode: 'CASH', amount: l.principal, description: 'Disbursement paid out' },
-      ],
-    })
-  })
-
-  // repayments, split like the payment allocation
-  SAMPLE_PAYMENTS.forEach((p) => {
-    const loan = LOANS.find((l) => l.id === p.loanId)
-    if (!loan) return
-    const sum = (key: 'penalty' | 'interest' | 'principal') => p.allocations.reduce((s, a) => s + a[key], 0)
-    const principal = sum('principal')
-    const interest = sum('interest')
-    const penalty = sum('penalty')
-    const total = principal + interest + penalty
-    if (total <= 0) return
-
-    const lines: Line[] = [{ entryType: 'DEBIT', accountCode: 'CASH', amount: total, description: 'Payment received' }]
-    if (principal > 0) lines.push({ entryType: 'CREDIT', accountCode: 'LOAN_RECEIVABLE', amount: principal, description: 'Principal repayment' })
-    if (interest > 0) lines.push({ entryType: 'CREDIT', accountCode: 'INTEREST_INCOME', amount: interest, description: 'Interest income' })
-    if (penalty > 0) lines.push({ entryType: 'CREDIT', accountCode: 'PENALTY_INCOME', amount: penalty, description: 'Penalty income' })
-
-    drafts.push({
-      transactionType: 'REPAYMENT',
-      loanId: loan.id,
-      loanNo: loan.loanNo,
-      borrower: loan.applicantName,
-      paymentId: p.id,
-      totalAmount: total,
-      status: 'POSTED',
-      date: p.date,
-      postedBy: 'System',
-      description: '',
-      lines,
-    })
-  })
-
-  // write-offs
-  SAMPLE_WRITE_OFFS.forEach((w) => {
-    drafts.push({
-      transactionType: 'WRITE_OFF',
-      loanId: w.loanId,
-      loanNo: w.loanNo,
-      borrower: w.borrower,
-      paymentId: null,
-      totalAmount: w.amount,
-      status: 'POSTED',
-      date: w.date,
-      postedBy: 'System',
-      description: '',
-      lines: [
-        { entryType: 'DEBIT', accountCode: 'WRITE_OFF_EXPENSE', amount: w.amount, description: 'Loan written off' },
-        { entryType: 'CREDIT', accountCode: 'LOAN_RECEIVABLE', amount: w.amount, description: 'Loan balance cleared' },
-      ],
-    })
-  })
-
-  // entries that are not about a loan, made by hand
-  const others = [
-    { date: '2026-10-02', description: 'Office rent paid for October', amount: 1200000, debit: 'RENT_EXPENSE', credit: 'BANK_CRDB' },
-    { date: '2026-10-05', description: 'Staff salaries paid for September', amount: 3600000, debit: 'SALARIES_EXPENSE', credit: 'BANK_CRDB' },
-    { date: '2026-10-12', description: 'Reimbursement received from a supplier for damaged goods', amount: 80000, debit: 'CASH', credit: 'OTHER_INCOME' },
-    { date: '2026-10-18', description: 'Traffic fine paid for the company vehicle', amount: 45000, debit: 'MISC_EXPENSE', credit: 'CASH' },
-  ]
-  others.forEach((o) => {
-    drafts.push({
-      transactionType: 'OTHER',
-      loanId: null,
-      loanNo: '',
-      borrower: '',
-      paymentId: null,
-      totalAmount: o.amount,
-      status: 'POSTED',
-      date: o.date,
-      postedBy: 'Asha Mrema',
-      description: o.description,
-      lines: [
-        { entryType: 'DEBIT', accountCode: o.debit, amount: o.amount, description: o.description },
-        { entryType: 'CREDIT', accountCode: o.credit, amount: o.amount, description: o.description },
-      ],
-    })
-  })
-
-  let entryId = 1
-  return drafts
-    .sort((a, b) => a.date.localeCompare(b.date) || a.transactionType.localeCompare(b.transactionType))
-    .map((d, i) => {
-      const { lines, ...rest } = d
-      const id = i + 1
-      return {
-        ...rest,
-        id,
-        transactionNo: `GLT-${String(id).padStart(5, '0')}`,
-        entries: lines.map((l) => ({
-          id: entryId++,
-          glTransactionId: id,
-          accountCode: l.accountCode,
-          accountName: accountNameFor(l.accountCode),
-          entryType: l.entryType,
-          amount: l.amount,
-          description: l.description,
-        })),
-      }
-    })
-}
-
-export const SAMPLE_GL_TRANSACTIONS: GlTransaction[] = buildGlTransactions()
-
-// one row of GET /api/reports/gl-trial-balance
+/** One row of GET /api/reports/gl-trial-balance. */
 export type TrialBalanceRow = {
   id: number // the account id, so the table has a key
   accountCode: string
@@ -291,7 +195,7 @@ export type TrialBalanceRow = {
   netBalance: number // debit minus credit, like the API
 }
 
-// debit and credit totals per account, only for accounts that have entries
+/** Debit and credit totals per account, only for accounts that have entries. */
 export function trialBalanceFor(list: GlTransaction[]): TrialBalanceRow[] {
   const rows = new Map<string, TrialBalanceRow>()
   list
@@ -316,3 +220,5 @@ export function trialBalanceFor(list: GlTransaction[]): TrialBalanceRow[] {
     })
   return [...rows.values()]
 }
+
+// #endregion

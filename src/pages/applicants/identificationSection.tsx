@@ -1,7 +1,24 @@
+/**
+ * ==========================================================================================
+ *  IDENTIFICATION SECTION: an applicant's ID documents (NIDA, TIN) on their profile, and marking them as verified
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link IdentificationSection}: loads the applicant's IDs and lists each with its number and status
+ *   2. {@link IdentificationSection}: "Mark as verified" asks for confirmation, then records it on the server
+ *   3. {@link notify}: a toast confirms it; a failure shows a red message above the list
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import dayjs from 'dayjs'
 import { Alert, Badge, Button, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { Can } from '../auth/requirePermission'
 import { ContractConfirmDialog } from '../loans/contractDialogs'
 import { ErrorState, LoadingState } from '../../components/pageState'
@@ -10,6 +27,18 @@ import { useIdentifications, useVerifyIdentification } from '../../api/applicant
 import { useUserNames } from '../../api/users'
 import type { Applicant } from './applicantsData'
 
+// #region Toasts
+
+/** Shows a short message as a toast in the corner. */
+function notify(text: string | null) {
+  if (text) notifications.show({ color: 'green', message: text, icon: <AppIcon name="contact-round" size={18} /> })
+}
+
+// #endregion
+
+// #region Section
+
+/** The applicant's IDs, each with a "Mark as verified" action. */
 export function IdentificationSection({ applicant }: { applicant: Applicant }) {
   const { user } = useAuth()
   const names = useUserNames()
@@ -17,14 +46,7 @@ export function IdentificationSection({ applicant }: { applicant: Applicant }) {
   const verify = useVerifyIdentification()
 
   const [targetId, setTargetId] = useState<number | null>(null)
-  const [notice, setNotice] = useState<string | null>(null)
   const [failure, setFailure] = useState<string | null>(null)
-
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const target = list.find((i) => i.id === targetId)
   const nida = list.find((i) => i.type === 'NIDA')
@@ -36,7 +58,7 @@ export function IdentificationSection({ applicant }: { applicant: Applicant }) {
     try {
       // POST /api/onboarding/identification/verify { identificationId, verifiedBy }
       await verify.mutateAsync({ identificationId: target.id, verifiedBy: user.id })
-      setNotice(`${target.type} ${target.number} was marked as verified.`)
+      notify(`${target.type} ${target.number} was marked as verified.`)
     } catch (err) {
       setFailure(err instanceof Error ? err.message : 'Could not mark it as verified. Please try again.')
     } finally {
@@ -50,11 +72,6 @@ export function IdentificationSection({ applicant }: { applicant: Applicant }) {
         Identification
       </Text>
 
-      {notice && (
-        <Alert color="green" variant="light" withCloseButton onClose={() => setNotice(null)} icon={<AppIcon name="circle-check" />} mb="xs">
-          <Text size="xs">{notice}</Text>
-        </Alert>
-      )}
 
       {failure && (
         <Alert color="red" variant="light" withCloseButton onClose={() => setFailure(null)} icon={<AppIcon name="circle-x" />} mb="xs">
@@ -126,3 +143,5 @@ export function IdentificationSection({ applicant }: { applicant: Applicant }) {
     </div>
   )
 }
+
+// #endregion

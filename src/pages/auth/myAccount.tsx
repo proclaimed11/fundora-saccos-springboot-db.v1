@@ -15,8 +15,9 @@
 // ==========================================================================================
 
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Alert, Badge, Button, Switch, Text } from '@mantine/core'
+import { notifications } from '@mantine/notifications'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { ContractConfirmDialog } from '../loans/contractDialogs'
 import { useAuth } from '../../auth/authContext'
@@ -30,6 +31,15 @@ const CARD = 'rounded-md bg-white shadow-[0_10px_30px_rgba(76,87,125,0.12)]'
 
 /** The note shown after a change. */
 type Notice = { text: string; color: 'green' | 'blue' | 'red' } | null
+
+// #region Toasts
+
+/** Shows a short message as a toast in the corner (green: done, red: failed, blue: for your information). */
+function notify(n: Notice) {
+  if (n) notifications.show({ color: n.color === 'blue' ? 'brand' : n.color, message: n.text, icon: <AppIcon name="circle-user-round" size={18} /> })
+}
+
+// #endregion
 
 /** One label and value line. */
 function Field({ label, value }: { label: string; value: string }) {
@@ -70,18 +80,10 @@ const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
 
   // UI only: the switch changes for this session, nothing is saved yet
   const [confirmOpen, setConfirmOpen] = useState(false)
-  const [notice, setNotice] = useState<Notice>(null)
   // whether this account signs in with an emailed code, kept on the signed-in user
   // the saved flag of the signed-in user, it changes when the toggle call succeeds
   const twoFactor = user?.twoFactor ?? false
   const [saving, setSaving] = useState(false)
-
-  // success banners fade away on their own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   const confirmToggle = async () => {
     if (saving) return
@@ -89,9 +91,9 @@ const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
     setSaving(true)
     try {
       const message = await setTwoFactorEnabled(next)
-      setNotice({ color: next ? 'green' : 'blue', text: message })
+      notify({ color: next ? 'green' : 'blue', text: message })
     } catch (err) {
-      setNotice({
+      notify({
         color: 'red',
         text: err instanceof Error ? err.message : 'Could not change two-factor sign-in. Please try again.',
       })
@@ -113,17 +115,6 @@ const ABSOLUTE_HOURS = security?.absoluteTimeoutHours ?? 12
       }
     >
       <div className="space-y-4">
-        {notice && (
-          <Alert
-            color={notice.color}
-            variant="light"
-            withCloseButton
-            onClose={() => setNotice(null)}
-            icon={<AppIcon name={notice.color === 'green' ? 'circle-check' : notice.color === 'red' ? 'circle-x' : 'info'} />}
-          >
-            <Text size="sm">{notice.text}</Text>
-          </Alert>
-        )}
 
         {!twoFactor && (
           <Alert color="yellow" variant="light" icon={<AppIcon name="triangle-alert" />}>

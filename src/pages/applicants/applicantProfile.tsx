@@ -14,11 +14,11 @@
 // ==========================================================================================
 
 import { AppIcon } from '../../components/appIcon'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { useNavigate, useParams } from 'react-router-dom'
 import dayjs from 'dayjs'
 import { notifications } from '@mantine/notifications'
-import { Alert, Badge, Button, Tabs, Text, Tooltip } from '@mantine/core'
+import { Badge, Button, Tabs, Text, Tooltip } from '@mantine/core'
 import { DashboardLayout } from '../../components/layout/dashboardLayout'
 import { CustomTabs } from '../../components/customTabs'
 import { STATUS, initials, stageActions } from './applicantsData'
@@ -45,6 +45,15 @@ import {
   useUnfinishedLoans,
 } from '../../api/loanApplications'
 
+// #region Toasts
+
+/** Shows a short message as a toast in the corner. */
+function notify(text: string | null) {
+  if (text) notifications.show({ color: 'green', message: text, icon: <AppIcon name="contact-round" size={18} /> })
+}
+
+// #endregion
+
 // #region Settings
 
 /** The white card style used on this page. */
@@ -70,18 +79,10 @@ export function ApplicantProfile() {
   const [deleteOpen, setDeleteOpen] = useState(false)
   const [recheckOpen, setRecheckOpen] = useState(false)
   const [otpOpen, setOtpOpen] = useState(false)
-  const [notice, setNotice] = useState<string | null>(null)
   const [editError, setEditError] = useState<string | null>(null)
   const updateApplicant = useUpdateApplicant()
   const deleteApplicant = useDeleteApplicant()
   const [deleteError, setDeleteError] = useState<string | null>(null)
-
-  // success banner fades away on its own
-  useEffect(() => {
-    if (!notice) return
-    const t = setTimeout(() => setNotice(null), 9000)
-    return () => clearTimeout(t)
-  }, [notice])
 
   // GET /api/applicants/{id}, a decision, a verified code or an edit refreshes it
   const { data: applicant, isLoading, error, refetch } = useApplicant(id)
@@ -303,18 +304,6 @@ export function ApplicantProfile() {
         </>
       }
     >
-      {notice && (
-        <Alert
-          color="green"
-          variant="light"
-          withCloseButton
-          onClose={() => setNotice(null)}
-          icon={<AppIcon name="circle-check" />}
-          mb="md"
-        >
-          <Text size="sm">{notice}</Text>
-        </Alert>
-      )}
 
       <div className="grid items-start gap-4 lg:grid-cols-[260px_minmax(0,1fr)]">
         {/* profile summary */}
@@ -394,7 +383,7 @@ export function ApplicantProfile() {
         applicant={otpOpen ? applicant : null}
         onClose={() => setOtpOpen(false)}
         onVerified={(a) => {
-          setNotice(`${a.name} was verified. They are now pending KYC review.`)
+          notify(`${a.name} was verified. They are now pending KYC review.`)
           setOtpOpen(false)
         }}
       />

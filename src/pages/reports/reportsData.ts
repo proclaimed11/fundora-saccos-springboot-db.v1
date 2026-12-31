@@ -1,23 +1,41 @@
+/**
+ * ==========================================================================================
+ *  REPORTS DATA: the list of reports, the shape of each report and its CSV download
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link REPORTS}: the reports, each with its group, icon, source and which dates it uses ({@link ReportPeriod})
+ *   2. {@link rangeFor} / {@link presetGroups}: the period choices (months, quarters, years, custom)
+ *   3. {@link trialFromLedger}: the trial balance for a period, added up from the posted ledger entries
+ *   4. {@link PortfolioSummary} / {@link NplReport} / {@link AgingReport} / {@link EfficiencyReport} /
+ *      {@link TrialBalanceReport}: what each endpoint returns (src/api/reports.ts reads them)
+ *   5. {@link incomeStatementFrom} / {@link balanceSheetFrom}: the two financial statements, regrouped from the trial
+ *      balance (no extra server call, so they always agree with the ledger)
+ *   6. {@link Generated}: one loaded report, ready for its view
+ *   7. {@link csvFor}: turns a loaded report into rows for a CSV file
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import dayjs from 'dayjs'
-import {
-  LOANS,
-  NPL_STYLE,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  classify,
-  plannedInstallments,
-  type Loan,
-  type NplClass,
-} from '../loans/loanApplicationsData'
-import { SAMPLE_WRITE_OFFS } from '../collections/collectionsData'
-import { SAMPLE_GL_TRANSACTIONS, trialBalanceFor, type TrialBalanceRow } from '../accounting/accountingData'
+import { NPL_STYLE, type NplClass } from '../loans/loanApplicationsData'
+import type { Account, GlTransaction, TrialBalanceRow } from '../accounting/accountingData'
 
-/* ---------- the report list ---------- */
+// #region The report list
 
-export type ReportKey = 'portfolio' | 'npl' | 'aging' | 'efficiency' | 'trial'
+/** Which report. */
+export type ReportKey = 'portfolio' | 'npl' | 'aging' | 'efficiency' | 'trial' | 'income' | 'balance'
 
+/** The groups in the report picker. */
 export type ReportGroup = 'Portfolio' | 'Collections' | 'Accounting'
 
+/** Which dates a report uses: a period (from and to), a position on a day (to only), or only "now" (server, no dates yet). */
+export type ReportPeriod = 'range' | 'asOf' | 'now'
+
+/** One report in the picker. */
 export type ReportInfo = {
   key: ReportKey
   label: string
@@ -25,33 +43,41 @@ export type ReportInfo = {
   icon: string
   description: string
   endpoint: string
-  /** false when the start date means nothing, the report is a position at the end date */
-  usesFrom: boolean
-  /** shown under the filters */
-  hint: string
+  period: ReportPeriod
 }
 
+/** The reports. The accounting ones work for any period, from the posted ledger entries; the others are live
+ *  "as of now" from the server until it supports dates (BACKEND_ISSUES #33). */
 export const REPORTS: ReportInfo[] = [
-  { key: 'portfolio', label: 'Portfolio summary', group: 'Portfolio', icon: 'file-check', description: 'The loan book at a glance: how much was lent, what is still owed and how risky it is', endpoint: '/api/reports/portfolio-summary', usesFrom: true, hint: 'The loan book is shown as it stood on the end date. The activity totals cover the whole period.' },
-  { key: 'npl', label: 'NPL classification', group: 'Portfolio', icon: 'triangle-alert', description: 'Active loans grouped by how late they are, from Current to Loss', endpoint: '/api/reports/npl', usesFrom: false, hint: 'A position report: loans are shown as they stood on the end date, so the start date is not used.' },
-  { key: 'aging', label: 'Collections aging', group: 'Collections', icon: 'clock', description: 'Overdue loans grouped by how many days they are late', endpoint: '/api/reports/collections-aging', usesFrom: false, hint: 'A position report: lateness is counted up to the end date, so the start date is not used.' },
-  { key: 'efficiency', label: 'Collection efficiency', group: 'Collections', icon: 'hand-coins', description: 'How much of the money that fell due in the period was collected', endpoint: '/api/reports/collection-efficiency', usesFrom: true, hint: 'Installments that fell due between the two dates, and how much of them was paid by the end date.' },
-  { key: 'trial', label: 'GL trial balance', group: 'Accounting', icon: 'scale', description: 'Debit and credit totals for every account that had entries in the period', endpoint: '/api/reports/gl-trial-balance', usesFrom: true, hint: 'Only the entries posted between the two dates. Use a quarter or a year for a period close.' },
+  { key: 'portfolio', label: 'Portfolio summary', group: 'Portfolio', icon: 'file-check', description: 'The loan book at a glance: how much was lent, what is still owed and how risky it is', endpoint: '/api/reports/portfolio-summary', period: 'now' },
+  { key: 'npl', label: 'NPL classification', group: 'Portfolio', icon: 'triangle-alert', description: 'Active loans grouped by how late they are, from Current to Loss', endpoint: '/api/reports/npl', period: 'now' },
+  { key: 'aging', label: 'Collections aging', group: 'Collections', icon: 'clock', description: 'Overdue loans grouped by how many days they are late', endpoint: '/api/reports/collections-aging', period: 'now' },
+  { key: 'efficiency', label: 'Collection efficiency', group: 'Collections', icon: 'hand-helping', description: 'How much of the money that has fallen due so far was collected', endpoint: '/api/reports/collection-efficiency', period: 'now' },
+  { key: 'trial', label: 'GL trial balance', group: 'Accounting', icon: 'scale', description: 'Debit and credit totals for every account with entries posted in the period', endpoint: '/api/gl-transactions', period: 'range' },
+  { key: 'income', label: 'Income statement', group: 'Accounting', icon: 'chart-column-increasing', description: 'Income earned minus expenses in the period, and the profit or loss', endpoint: '/api/gl-transactions', period: 'range' },
+  { key: 'balance', label: 'Balance sheet', group: 'Accounting', icon: 'landmark', description: 'What the SACCO owns against what it owes, plus its equity, on the end date', endpoint: '/api/gl-transactions', period: 'asOf' },
 ]
 
-export const REPORT_GROUPS: ReportGroup[] = ['Portfolio', 'Collections', 'Accounting']
+/** The picker's group order. */
+export const REPORT_GROUPS: ReportGroup[] = ['Accounting', 'Portfolio', 'Collections']
 
+/** The report picker's options, grouped. */
 export const reportPickerData = REPORT_GROUPS.map((g) => ({
   group: g,
   items: REPORTS.filter((r) => r.group === g).map((r) => ({ value: r.key, label: r.label })),
 }))
 
-/* ---------- periods ---------- */
+// #endregion
 
+// #region Periods
+
+/** The date format the periods use. */
 const FMT = 'YYYY-MM-DD'
 
+/** A period: the first and last day (YYYY-MM-DD). */
 export type Range = { from: string; to: string }
 
+/** The period choices. */
 export type PresetKey =
   | 'this-month'
   | 'last-month'
@@ -65,45 +91,43 @@ export type PresetKey =
   | 'last-year'
   | 'custom'
 
-const monthStart = (y: number, m: number) => dayjs(new Date(y, m, 1))
-
-const monthRange = (y: number, m: number): Range => ({
-  from: monthStart(y, m).format(FMT),
-  to: monthStart(y, m).endOf('month').format(FMT),
-})
-
-// q is 0 to 3
+/** A whole month. */
+const monthRange = (y: number, m: number): Range => {
+  const start = dayjs(new Date(y, m, 1))
+  return { from: start.format(FMT), to: start.endOf('month').format(FMT) }
+}
+/** A whole quarter (q is 1 to 4). */
 const quarterRange = (y: number, q: number): Range => ({
-  from: monthStart(y, q * 3).format(FMT),
-  to: monthStart(y, q * 3 + 2).endOf('month').format(FMT),
+  from: dayjs(new Date(y, (q - 1) * 3, 1)).format(FMT),
+  to: dayjs(new Date(y, q * 3 - 1, 1)).endOf('month').format(FMT),
 })
-
+/** A whole year. */
 const yearRange = (y: number): Range => ({ from: `${y}-01-01`, to: `${y}-12-31` })
 
-// the current period is the default, so every preset is worked out from today
+/** The dates of a period choice. */
 export function rangeFor(preset: Exclude<PresetKey, 'custom'>): Range {
   const now = dayjs()
   const y = now.year()
-  const m = now.month()
-  const q = Math.floor(m / 3)
-
+  const q = Math.floor(now.month() / 3) + 1
   switch (preset) {
     case 'this-month':
-      return monthRange(y, m)
-    case 'last-month':
-      return m === 0 ? monthRange(y - 1, 11) : monthRange(y, m - 1)
+      return monthRange(y, now.month())
+    case 'last-month': {
+      const last = now.subtract(1, 'month')
+      return monthRange(last.year(), last.month())
+    }
     case 'this-quarter':
       return quarterRange(y, q)
     case 'last-quarter':
-      return q === 0 ? quarterRange(y - 1, 3) : quarterRange(y, q - 1)
+      return q === 1 ? quarterRange(y - 1, 4) : quarterRange(y, q - 1)
     case 'q1':
-      return quarterRange(y, 0)
-    case 'q2':
       return quarterRange(y, 1)
-    case 'q3':
+    case 'q2':
       return quarterRange(y, 2)
-    case 'q4':
+    case 'q3':
       return quarterRange(y, 3)
+    case 'q4':
+      return quarterRange(y, 4)
     case 'this-year':
       return yearRange(y)
     default:
@@ -111,123 +135,105 @@ export function rangeFor(preset: Exclude<PresetKey, 'custom'>): Range {
   }
 }
 
-// grouped options for the period picker, the quarters of this year that have started are listed
+/** The period picker's options, grouped. */
 export function presetGroups() {
-  const now = dayjs()
-  const y = now.year()
-  const q = Math.floor(now.month() / 3)
-
+  const y = dayjs().year()
   return [
-    {
-      group: 'Month',
-      items: [
-        { value: 'this-month', label: 'This month' },
-        { value: 'last-month', label: 'Last month' },
-      ],
-    },
+    { group: 'Month', items: [{ value: 'this-month', label: 'This month' }, { value: 'last-month', label: 'Last month' }] },
     {
       group: 'Quarter',
       items: [
         { value: 'this-quarter', label: 'This quarter' },
         { value: 'last-quarter', label: 'Last quarter' },
-        ...Array.from({ length: q + 1 }, (_, i) => ({ value: `q${i + 1}`, label: `Q${i + 1} ${y}` })),
+        { value: 'q1', label: `Q1 ${y} (Jan–Mar)` },
+        { value: 'q2', label: `Q2 ${y} (Apr–Jun)` },
+        { value: 'q3', label: `Q3 ${y} (Jul–Sep)` },
+        { value: 'q4', label: `Q4 ${y} (Oct–Dec)` },
       ],
     },
-    {
-      group: 'Year',
-      items: [
-        { value: 'this-year', label: 'This year' },
-        { value: 'last-year', label: 'Last year' },
-      ],
-    },
-    { group: 'Other', items: [{ value: 'custom', label: 'Custom range' }] },
+    { group: 'Year', items: [{ value: 'this-year', label: `This year (${y})` }, { value: 'last-year', label: `Last year (${y - 1})` }] },
+    { group: 'Other', items: [{ value: 'custom', label: 'Custom dates' }] },
   ]
 }
 
-const after = (date: string, limit: string) => dayjs(date).isAfter(dayjs(limit), 'day')
-const before = (date: string, limit: string) => dayjs(date).isBefore(dayjs(limit), 'day')
-const inRange = (date: string, from: string, to: string) => !before(date, from) && !after(date, to)
-
-// a report cannot look into the future, so a period that has not ended yet stops at today
-export const effectiveTo = (to: string) => {
-  const today = dayjs().format(FMT)
-  return after(to, today) ? today : to
-}
-
+/** The end date, never later than today (a period that has not finished yet runs up to today). */
+export const effectiveTo = (to: string) => (dayjs(to).isAfter(dayjs(), 'day') ? dayjs().format(FMT) : to)
+/** A date as "Mar 31, 2026". */
 export const dateText = (d: string) => dayjs(d).format('MMM D, YYYY')
-
+/** A period as "Jan 1, 2026 – Mar 31, 2026". */
 export const rangeText = (r: Range) => `${dateText(r.from)} – ${dateText(r.to)}`
 
-/* ---------- SAMPLE ONLY: built from the sample loans, payments and ledger, so every figure matches the other pages ---------- */
-
-const sum = <T>(list: T[], f: (x: T) => number) => list.reduce((s, x) => s + f(x), 0)
-const percent = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
-
-// one loan as it stood on a date
-type LoanAt = {
-  loan: Loan
-  principal: number
-  interest: number
-  penalty: number
-  outstanding: number
-  overdueDays: number
-  overdueAmount: number
-  classification: NplClass
-  isNpl: boolean
-  state: 'ACTIVE' | 'OVERDUE' | 'CLOSED'
+/** Whether a period starts on the 1st and ends on the last day of a month, and how many months it covers. */
+function wholeMonths(r: Range): number | null {
+  const from = dayjs(r.from)
+  const to = dayjs(r.to)
+  if (from.date() !== 1 || !to.isSame(to.endOf('month'), 'day')) return null
+  return to.diff(from, 'month') + 1
 }
 
-// the same rules as viewOf(), but only the payments and penalties up to that date count
-function loanAt(loan: Loan, asOf: string): LoanAt | null {
-  if (after(loan.disbursed, asOf)) return null
-
-  const allocations = SAMPLE_PAYMENTS.filter((p) => p.loanId === loan.id && !after(p.date, asOf)).flatMap((p) => p.allocations)
-  const penalties = SAMPLE_PENALTIES.filter((p) => p.loanId === loan.id && !after(p.date, asOf))
-
-  let principal = 0
-  let interest = 0
-  let penalty = 0
-  let overdueDays = 0
-  let overdueAmount = 0
-
-  plannedInstallments(loan).forEach((row) => {
-    const mine = allocations.filter((a) => a.installmentNo === row.installmentNo)
-    const penaltyDue = sum(penalties.filter((p) => p.installmentNo === row.installmentNo), (p) => p.amount)
-    const p = row.principalDue - sum(mine, (a) => a.principal)
-    const i = row.interestDue - sum(mine, (a) => a.interest)
-    const pen = penaltyDue - sum(mine, (a) => a.penalty)
-    const out = p + i + pen
-
-    principal += p
-    interest += i
-    penalty += pen
-
-    const late = dayjs(asOf).diff(dayjs(row.dueDate), 'day')
-    if (out > 0 && late > 0) {
-      overdueDays = Math.max(overdueDays, late)
-      overdueAmount += out
-    }
-  })
-
-  const outstanding = principal + interest + penalty
-  return {
-    loan,
-    principal,
-    interest,
-    penalty,
-    outstanding,
-    overdueDays,
-    overdueAmount,
-    classification: classify(overdueDays),
-    isNpl: overdueDays >= 90, // the API marks a loan NPL from 90 days
-    state: outstanding <= 0 ? 'CLOSED' : overdueDays > 0 ? 'OVERDUE' : 'ACTIVE',
+/** The period just before: the previous month, quarter or year, or the same number of days back for other dates. */
+export function previousRange(r: Range): Range {
+  const months = wholeMonths(r)
+  if (months) {
+    const from = dayjs(r.from).subtract(months, 'month')
+    return { from: from.format(FMT), to: from.add(months - 1, 'month').endOf('month').format(FMT) }
   }
+  const days = dayjs(r.to).diff(dayjs(r.from), 'day') + 1
+  return { from: dayjs(r.from).subtract(days, 'day').format(FMT), to: dayjs(r.from).subtract(1, 'day').format(FMT) }
 }
 
-const positions = (asOf: string) => LOANS.map((l) => loanAt(l, asOf)).filter((x): x is LoanAt => x !== null)
+/** A short name for a period: "2026", "Q4 2026", "Dec 2026", or the dates. */
+export function periodLabel(r: Range): string {
+  const months = wholeMonths(r)
+  const from = dayjs(r.from)
+  if (months === 12 && from.month() === 0) return String(from.year())
+  if (months === 3 && from.month() % 3 === 0) return `Q${from.month() / 3 + 1} ${from.year()}`
+  if (months === 1) return from.format('MMM YYYY')
+  return rangeText(r)
+}
 
-/* ---------- portfolio summary ---------- */
+// #endregion
 
+// #region Trial balance from the ledger
+
+/** The trial balance from the posted ledger entries: from null means everything up to the end date. */
+export function trialFromLedger(transactions: GlTransaction[], accounts: Account[], from: string | null, to: string): TrialBalanceReport {
+  const byCode = new Map(accounts.map((a) => [a.accountCode, a]))
+  const rows = new Map<string, TrialBalanceRow>()
+  transactions
+    .filter((t) => t.status === 'POSTED' && t.date)
+    .filter((t) => {
+      const day = dayjs(t.date).format(FMT)
+      return day <= to && (from === null || day >= from)
+    })
+    .flatMap((t) => t.entries)
+    .forEach((e) => {
+      const account = byCode.get(e.accountCode)
+      const row = rows.get(e.accountCode) ?? {
+        id: account?.id ?? 0,
+        accountCode: e.accountCode,
+        accountName: account?.accountName ?? e.accountName,
+        accountType: account?.accountTypeName ?? 'ASSET',
+        totalDebit: 0,
+        totalCredit: 0,
+        netBalance: 0,
+      }
+      if (e.entryType === 'DEBIT') row.totalDebit += e.amount
+      else row.totalCredit += e.amount
+      row.netBalance = row.totalDebit - row.totalCredit
+      rows.set(e.accountCode, row)
+    })
+  const accountBalances = [...rows.values()].sort((a, b) => a.accountCode.localeCompare(b.accountCode))
+  const totalDebit = accountBalances.reduce((sum, r) => sum + r.totalDebit, 0)
+  const totalCredit = accountBalances.reduce((sum, r) => sum + r.totalCredit, 0)
+  return { accountBalances, totalDebit, totalCredit, balanced: Math.abs(totalDebit - totalCredit) < 0.01 }
+}
+
+// #endregion
+
+// #region Report shapes (as the API returns them)
+
+/** GET /api/reports/portfolio-summary. */
 export type PortfolioSummary = {
   totalLoans: number
   loansByStatus: Record<string, number>
@@ -245,71 +251,15 @@ export type PortfolioSummary = {
   portfolioAtRiskAmount: number
   portfolioAtRiskRatioPercent: number
   totalWrittenOffAmount: number
-  /** collection efficiency of the same period, for the health card */
-  efficiencyPercent: number
-  /** what happened between the two dates, this part is not in the API report */
-  activity: {
-    disbursedCount: number
-    disbursedAmount: number
-    collectedCount: number
-    collectedAmount: number
-    writtenOffCount: number
-    writtenOffAmount: number
-  }
 }
 
-function portfolioFor(range: Range): PortfolioSummary {
-  const asOf = effectiveTo(range.to)
-  const at = positions(asOf)
-  const active = at.filter((l) => l.state !== 'CLOSED')
-  const closed = at.filter((l) => l.state === 'CLOSED')
-  const npl = active.filter((l) => l.isNpl)
-  const overdue = active.filter((l) => l.overdueDays > 0)
-  const written = SAMPLE_WRITE_OFFS.filter((w) => !after(w.date, asOf))
-
-  const outstanding = sum(active, (l) => l.outstanding)
-  const nplOutstanding = sum(npl, (l) => l.outstanding)
-  const overdueOutstanding = sum(overdue, (l) => l.outstanding)
-
-  const disbursed = LOANS.filter((l) => inRange(l.disbursed, range.from, asOf))
-  const payments = SAMPLE_PAYMENTS.filter((p) => inRange(p.date, range.from, asOf))
-  const writtenInPeriod = SAMPLE_WRITE_OFFS.filter((w) => inRange(w.date, range.from, asOf))
-
-  return {
-    totalLoans: at.length + written.length,
-    loansByStatus: { ACTIVE: active.length, CLOSED: closed.length, WRITTEN_OFF: written.length },
-    activeLoanCount: active.length,
-    closedLoanCount: closed.length,
-    writtenOffLoanCount: written.length,
-    nplLoanCount: npl.length,
-    totalPrincipalDisbursed: sum(at, (l) => l.loan.principal),
-    totalOutstandingPrincipal: sum(active, (l) => l.principal),
-    totalOutstandingInterest: sum(active, (l) => l.interest),
-    totalOutstandingPenalty: sum(active, (l) => l.penalty),
-    totalOutstanding: outstanding,
-    nplOutstandingAmount: nplOutstanding,
-    nplRatioPercent: percent(nplOutstanding, outstanding),
-    portfolioAtRiskAmount: overdueOutstanding,
-    portfolioAtRiskRatioPercent: percent(overdueOutstanding, outstanding),
-    totalWrittenOffAmount: sum(written, (w) => w.amount),
-    efficiencyPercent: efficiencyFor(range).efficiencyPercent,
-    activity: {
-      disbursedCount: disbursed.length,
-      disbursedAmount: sum(disbursed, (l) => l.principal),
-      collectedCount: payments.length,
-      collectedAmount: sum(payments, (p) => p.amount),
-      writtenOffCount: writtenInPeriod.length,
-      writtenOffAmount: sum(writtenInPeriod, (w) => w.amount),
-    },
-  }
-}
-
-/* ---------- NPL classification ---------- */
-
+/** The NPL classes, from best to worst. */
 export const NPL_CLASSES: NplClass[] = ['CURRENT', 'WATCH', 'SUBSTANDARD', 'DOUBTFUL', 'LOSS']
 
+/** One NPL class and its loans. */
 export type NplBucket = { classification: NplClass; loanCount: number; outstandingAmount: number }
 
+/** GET /api/reports/npl. */
 export type NplReport = {
   buckets: NplBucket[]
   totalLoanCount: number
@@ -319,78 +269,26 @@ export type NplReport = {
   nplRatioPercent: number
 }
 
-function nplFor(range: Range): NplReport {
-  const active = positions(effectiveTo(range.to)).filter((l) => l.state !== 'CLOSED')
-  const npl = active.filter((l) => l.isNpl)
-  const total = sum(active, (l) => l.outstanding)
-
-  return {
-    buckets: NPL_CLASSES.map((c) => {
-      const list = active.filter((l) => l.classification === c)
-      return { classification: c, loanCount: list.length, outstandingAmount: sum(list, (l) => l.outstanding) }
-    }),
-    totalLoanCount: active.length,
-    totalOutstandingAmount: total,
-    nplLoanCount: npl.length,
-    nplOutstandingAmount: sum(npl, (l) => l.outstanding),
-    nplRatioPercent: percent(sum(npl, (l) => l.outstanding), total),
-  }
-}
-
-/* ---------- collections aging ---------- */
-
+/** One overdue loan in an aging bucket (the API sends only ids; the names come from the loans list). */
 export type AgingLoan = { id: number; loanNo: string; borrower: string; overdueDays: number; outstanding: number }
 
+/** One aging bucket. */
 export type AgingBucket = {
   bucketLabel: string
   loanCount: number
   outstandingAmount: number
   loanIds: number[]
-  /** the API only returns loanIds, the names are joined from the loans later */
   loans: AgingLoan[]
 }
 
+/** GET /api/reports/collections-aging. */
 export type AgingReport = {
   buckets: AgingBucket[]
   totalOverdueLoanCount: number
   totalOverdueAmount: number
 }
 
-// 90+ starts at 90 days, the same point where a loan becomes NPL
-const AGING_RULES: { label: string; test: (days: number) => boolean }[] = [
-  { label: '1-30 days', test: (d) => d >= 1 && d <= 30 },
-  { label: '31-60 days', test: (d) => d >= 31 && d <= 60 },
-  { label: '61-90 days', test: (d) => d >= 61 && d < 90 },
-  { label: '90+ days', test: (d) => d >= 90 },
-]
-
-function agingFor(range: Range): AgingReport {
-  const overdue = positions(effectiveTo(range.to)).filter((l) => l.state !== 'CLOSED' && l.overdueDays > 0)
-
-  return {
-    buckets: AGING_RULES.map((rule) => {
-      const list = overdue.filter((l) => rule.test(l.overdueDays))
-      return {
-        bucketLabel: rule.label,
-        loanCount: list.length,
-        outstandingAmount: sum(list, (l) => l.outstanding),
-        loanIds: list.map((l) => l.loan.id),
-        loans: list.map((l) => ({
-          id: l.loan.id,
-          loanNo: l.loan.loanNo,
-          borrower: l.loan.applicantName,
-          overdueDays: l.overdueDays,
-          outstanding: l.outstanding,
-        })),
-      }
-    }),
-    totalOverdueLoanCount: overdue.length,
-    totalOverdueAmount: sum(overdue, (l) => l.outstanding),
-  }
-}
-
-/* ---------- collection efficiency ---------- */
-
+/** GET /api/reports/collection-efficiency. */
 export type EfficiencyReport = {
   totalExpected: number
   totalCollected: number
@@ -399,46 +297,7 @@ export type EfficiencyReport = {
   dueInstallments: number
 }
 
-// expected = installments that fell due in the period, collected = how much of them was paid by the end date
-function efficiencyFor(range: Range): EfficiencyReport {
-  const to = effectiveTo(range.to)
-  let expected = 0
-  let collected = 0
-  let paidCount = 0
-  let dueCount = 0
-
-  LOANS.forEach((loan) => {
-    const allocations = SAMPLE_PAYMENTS.filter((p) => p.loanId === loan.id && !after(p.date, to)).flatMap((p) => p.allocations)
-    const penalties = SAMPLE_PENALTIES.filter((p) => p.loanId === loan.id && !after(p.date, to))
-
-    plannedInstallments(loan)
-      .filter((row) => inRange(row.dueDate, range.from, to))
-      .forEach((row) => {
-        const paid = sum(
-          allocations.filter((a) => a.installmentNo === row.installmentNo),
-          (a) => a.penalty + a.interest + a.principal,
-        )
-        const penaltyDue = sum(penalties.filter((p) => p.installmentNo === row.installmentNo), (p) => p.amount)
-        const due = row.principalDue + row.interestDue + penaltyDue
-
-        expected += due
-        collected += Math.min(paid, due)
-        dueCount += 1
-        if (paid >= due) paidCount += 1
-      })
-  })
-
-  return {
-    totalExpected: expected,
-    totalCollected: collected,
-    efficiencyPercent: Math.round(percent(collected, expected) * 100) / 100,
-    paidInstallments: paidCount,
-    dueInstallments: dueCount,
-  }
-}
-
-/* ---------- GL trial balance ---------- */
-
+/** GET /api/reports/gl-trial-balance. */
 export type TrialBalanceReport = {
   accountBalances: TrialBalanceRow[]
   totalDebit: number
@@ -446,47 +305,116 @@ export type TrialBalanceReport = {
   balanced: boolean
 }
 
-function trialFor(range: Range): TrialBalanceReport {
-  const to = effectiveTo(range.to)
-  const rows = trialBalanceFor(SAMPLE_GL_TRANSACTIONS.filter((t) => inRange(t.date, range.from, to))).sort((a, b) =>
-    a.accountCode.localeCompare(b.accountCode),
-  )
-  const totalDebit = sum(rows, (r) => r.totalDebit)
-  const totalCredit = sum(rows, (r) => r.totalCredit)
-  return { accountBalances: rows, totalDebit, totalCredit, balanced: totalDebit === totalCredit }
+/** One account line on a financial statement (the amount is positive on its normal side). */
+export type StatementLine = { accountCode: string; accountName: string; amount: number }
+
+/** The income statement: income minus expenses. */
+export type IncomeStatement = {
+  income: StatementLine[]
+  expenses: StatementLine[]
+  totalIncome: number
+  totalExpenses: number
+  /** income minus expenses; below zero is a loss */
+  netProfit: number
 }
 
-/* ---------- generate ---------- */
+/** The balance sheet: assets against liabilities, equity and the profit not yet closed into equity. */
+export type BalanceSheet = {
+  assets: StatementLine[]
+  liabilities: StatementLine[]
+  equity: StatementLine[]
+  totalAssets: number
+  totalLiabilities: number
+  totalEquity: number
+  /** profit to date (income minus expenses), shown under equity until the books are closed */
+  currentProfit: number
+  /** the other side of the accounts' opening balances, until the backend posts them as an opening journal */
+  openingEquity: number
+  totalLiabilitiesAndEquity: number
+  balanced: boolean
+}
 
+/** One loaded report, ready for its view. */
 export type Generated =
   | { key: 'portfolio'; data: PortfolioSummary }
   | { key: 'npl'; data: NplReport }
   | { key: 'aging'; data: AgingReport }
   | { key: 'efficiency'; data: EfficiencyReport }
   | { key: 'trial'; data: TrialBalanceReport }
+  | { key: 'income'; data: IncomeStatement }
+  | { key: 'balance'; data: BalanceSheet }
 
-// TODO: GET the report endpoint of that report. None of them takes a date yet, so the backend needs
-//       from/to (or asOf) query parameters before the period can be applied there.
-export function buildReport(key: ReportKey, range: Range): Generated {
-  switch (key) {
-    case 'portfolio':
-      return { key, data: portfolioFor(range) }
-    case 'npl':
-      return { key, data: nplFor(range) }
-    case 'aging':
-      return { key, data: agingFor(range) }
-    case 'efficiency':
-      return { key, data: efficiencyFor(range) }
-    default:
-      return { key: 'trial', data: trialFor(range) }
+// #endregion
+
+// #region Financial statements (regrouped from the trial balance)
+
+/** Adds up a list of amounts. */
+const total = (lines: StatementLine[]) => lines.reduce((s, l) => s + l.amount, 0)
+
+/** The accounts of one type, each positive on its normal side (debit for assets and expenses, credit for the rest). */
+function linesOf(t: TrialBalanceReport, type: TrialBalanceRow['accountType']): StatementLine[] {
+  const debitSide = type === 'ASSET' || type === 'EXPENSE'
+  return t.accountBalances
+    .filter((r) => r.accountType === type)
+    .map((r) => ({ accountCode: r.accountCode, accountName: r.accountName, amount: debitSide ? r.netBalance : -r.netBalance }))
+    .filter((l) => Math.abs(l.amount) >= 0.005)
+}
+
+/** The income statement worked out from the trial balance. */
+export function incomeStatementFrom(t: TrialBalanceReport): IncomeStatement {
+  const income = linesOf(t, 'INCOME')
+  const expenses = linesOf(t, 'EXPENSE')
+  return { income, expenses, totalIncome: total(income), totalExpenses: total(expenses), netProfit: total(income) - total(expenses) }
+}
+
+/** The balance sheet worked out from the trial balance, plus each account's opening balance (the money it held
+ *  before the system started). Opening balances count on the account's normal side and are matched by an
+ *  "Opening balance equity" line, so the sheet still balances. Income and expense openings are left out. */
+export function balanceSheetFrom(t: TrialBalanceReport, accounts: Account[] = []): BalanceSheet {
+  const withOpenings = (type: TrialBalanceRow['accountType']) => {
+    const lines = new Map(linesOf(t, type).map((l) => [l.accountCode, { ...l }]))
+    accounts
+      .filter((a) => a.accountTypeName === type && Math.abs(a.openingBalance) >= 0.005)
+      .forEach((a) => {
+        const line = lines.get(a.accountCode) ?? { accountCode: a.accountCode, accountName: a.accountName, amount: 0 }
+        line.amount += a.openingBalance
+        lines.set(a.accountCode, line)
+      })
+    return [...lines.values()].filter((l) => Math.abs(l.amount) >= 0.005).sort((a, b) => a.accountCode.localeCompare(b.accountCode))
+  }
+  const openingOf = (type: TrialBalanceRow['accountType']) =>
+    accounts.filter((a) => a.accountTypeName === type).reduce((sum, a) => sum + a.openingBalance, 0)
+
+  const assets = withOpenings('ASSET')
+  const liabilities = withOpenings('LIABILITY')
+  const equity = withOpenings('EQUITY')
+  const currentProfit = incomeStatementFrom(t).netProfit
+  const openingEquity = openingOf('ASSET') - openingOf('LIABILITY') - openingOf('EQUITY')
+  const totalAssets = total(assets)
+  const totalLiabilitiesAndEquity = total(liabilities) + total(equity) + openingEquity + currentProfit
+  return {
+    assets,
+    liabilities,
+    equity,
+    totalAssets,
+    totalLiabilities: total(liabilities),
+    totalEquity: total(equity),
+    currentProfit,
+    openingEquity,
+    totalLiabilitiesAndEquity,
+    balanced: Math.abs(totalAssets - totalLiabilitiesAndEquity) < 0.01,
   }
 }
 
-/* ---------- CSV export of a generated report ---------- */
+// #endregion
 
-export function csvFor(g: Generated, range: Range): { fileName: string; rows: (string | number)[][] } {
-  const stamp = `${range.from}-to-${effectiveTo(range.to)}`
+// #region CSV download
 
+/** A share as a percentage (0 when there is nothing to share). */
+const percent = (part: number, whole: number) => (whole > 0 ? (part / whole) * 100 : 0)
+
+/** The CSV rows of a loaded report; stamp is the date it was taken (YYYY-MM-DD). */
+export function csvFor(g: Generated, stamp: string): { fileName: string; rows: (string | number)[][] } {
   switch (g.key) {
     case 'portfolio': {
       const p = g.data
@@ -509,11 +437,6 @@ export function csvFor(g: Generated, range: Range): { fileName: string; rows: (s
           ['Portfolio at risk', p.portfolioAtRiskAmount],
           ['Portfolio at risk %', p.portfolioAtRiskRatioPercent.toFixed(2)],
           ['Total written off', p.totalWrittenOffAmount],
-          ['Disbursed in period (amount)', p.activity.disbursedAmount],
-          ['Disbursed in period (loans)', p.activity.disbursedCount],
-          ['Collected in period (amount)', p.activity.collectedAmount],
-          ['Collected in period (payments)', p.activity.collectedCount],
-          ['Written off in period', p.activity.writtenOffAmount],
         ],
       }
     }
@@ -523,7 +446,7 @@ export function csvFor(g: Generated, range: Range): { fileName: string; rows: (s
         rows: [
           ['Class', 'Loans', 'Outstanding', 'Share of outstanding %'],
           ...g.data.buckets.map((b) => [
-            NPL_STYLE[b.classification].label,
+            NPL_STYLE[b.classification]?.label ?? b.classification,
             b.loanCount,
             b.outstandingAmount,
             percent(b.outstandingAmount, g.data.totalOutstandingAmount).toFixed(1),
@@ -552,6 +475,37 @@ export function csvFor(g: Generated, range: Range): { fileName: string; rows: (s
           ['Due installments', g.data.dueInstallments],
         ],
       }
+    case 'income': {
+      const r = g.data
+      return {
+        fileName: `income-statement-${stamp}.csv`,
+        rows: [
+          ['Section', 'Account code', 'Account name', 'Amount'],
+          ...r.income.map((l) => ['Income', l.accountCode, l.accountName, l.amount]),
+          ['Total income', '', '', r.totalIncome],
+          ...r.expenses.map((l) => ['Expenses', l.accountCode, l.accountName, l.amount]),
+          ['Total expenses', '', '', r.totalExpenses],
+          [r.netProfit < 0 ? 'Net loss' : 'Net profit', '', '', r.netProfit],
+        ],
+      }
+    }
+    case 'balance': {
+      const r = g.data
+      return {
+        fileName: `balance-sheet-${stamp}.csv`,
+        rows: [
+          ['Section', 'Account code', 'Account name', 'Amount'],
+          ...r.assets.map((l) => ['Assets', l.accountCode, l.accountName, l.amount]),
+          ['Total assets', '', '', r.totalAssets],
+          ...r.liabilities.map((l) => ['Liabilities', l.accountCode, l.accountName, l.amount]),
+          ['Total liabilities', '', '', r.totalLiabilities],
+          ...r.equity.map((l) => ['Equity', l.accountCode, l.accountName, l.amount]),
+          ['Opening balance equity', '', '', r.openingEquity],
+          ['Profit to date', '', '', r.currentProfit],
+          ['Total liabilities and equity', '', '', r.totalLiabilitiesAndEquity],
+        ],
+      }
+    }
     default:
       return {
         fileName: `gl-trial-balance-${stamp}.csv`,
@@ -563,3 +517,5 @@ export function csvFor(g: Generated, range: Range): { fileName: string; rows: (s
       }
   }
 }
+
+// #endregion
