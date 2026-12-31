@@ -1,3 +1,21 @@
+/**
+ * ==========================================================================================
+ *  CONTRACT REVIEW DIALOG: check a loan contract before it is sent, then send, print or download it
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link ContractReviewDialog}: opens for one application with its real contract ({@link contractOf})
+ *   2. {@link ContractPaper}: shows the wording with the borrower's values filled in ({@link valuesFor})
+ *   3. While unsent, the wording can be edited ({@link ContractEditor}) or replaced by an uploaded file
+ *   4. Send emails it to the borrower; Print and Download make the paper copy ({@link printContract},
+ *      {@link downloadContractPdf})
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { AppIcon } from '../../components/appIcon'
 import { useState, type ReactNode } from 'react'
 import { Alert, Badge, Button, Checkbox, FileInput, Modal, Text } from '@mantine/core'
@@ -20,6 +38,9 @@ import { useCompanyName } from '../../api/companyProfile'
 import { downloadContractPdf } from './contractPdf'
 import { notifications } from '@mantine/notifications'
 
+// #region Pieces of the contract paper
+
+/** What the review window needs. */
 type Props = {
   opened: boolean
   application: LoanApplication | null
@@ -40,6 +61,7 @@ type Props = {
   onResetEdit: () => void
 }
 
+/** One numbered clause. */
 function Clause({ no, title, children }: { no: number; title: string; children: ReactNode }) {
   return (
     <section className="mt-5">
@@ -51,7 +73,7 @@ function Clause({ no, title, children }: { no: number; title: string; children: 
   )
 }
 
-// **word** shows bold
+/** Clause text where **word** shows bold. */
 function Rich({ text }: { text: string }) {
   return (
     <>
@@ -66,6 +88,7 @@ function Rich({ text }: { text: string }) {
   )
 }
 
+/** One label and value line. */
 function Row({ label, value }: { label: string; value: string }) {
   return (
     <div className="flex justify-between gap-4 border-b border-gray-100 py-2 text-sm">
@@ -77,6 +100,7 @@ function Row({ label, value }: { label: string; value: string }) {
 
 /* ---------- the contract as the borrower will see it, used by the review and the live preview ---------- */
 
+/** What the contract paper needs. */
 type PaperProps = {
   content: ContractContent
   values: Record<string, string>
@@ -84,6 +108,7 @@ type PaperProps = {
   dateText: string
 }
 
+/** The contract as it will print, with the real values filled in. */
 function ContractPaper({ content, values, contractNo, dateText }: PaperProps) {
   const fill = (text: string) => fillPlaceholders(text, values)
 
@@ -116,11 +141,17 @@ function ContractPaper({ content, values, contractNo, dateText }: PaperProps) {
   )
 }
 
+/** A separate copy of the wording, so edits never change the original. */
 const copy = (c: ContractContent): ContractContent => ({
   title: c.title,
   clauses: c.clauses.map((x) => ({ ...x })),
 })
 
+// #endregion
+
+// #region Review window
+
+/** Shows the contract, lets it be edited or replaced while unsent, then sends, prints or downloads it. */
 export function ContractReviewDialog({
   opened,
   application: a,
@@ -146,7 +177,7 @@ export function ContractReviewDialog({
 
   if (!a) return <Modal opened={false} onClose={onClose} />
 
-  // the real contract and its final terms (sample screens fall back to the sample contract)
+  // the real contract and its final terms (null when none was generated)
   const contract = contractOf(a)
   // the terms written on the contract (fall back to the application's when the contract has none)
   const terms = withContractTerms(a)
@@ -470,3 +501,5 @@ export function ContractReviewDialog({
     </Modal>
   )
 }
+
+// #endregion

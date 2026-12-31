@@ -1,4 +1,20 @@
-// field names follow the API: GET /api/security/settings
+/**
+ * ==========================================================================================
+ *  SECURITY DATA: the shape of the security rules the server holds
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link SecuritySettings}: the rules, as GET /api/security/settings sends them (read in src/api/security.ts)
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
+// #region Security rules
+
+/** The password, session and code rules (field names follow the API). */
 export type SecuritySettings = {
   minPasswordLength: number
   idleTimeoutMinutes: number
@@ -6,18 +22,4 @@ export type SecuritySettings = {
   otpExpiryMinutes: number
 }
 
-// SAMPLE ONLY: replaced by GET /api/security/settings later
-export const SAMPLE_SETTINGS: SecuritySettings = {
-  minPasswordLength: 8,
-  idleTimeoutMinutes: 30,
-  absoluteTimeoutHours: 12,
-  otpExpiryMinutes: 5,
-}
-
-// our own limits, the API does not set any
-export const LIMITS = {
-  minPasswordLength: { min: 8, max: 32 },
-  idleTimeoutMinutes: { min: 5, max: 120 },
-  absoluteTimeoutHours: { min: 1, max: 24 },
-  otpExpiryMinutes: { min: 1, max: 15 },
-}
+// #endregion

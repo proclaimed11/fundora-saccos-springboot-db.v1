@@ -791,7 +791,6 @@ export function ContractsPage() {
         const n = noteFor(a, a.stage)
         return (
           <Text size="sm" fw={n.late ? 500 : 400} c={n.late ? 'orange.7' : undefined}>
-            {n.late && <AppIcon name="triangle-alert" className="mr-1" />}
             {n.text}
           </Text>
         )

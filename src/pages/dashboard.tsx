@@ -213,7 +213,7 @@ export function Dashboard() {
     color: AGING_COLORS[Math.min(i, AGING_COLORS.length - 1)],
   }))
 
-  // overdue loans to follow up, opened on the loan's profile (collection cases are still sample data)
+  // overdue loans to follow up, opened on the loan's profile
   const overdueCollectionsQueue: Queue[] = views
     .filter((loan) => loan.state === 'OVERDUE' && loan.overdueAmount > 0)
     .map((loan) => ({

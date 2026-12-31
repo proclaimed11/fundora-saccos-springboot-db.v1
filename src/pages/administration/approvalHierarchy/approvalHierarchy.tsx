@@ -38,8 +38,6 @@ import { DashboardLayout } from '../../../components/layout/dashboardLayout'
 import { ContractConfirmDialog } from '../../loans/contractDialogs'
 import { HierarchyDialog, LevelDialog, type LevelInput } from './approvalHierarchyDialogs'
 import {
-  SAMPLE_HIERARCHIES,
-  SAMPLE_LEVELS,
   type ApprovalHierarchy,
   type ApprovalLevel,
 } from './approvalHierarchyData'
@@ -104,12 +102,6 @@ function HierarchyBadges({ h }: { h: ApprovalHierarchy }) {
           System
         </Badge>
       )}
-      {/* negative id = a real row from approval_hierarchy, the others are still samples */}
-      {h.id < 0 && (
-        <Badge variant="light" color="teal" radius="sm" size="sm">
-          Saved
-        </Badge>
-      )}
       {/* is_default = the hierarchy in use; the System Hierarchy is the fallback when no other is chosen */}
       {h.isDefault ? (
         <Badge variant="light" color="brand" radius="sm" size="sm">
@@ -152,16 +144,12 @@ function UsedFor() {
 
 /** Lists the hierarchies and the levels of the selected one, with every action on them. */
 export function ApprovalHierarchyPage() {
-  // UI only: changes made in this session, nothing is saved yet
-  const [sampleHierarchies, setHierarchies] = useState<ApprovalHierarchy[]>(SAMPLE_HIERARCHIES)
-  // real rows from approval_hierarchy, listed after the samples. Their local id is the server id made
-  // negative, so they never share an id (or the sample levels) with a sample hierarchy
+  // the rows from approval_hierarchy. Their local id is the server id made negative (0 means "none picked")
   const serverHierarchiesQuery = useServerHierarchies()
   const serverHierarchies = serverHierarchiesQuery.data
   const hierarchies: ApprovalHierarchy[] = useMemo(
     () =>
       [
-        ...sampleHierarchies,
         ...(serverHierarchies ?? []).map((h) => ({
           id: -h.id,
           name: h.name,
@@ -170,15 +158,14 @@ export function ApprovalHierarchyPage() {
           created: h.createdAt ? h.createdAt.slice(0, 10) : '',
         })),
       ].sort((a, b) => Number(isSystem(b)) - Number(isSystem(a))), // the System Hierarchy is listed first
-    [sampleHierarchies, serverHierarchies],
+    [serverHierarchies],
   )
-  const [sampleLevels, setLevels] = useState<ApprovalLevel[]>(SAMPLE_LEVELS)
   // the real levels of every saved hierarchy, with negative ids like the hierarchies above
   const serverLevels = useServerLevels((serverHierarchiesQuery.data ?? []).map((h) => h.id))
   // kept stable so an open level dialog is not reset on every render
   const levels: ApprovalLevel[] = useMemo(
-    () => [...sampleLevels, ...serverLevels.map((l) => ({ ...l, id: -l.id, hierarchyId: -l.hierarchyId }))],
-    [sampleLevels, serverLevels],
+    () => serverLevels.map((l) => ({ ...l, id: -l.id, hierarchyId: -l.hierarchyId })),
+    [serverLevels],
   )
   // 0 = nothing picked yet, the default hierarchy is shown
   const [selectedId, setSelectedId] = useState<number>(0)
@@ -232,20 +219,17 @@ export function ApprovalHierarchyPage() {
 
   const dialogLevel = dialog && 'id' in dialog ? levels.find((l) => l.id === dialog.id) : undefined
 
-  // on-screen changes are for the sample hierarchies only; on a saved one, only adding a level is connected so far
-  const saveLevels = (next: ApprovalLevel[]) => {
-    if (isSystem(selected)) {
-      notify({ color: 'blue', text: 'The System Hierarchy is read-only. Nothing was changed.' })
-      setDialog(null)
-      return false
-    }
-    if (selected.id < 0) {
-      notify({ color: 'blue', text: 'Only adding levels is connected for saved hierarchies so far.' })
-      setDialog(null)
-      return false
-    }
-    setLevels((all) => [...all.filter((l) => l.hierarchyId !== selected.id), ...next])
-    return true
+  // editing, reordering and removing levels on a saved hierarchy are not connected yet; only adding a level is
+  // the new list is not used until editing levels is connected; the callers already build it
+  const saveLevels: (next: ApprovalLevel[]) => boolean = () => {
+    notify({
+      color: 'blue',
+      text: isSystem(selected)
+        ? 'The System Hierarchy is read-only. Nothing was changed.'
+        : 'Only adding levels is connected for saved hierarchies so far. Nothing was changed.',
+    })
+    setDialog(null)
+    return false
   }
 
   const renumber = (list: ApprovalLevel[]) => list.map((l, i) => ({ ...l, levelNo: i + 1 }))
@@ -276,11 +260,7 @@ export function ApprovalHierarchyPage() {
   // PUT /api/approval-hierarchys/{id} { name }; an error is shown in the dialog
   const renameHierarchy = async (name: string) => {
     if (readOnly()) return
-    if (selected.id >= 0) {
-      setHierarchies((list) => list.map((h) => (h.id === selected.id ? { ...h, name } : h)))
-    } else {
-      await updateHierarchy(-selected.id, { name })
-    }
+    await updateHierarchy(-selected.id, { name })
     notify({ color: 'green', text: `The hierarchy was renamed to ${name}.` })
     setDialog(null)
   }
@@ -291,10 +271,6 @@ export function ApprovalHierarchyPage() {
   const makeDefault = async () => {
     setDialog(null)
     if (defaultBlock || switching) return
-    if (selected.id >= 0) {
-      setHierarchies((list) => list.map((h) => ({ ...h, isDefault: h.id === selected.id })))
-      return
-    }
     const target = selected
     const levelCount = chain.length
     setSwitching(true)
@@ -322,10 +298,6 @@ export function ApprovalHierarchyPage() {
   const toggleHierarchy = async () => {
     if (readOnly() || switching) return
     const target = selected
-    if (target.id >= 0) {
-      setHierarchies((list) => list.map((h) => (h.id === target.id ? { ...h, isActive: !h.isActive } : h)))
-      return
-    }
     const deactivating = target.isActive
     const inUse = target.isDefault
     setSwitching(true)
@@ -355,12 +327,6 @@ export function ApprovalHierarchyPage() {
     setDialog(null)
     if (deleteBlock || readOnly() || switching) return
     const target = selected
-    if (target.id >= 0) {
-      setHierarchies((list) => list.filter((h) => h.id !== target.id))
-      setLevels((list) => list.filter((l) => l.hierarchyId !== target.id))
-      setSelectedId(0)
-      return
-    }
     setSwitching(true)
     try {
       if (target.isDefault) await fallBackToSystem()
@@ -386,12 +352,7 @@ export function ApprovalHierarchyPage() {
   const addLevel = async (input: LevelInput) => {
     const levelNo = Math.max(0, ...current.map((l) => l.levelNo)) + 1
     if (isSystem(selected)) throw new Error('The System Hierarchy is read-only.')
-    if (selected.id < 0) {
-      await createServerLevel(-selected.id, { levelNo, ...input })
-    } else {
-      const id = Math.max(0, ...levels.map((l) => l.id)) + 1
-      saveLevels([...current, { id, hierarchyId: selected.id, levelNo, isActive: true, ...input }])
-    }
+    await createServerLevel(-selected.id, { levelNo, ...input })
     notify({ color: 'green', text: `Level ${input.levelName} was added to ${selected.name} as level ${levelNo}.` })
     setDialog(null)
   }

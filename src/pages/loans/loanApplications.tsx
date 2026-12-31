@@ -1,3 +1,20 @@
+/**
+ * ==========================================================================================
+ *  LOAN APPLICATIONS PAGE: every loan application, its status and the drafts still being filled in
+ * ==========================================================================================
+ *
+ * How it works, start to end (Ctrl+Click a name to jump to its code):
+ * ------------------------------------------------------------------------
+ *   1. {@link LoanApplications}: loads the applications (GET /api/loan-applications), the applicants and the users
+ *   2. {@link toRow}: turns each server row into a table row with the borrower's and officer's names
+ *   3. The table filters, counts and exports them; Delete selected removes drafts (DELETE /api/loan-applications/{id})
+ *   4. Opening a row continues a draft in the wizard, or opens the application page
+ */
+
+// ==========================================================================================
+//  CODE STARTS HERE
+// ==========================================================================================
+
 import { useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { AppIcon } from '../../components/appIcon'
@@ -18,7 +35,9 @@ import {
   type LoanApplication,
 } from './loanApplicationsData'
 
-// a backend row -> the shape the table and its filters use; names are joined from the applicants and users lists
+// #region Rows
+
+/** A server row in the shape the table and its filters use (names joined from the applicants and users lists). */
 function toRow(d: LoanDraft, applicantName: string, officerName: string): LoanApplication {
   const status: ApplicationStatus =
     d.status in STATUS ? (d.status as ApplicationStatus) : d.finalized ? 'SUBMITTED' : 'DRAFT'
@@ -48,11 +67,13 @@ const statusOptions = (Object.keys(STATUS) as ApplicationStatus[]).map((s) => ({
   label: STATUS[s].label,
 }))
 
+/** The interest method filter choices. */
 const methodOptions = [
   { value: 'FLAT', label: 'Flat' },
   { value: 'REDUCING', label: 'Reducing balance' },
 ]
 
+/** The status badge. */
 function StatusBadge({ status }: { status: ApplicationStatus }) {
   return (
     <Badge variant="light" color={STATUS[status].color} radius="sm" size="sm">
@@ -61,6 +82,11 @@ function StatusBadge({ status }: { status: ApplicationStatus }) {
   )
 }
 
+// #endregion
+
+// #region Page
+
+/** The Loan Applications page. */
 export function LoanApplications() {
   const navigate = useNavigate()
   // GET /api/loan-applications: unfinished drafts saved by the wizard ("Save draft and exit" or any step)
@@ -274,7 +300,7 @@ export function LoanApplications() {
           confirmBody="The selected loan applications will be deleted. This action cannot be undone."
           onDelete={(rows) => void deleteRows(rows)}
           defaultSort={{ accessor: 'created', direction: 'desc' }}
-          // a draft continues in the wizard; the others open the application page (still sample data for now)
+          // a draft continues in the wizard; the others open the application page
           onRowClick={(row) =>
             navigate(
               row.status === 'DRAFT'
@@ -291,3 +317,5 @@ export function LoanApplications() {
     </DashboardLayout>
   )
 }
+
+// #endregion

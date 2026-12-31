@@ -19,7 +19,6 @@
 import dayjs from 'dayjs'
 import { formatTzs } from '../../utils/format'
 import {
-  contractFor,
   estimateInstallment,
   methodLabel,
   scheduleFor,
@@ -66,9 +65,8 @@ const labelOf = (key: string) => PLACEHOLDERS.find((p) => p.key === key)?.label 
 
 // #region Contract values
 
-/** The application's contract: the real one from GET /api/loan-contracts when the screen loaded it (null = none generated yet), else the sample one (sample screens never set a.contract). */
-export const contractOf = (a: LoanApplication): ContractRow | null =>
-  a.contract !== undefined ? a.contract : contractFor(a)
+/** The application's contract from GET /api/loan-contracts, or null when none was generated or the screen did not load it. */
+export const contractOf = (a: LoanApplication): ContractRow | null => a.contract ?? null
 
 /** The application with the terms written on its contract (finalAmount / finalInterestRate / finalTenure), so the amounts, installment and total match the contract even if they differ from what was requested. */
 export function withContractTerms(a: LoanApplication): LoanApplication {
