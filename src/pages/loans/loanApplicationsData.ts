@@ -10,7 +10,8 @@
  *   3. {@link applicationFromDraft} and {@link contractFromApi}: turn server rows into the page's shapes
  *   4. {@link LoanPayment} and {@link LoanView}: a payment and a disbursed loan with its balances
  *   5. {@link classify} and {@link viewOf}: the loan class from overdue days, and a loan's full view
- *   6. {@link SAMPLE_PAYMENTS} and {@link SAMPLE_GRACE_PERIODS}: sample data kept until the backend builds those features
+ *   6. {@link SAMPLE_PAYMENTS}: sample data kept until the pages that use it are connected
+ *   7. {@link GracePeriod} / {@link graceDaysFor}: a loan's grace period (loaded by src/api/gracePeriods.ts)
  */
 
 // ==========================================================================================
@@ -1057,29 +1058,24 @@ export const SAMPLE_PENALTIES: PenaltyRecord[] = [4, 5, 6].map((n, i) => penalty
 
 // #endregion
 
-// #region SAMPLE ONLY: grace periods, replaced by API data later
+// #region Grace periods (GET /api/grace-periods, read in src/api/gracePeriods.ts)
 
-/** Extra days before a late fee. */
+/** Extra days a loan gets before a late installment is charged a penalty. */
 export type GracePeriod = {
   id: number
   loanId: number
   graceDays: number
-  reason: string
-  grantedBy: string
-  date: string // when it was granted
+  /** the day it was granted (YYYY-MM-DD) */
+  startDate: string
+  /** the day it ends or ended (YYYY-MM-DD) */
+  endDate: string
+  /** as the server sends it: ACTIVE or ENDED */
+  status: string
   active: boolean
 }
 
-/** the extra days a loan gets before a late installment is charged a penalty */
+/** The extra days a loan gets before a late installment is charged a penalty (its active grace period, if any). */
 export const graceDaysFor = (loanId: number, list: GracePeriod[]) =>
   list.find((g) => g.loanId === loanId && g.active)?.graceDays ?? GRACE_DAYS
-
-/** Sample grace periods. */
-export const SAMPLE_GRACE_PERIODS: GracePeriod[] = [
-  // LN-0007 has a late installment, the grace period holds its penalty back
-  { id: 1, loanId: 7, graceDays: 30, reason: 'Salary was paid late this month, the borrower asked for more time', grantedBy: 'Asha Mrema', date: '2026-10-10', active: true },
-  // an old one that already ended
-  { id: 2, loanId: 5, graceDays: 14, reason: 'Hospital bills, agreed a short pause', grantedBy: 'Juma Bakari', date: '2026-07-06', active: false },
-]
 
 // #endregion

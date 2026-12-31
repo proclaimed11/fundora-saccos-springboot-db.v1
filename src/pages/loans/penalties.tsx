@@ -5,9 +5,12 @@
  *
  * How it works, start to end (Ctrl+Click a name to jump to its code):
  * ------------------------------------------------------------------------
- *   1. {@link PenaltiesPage}: loads the penalties, loans and grace periods
- *   2. Tabs show the charged penalties ({@link ChargedRow}), loans due a charge, and grace periods ({@link GraceRow})
- *   3. {@link GraceDialog}: gives a loan extra days before penalties start ({@link effectOf} shows what it changes)
+ *   1. {@link PenaltiesPage}: loads the real loans with their penalties ({@link useLoanViews}) and the grace periods
+ *      ({@link useGracePeriods}), with a skeleton while loading and a retry on error
+ *   2. Tabs show the charged penalties ({@link ChargedRow}), loans due a charge ({@link DueRow}), and grace periods ({@link GraceRow})
+ *   3. Charge / Charge all now: asks the server to charge each loan ({@link accruePenalties}); it never charges an installment twice
+ *   4. {@link GraceDialog}: gives a loan extra days before penalties start ({@link addGracePeriod}; {@link effectOf} shows
+ *      what it changes); End grace period switches one off ({@link endGracePeriod})
  */
 
 // ==========================================================================================
@@ -17,7 +20,6 @@
 import { useMemo, useState } from 'react'
 import { TableTotals, type TableTotal } from '../../components/tableTotals'
 import { useNavigate } from 'react-router-dom'
-import dayjs from 'dayjs'
 import {
   ActionIcon,
   Alert,
@@ -28,7 +30,6 @@ import {
   NumberInput,
   Select,
   Text,
-  Textarea,
 } from '@mantine/core'
 import { notifications } from '@mantine/notifications'
 import { AppIcon } from '../../components/appIcon'
@@ -37,19 +38,10 @@ import { CustomTable, type CustomTableColumn } from '../../components/customTabl
 import { CustomTabs } from '../../components/customTabs'
 import { formatTzs } from '../../utils/format'
 import { ContractConfirmDialog } from './contractDialogs'
-import { CURRENT_USER } from './disbursementDialog'
-import {
-  LOANS,
-  SAMPLE_GRACE_PERIODS,
-  SAMPLE_PAYMENTS,
-  SAMPLE_PENALTIES,
-  graceDaysFor,
-  penaltiesToCharge,
-  viewOf,
-  type GracePeriod,
-  type LoanView,
-  type PenaltyRecord,
-} from './loanApplicationsData'
+import { graceDaysFor, penaltiesToCharge, type GracePeriod, type LoanView, type PenaltyRecord } from './loanApplicationsData'
+import { accruePenalties, useLoanViews } from '../../api/loans'
+import { addGracePeriod, endGracePeriod, useGracePeriods } from '../../api/gracePeriods'
+import { PageState } from '../../components/pageState'
 import { usePageAccess } from '../auth/usePageAccess'
 
 // #region Types and settings
@@ -137,7 +129,7 @@ function effectOf(g: GraceRow) {
 // #region Add a grace period
 
 /** What the grace period form sends back. */
-type GraceInput = { loanId: number; graceDays: number; reason: string }
+type GraceInput = { loanId: number; graceDays: number }
 
 /** What the grace period form needs. */
 type GraceDialogProps = {
@@ -146,18 +138,19 @@ type GraceDialogProps = {
   /** loans that already have an active grace period */
   activeLoanIds: number[]
   onClose: () => void
-  onSubmit: (input: GraceInput) => void
+  /** answers true when it was saved, so the form can close */
+  onSubmit: (input: GraceInput) => Promise<boolean>
 }
 
 /** The message under each field that needs fixing. */
-type GraceErrors = Partial<Record<'loan' | 'days' | 'reason', string>>
+type GraceErrors = Partial<Record<'loan' | 'days', string>>
 
 /** The Add grace period form. */
 function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceDialogProps) {
   const [loanId, setLoanId] = useState<string | null>(null)
   const [days, setDays] = useState<number | ''>(14)
-  const [reason, setReason] = useState('')
   const [errors, setErrors] = useState<GraceErrors>({})
+  const [saving, setSaving] = useState(false)
 
   const loan = loans.find((v) => String(v.id) === loanId)
   const clear = (key: keyof GraceErrors) => setErrors((e) => ({ ...e, [key]: undefined }))
@@ -165,16 +158,16 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
   const reset = () => {
     setLoanId(null)
     setDays(14)
-    setReason('')
     setErrors({})
   }
 
   const close = () => {
+    if (saving) return
     reset()
     onClose()
   }
 
-  const submit = () => {
+  const submit = async () => {
     const found: GraceErrors = {}
 
     if (!loan) found.loan = 'Select the loan'
@@ -185,14 +178,13 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
     if (days === '' || days < 1) found.days = 'Enter at least 1 day'
     else if (days > MAX_GRACE_DAYS) found.days = `A grace period can be at most ${MAX_GRACE_DAYS} days`
 
-    if (!reason.trim()) found.reason = 'Add the reason for the extra time'
-
     setErrors(found)
     if (Object.keys(found).length > 0 || !loan || days === '') return
 
-    // TODO: POST /api/grace-periods { loanId, graceDays, ... } (the field names come from the GracePeriod model)
-    onSubmit({ loanId: loan.id, graceDays: days, reason: reason.trim() })
-    reset()
+    setSaving(true)
+    const saved = await onSubmit({ loanId: loan.id, graceDays: days })
+    setSaving(false)
+    if (saved) reset()
   }
 
   return (
@@ -233,20 +225,6 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
           error={errors.days}
         />
 
-        <Textarea
-          label="Reason"
-          placeholder="Why is the borrower getting extra time?"
-          size="sm"
-          autosize
-          minRows={2}
-          value={reason}
-          onChange={(e) => {
-            setReason(e.currentTarget.value)
-            clear('reason')
-          }}
-          error={errors.reason}
-        />
-
         {loan && days !== '' && (
           <div className="rounded-md bg-gray-50 px-4 py-3 text-sm text-gray-700">
             {loan.overdueDays === 0 ? (
@@ -269,10 +247,10 @@ function GraceDialog({ opened, loans, activeLoanIds, onClose, onSubmit }: GraceD
         </Alert>
 
         <div className="flex justify-end gap-2">
-          <Button size="xs" variant="default" onClick={close}>
+          <Button size="xs" variant="default" disabled={saving} onClick={close}>
             Cancel
           </Button>
-          <Button size="xs" leftSection={<AppIcon name="check" />} onClick={submit}>
+          <Button size="xs" leftSection={<AppIcon name="check" />} loading={saving} onClick={() => void submit()}>
             Add grace period
           </Button>
         </div>
@@ -290,14 +268,20 @@ export function PenaltiesPage() {
   const navigate = useNavigate()
   const { canCreate, canEdit } = usePageAccess('repayments', 'penalties')
   const [tab, setTab] = useState<TabKey>('charged')
-  // UI only: changes made in this session, nothing is saved yet
-  const [addedPenalties, setAddedPenalties] = useState<PenaltyRecord[]>([])
-  const [graceList, setGraceList] = useState<GracePeriod[]>(SAMPLE_GRACE_PERIODS)
   const [graceOpen, setGraceOpen] = useState(false)
   const [endId, setEndId] = useState<number | null>(null)
+  const [ending, setEnding] = useState(false)
+  // the loans being charged right now (a row's button spins; "all" spins the top button)
+  const [charging, setCharging] = useState<Set<number> | 'all' | null>(null)
 
-  const penalties = useMemo(() => [...SAMPLE_PENALTIES, ...addedPenalties], [addedPenalties])
-  const views = useMemo(() => LOANS.map((l) => viewOf(l, SAMPLE_PAYMENTS, penalties)), [penalties])
+  // the real loans with their installments and penalties, and the grace periods
+  const loans = useLoanViews()
+  const grace = useGracePeriods()
+  const views: LoanView[] = loans.views
+  const graceList: GracePeriod[] = useMemo(() => grace.data ?? [], [grace.data])
+  const loading = loans.isLoading || grace.isLoading
+  const loadError = loans.error ?? grace.error
+  const retry = () => void Promise.all([loans.refetch(), grace.refetch()])
 
   /* ---------- the three lists ---------- */
 
@@ -315,7 +299,9 @@ export function PenaltiesPage() {
     }),
   )
 
+  // closed and written-off loans are finished, so they are never charged a penalty
   const due: DueRow[] = views.flatMap((v) => {
+    if (v.state === 'CLOSED') return []
     const grace = graceDaysFor(v.id, graceList)
     const items = penaltiesToCharge(v, v.installments, v.penalties, grace)
     if (items.length === 0) return []
@@ -339,8 +325,8 @@ export function PenaltiesPage() {
   })
 
   const graceRows: GraceRow[] = graceList.map((g) => {
-    const v = views.find((x) => x.id === g.loanId)!
-    return { ...g, loanNo: v.loanNo, applicantName: v.applicantName, overdueDays: v.overdueDays }
+    const v = views.find((x) => x.id === g.loanId)
+    return { ...g, loanNo: v?.loanNo ?? `Loan #${g.loanId}`, applicantName: v?.applicantName ?? '—', overdueDays: v?.overdueDays ?? 0 }
   })
 
   const activeGrace = graceList.filter((g) => g.active)
@@ -356,56 +342,87 @@ export function PenaltiesPage() {
 
   /* ---------- actions ---------- */
 
-  const charge = (list: DueRow[]) => {
-    if (list.length === 0) return
-    // TODO: POST /api/payments-workflow/loans/{loanId}/accrue-penalties for each loan
-    //       (safe to repeat, it never charges the same installment twice)
-    const today = dayjs().format('YYYY-MM-DD')
-    const made: PenaltyRecord[] = list.flatMap((r, i) =>
-      r.items.map((p, j) => ({
-        id: Date.now() + i * 100 + j,
-        loanId: r.loanId,
-        installmentNo: p.installmentNo,
-        rate: p.rate,
-        amount: p.amount,
-        date: today,
-      })),
-    )
-    setAddedPenalties((l) => [...l, ...made])
-    notify({
-      color: 'green',
-      text: `${made.length} ${made.length === 1 ? 'penalty' : 'penalties'} charged on ${list.length} ${
-        list.length === 1 ? 'loan' : 'loans'
-      }, ${formatTzs(made.reduce((s, p) => s + p.amount, 0))} in total.`,
-    })
-    setTab('charged')
+  const charge = async (list: DueRow[]) => {
+    if (list.length === 0 || charging) return
+    setCharging(list.length > 1 ? 'all' : new Set(list.map((r) => r.loanId)))
+    let count = 0
+    let total = 0
+    const failed: string[] = []
+    // one loan at a time; the server never charges the same installment twice, so a retry is safe
+    for (const r of list) {
+      try {
+        const res = await accruePenalties(r.loanId)
+        count += res.count
+        total += res.total
+      } catch (err) {
+        failed.push(`${r.loanNo}: ${err instanceof Error ? err.message : 'failed'}`)
+      }
+    }
+    setCharging(null)
+    if (count > 0 || failed.length === 0) {
+      notify({
+        color: count > 0 ? 'green' : 'blue',
+        text:
+          count > 0
+            ? `${count} ${count === 1 ? 'penalty' : 'penalties'} charged, ${formatTzs(total)} in total.`
+            : 'Nothing new to charge: the server found no late installment past its grace period.',
+      })
+    }
+    if (failed.length > 0) {
+      notifications.show({
+        color: 'red',
+        title: `${failed.length} ${failed.length === 1 ? 'loan was' : 'loans were'} not charged`,
+        message: failed.join(' · '),
+        icon: <AppIcon name="hand-coins" size={18} />,
+      })
+    }
+    if (count > 0) setTab('charged')
   }
 
-  const addGrace = (input: GraceInput) => {
-    const v = views.find((x) => x.id === input.loanId)!
-    setGraceList((l) => [
-      { id: Date.now(), ...input, grantedBy: CURRENT_USER, date: dayjs().format('YYYY-MM-DD'), active: true },
-      ...l,
-    ])
-    notify({
-      color: 'green',
-      text: `${input.graceDays} days of grace granted on ${v.loanNo}. Its late installments are not charged until they are more than ${input.graceDays} days late.`,
-    })
-    setGraceOpen(false)
-    setTab('grace')
+  const addGrace = async (input: GraceInput): Promise<boolean> => {
+    const v = views.find((x) => x.id === input.loanId)
+    try {
+      await addGracePeriod(input.loanId, input.graceDays)
+      notify({
+        color: 'green',
+        text: `${input.graceDays} days of grace granted on ${v?.loanNo ?? 'the loan'}. Its late installments are not charged until they are more than ${input.graceDays} days late.`,
+      })
+      setGraceOpen(false)
+      setTab('grace')
+      return true
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Grace period not saved',
+        message: err instanceof Error ? err.message : 'Please try again.',
+        icon: <AppIcon name="hand-coins" size={18} />,
+      })
+      return false
+    }
   }
 
-  const endGrace = () => {
+  const endGrace = async () => {
     const g = graceList.find((x) => x.id === endId)
-    if (!g) return
-    // TODO: PUT /api/grace-periods/{id} to switch it off (the field name comes from the GracePeriod model)
-    const v = views.find((x) => x.id === g.loanId)!
-    setGraceList((l) => l.map((x) => (x.id === g.id ? { ...x, active: false } : x)))
-    notify({
-      color: 'blue',
-      text: `The grace period on ${v.loanNo} has ended. Any late installment can now be charged on the next run.`,
-    })
-    setEndId(null)
+    if (!g || ending) return
+    const v = views.find((x) => x.id === g.loanId)
+    setEnding(true)
+    try {
+      await endGracePeriod(g)
+      notify({
+        color: 'blue',
+        text: `The grace period on ${v?.loanNo ?? 'the loan'} has ended. Any late installment can now be charged on the next run.`,
+      })
+      setEndId(null)
+    } catch (err) {
+      notifications.show({
+        color: 'red',
+        title: 'Grace period not ended',
+        message: err instanceof Error ? err.message : 'Please try again.',
+        icon: <AppIcon name="hand-coins" size={18} />,
+      })
+    } finally {
+      setEnding(false)
+    }
   }
 
   const endingLoan = endId ? views.find((v) => v.id === graceList.find((g) => g.id === endId)?.loanId) : undefined
@@ -480,7 +497,13 @@ export function PenaltiesPage() {
         // stop the click so the row doesn't also open the loan
         canCreate ? (
           <div onClick={(e) => e.stopPropagation()}>
-            <Button size="compact-xs" leftSection={<AppIcon name="check" />} onClick={() => charge([r])}>
+            <Button
+              size="compact-xs"
+              leftSection={<AppIcon name="check" />}
+              loading={charging instanceof Set && charging.has(r.loanId)}
+              disabled={charging !== null && !(charging instanceof Set && charging.has(r.loanId))}
+              onClick={() => void charge([r])}
+            >
               Charge
             </Button>
           </div>
@@ -518,9 +541,8 @@ export function PenaltiesPage() {
       sortable: false,
       exportValue: (r) => effectOf(r).sub,
     },
-    { accessor: 'reason', header: 'Reason' },
-    { accessor: 'grantedBy', header: 'Granted by' },
-    { accessor: 'date', header: 'Granted', type: 'date' },
+    { accessor: 'startDate', header: 'Granted', type: 'date' },
+    { accessor: 'endDate', header: 'Until', type: 'date' },
     {
       // the ⋮ menu holds every action; "id" is only used as the accessor
       accessor: 'id',
@@ -566,9 +588,10 @@ export function PenaltiesPage() {
             <Button
               size="xs"
               variant="default"
-              disabled={due.length === 0}
+              disabled={due.length === 0 || (charging !== null && charging !== 'all')}
+              loading={charging === 'all'}
               leftSection={<AppIcon name="triangle-alert" />}
-              onClick={() => charge(due)}
+              onClick={() => void charge(due)}
             >
               Charge all now
             </Button>
@@ -600,6 +623,11 @@ export function PenaltiesPage() {
             <TableTotals items={totals} />
           </div>
 
+          <PageState
+            loading={loading}
+            error={loadError ? (loadError instanceof Error ? loadError.message : 'The loans could not be loaded') : null}
+            onRetry={retry}
+          >
           {tab === 'charged' && (
             <div className="space-y-3">
               <p className="text-xs text-gray-500">
@@ -655,9 +683,9 @@ export function PenaltiesPage() {
                 columns={graceColumns}
                 searchInput
                 searchPlaceholder="Search borrower or loan"
-                searchKeys={['applicantName', 'loanNo', 'reason']}
-                filters={{ active: activeOptions, date: 'date' }}
-                defaultSort={{ accessor: 'date', direction: 'desc' }}
+                searchKeys={['applicantName', 'loanNo']}
+                filters={{ active: activeOptions, startDate: 'date' }}
+                defaultSort={{ accessor: 'startDate', direction: 'desc' }}
                 noRecordText={TAB_EMPTY.grace}
                 onRowClick={(row) => navigate(`/loans/${row.loanId}`)}
                 exportCsv
@@ -665,6 +693,7 @@ export function PenaltiesPage() {
               />
             </div>
           )}
+          </PageState>
         </div>
       </div>
 
@@ -682,7 +711,8 @@ export function PenaltiesPage() {
         message={`End the grace period on ${endingLoan?.loanNo ?? 'this loan'}? Its late installments can then be charged a penalty on the next run.`}
         confirmLabel="End grace period"
         onClose={() => setEndId(null)}
-        onConfirm={endGrace}
+        loading={ending}
+        onConfirm={() => void endGrace()}
       />
     </DashboardLayout>
   )

@@ -30,7 +30,6 @@ import {
   LOAN_STATE,
   METHOD_LABEL,
   NPL_STYLE,
-  SAMPLE_GRACE_PERIODS,
   graceDaysFor,
   loanActivity,
   methodLabel,
@@ -43,6 +42,7 @@ import {
 } from './loanApplicationsData'
 import { JournalPreview } from './disbursementDialog'
 import { accruePenalties, useLoanViews } from '../../api/loans'
+import { useGracePeriods } from '../../api/gracePeriods'
 import { PageState } from '../../components/pageState'
 import { useAuth } from '../../auth/authContext'
 // the payment steps and the cash-icon toasts are shared with the Payments page
@@ -341,6 +341,8 @@ export function LoanProfile() {
   const view = loans.views.find((l) => String(l.id) === id) ?? null
   // the loan's write-off record, if it was written off (GET /api/write-offs)
   const writeOffs = useWriteOffs()
+  // the loan's grace period holds back penalties (GET /api/grace-periods)
+  const gracePeriods = useGracePeriods().data ?? []
 
   // still loading, or the list failed: a skeleton or an error panel with a retry
   if (!view && (loans.isLoading || loans.error)) {
@@ -382,7 +384,7 @@ export function LoanProfile() {
     view,
     view.installments,
     view.penalties,
-    graceDaysFor(view.id, SAMPLE_GRACE_PERIODS),
+    graceDaysFor(view.id, gracePeriods),
   )
   const usedReferences = view.payments.map((p) => p.reference).filter(Boolean)
 
